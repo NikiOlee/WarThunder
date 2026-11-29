@@ -1,0 +1,157 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && isEmailVerified()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'nickname',
+          'nicknameLower',
+          'role',
+          'money',
+          'level',
+          'xp',
+          'emailVerified',
+          'banned',
+          'selectedTankId',
+          'ownedTanks',
+          'stats',
+          'settings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'nickname',
+          'nicknameLower',
+          'role',
+          'money',
+          'level',
+          'xp',
+          'emailVerified',
+          'banned',
+          'selectedTankId',
+          'ownedTanks',
+          'stats',
+          'settings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == request.auth.uid
+        && data.nickname is string && data.nickname.size() >= 3 && data.nickname.size() <= 20
+        && data.nicknameLower is string && data.nicknameLower.size() >= 3 && data.nicknameLower.size() <= 20
+        && data.role in ['owner', 'admin', 'player']
+        && data.money is int && data.money >= 0
+        && data.level is int && data.level >= 1
+        && data.xp is int && data.xp >= 0
+        && data.emailVerified is bool
+        && data.banned is bool
+        && data.selectedTankId is string
+        && data.selectedTankId.size() >= 1
+        && data.selectedTankId.size() <= 40
+        && data.selectedTankId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownedTanks is list
+        && data.ownedTanks.size() >= 1
+        && data.ownedTanks.size() <= 30
+        && data.ownedTanks[0] is string
+        && data.stats is map
+        && data.stats.keys().hasOnly(['shots', 'hits', 'pens', 'kills', 'deaths', 'damageDealt', 'matches', 'wins'])
+        && data.settings is map
+        && data.settings.keys().size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if false;
+      allow delete: if false;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && isEmailVerified()
+        && isOwner(userId)
+        && existing().emailVerified == true
+        && existing().banned == false
+        && incoming().diff(existing()).affectedKeys().hasOnly(['settings', 'selectedTankId', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().nickname == existing().nickname
+        && incoming().nicknameLower == existing().nicknameLower
+        && incoming().role == existing().role
+        && incoming().money == existing().money
+        && incoming().level == existing().level
+        && incoming().xp == existing().xp
+        && incoming().emailVerified == existing().emailVerified
+        && incoming().banned == existing().banned
+        && incoming().ownedTanks == existing().ownedTanks
+        && incoming().stats == existing().stats
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (incoming().selectedTankId in existing().ownedTanks);
+
+      match /matchHistory/{matchId} {
+        allow get: if isValidId(userId) && isValidId(matchId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && isEmailVerified() && request.auth.uid == userId;
+        allow create: if false;
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isEmailVerified()
+          && request.auth.uid == userId;
+      }
+    }
+
+    match /nicknames/{nicknameLower} {
+      allow read, write: if false;
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list, write: if false;
+    }
+
+    match /emailVerifications/{userId} {
+      allow read, write: if false;
+    }
+
+    match /system/{docId} {
+      allow read, write: if false;
+    }
+  }
+}

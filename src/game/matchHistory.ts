@@ -177,3 +177,14 @@ export function formatMatchTimestamp(ts: number): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+export function hydrateMatchHistoryFromAccount(entries: unknown[]): MatchHistoryEntry[] {
+  const clean = entries
+    .map(sanitizeEntry)
+    .filter((item): item is MatchHistoryEntry => item !== null)
+    .sort((a, b) => b.timestamp - a.timestamp)
+    .slice(0, MAX_MATCH_HISTORY);
+  writeHistory(clean);
+  return clean.slice();
+}
+

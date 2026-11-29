@@ -138,3 +138,28 @@ export function resolveBotSkillMultiplier(params: {
   const adapted = clamp(params.playerSkillRating, 0.75, 1.45);
   return params.targetIsPlayer ? adapted : Math.max(1.05, adapted);
 }
+
+export function hydratePlayerSkillFromAccount(raw?: Partial<PlayerSkillStats> | null): PlayerSkillStats {
+  const clean: PlayerSkillStats = {
+    shots: Math.max(0, Number(raw?.shots) || 0),
+    hits: Math.max(0, Number(raw?.hits) || 0),
+    pens: Math.max(0, Number(raw?.pens) || 0),
+    kills: Math.max(0, Number(raw?.kills) || 0),
+    deaths: Math.max(0, Number(raw?.deaths) || 0),
+    damageDealt: Math.max(0, Number(raw?.damageDealt) || 0),
+  };
+  saveStats(clean);
+  return clean;
+}
+
+export function clearPrivatePlayerSkill(): void {
+  memoryStats = { ...DEFAULT_STATS };
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(SKILL_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage failures
+  }
+}
+

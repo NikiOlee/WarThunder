@@ -1,0 +1,217 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Player account profile, role, progression, settings, and combat statistics.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Unique player nickname.",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9а-яА-ЯёЁ_\\-]{3,20}$"
+        },
+        "nicknameLower": {
+          "type": "string",
+          "description": "Lowercase canonical nickname for uniqueness.",
+          "minLength": 3,
+          "maxLength": 20
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin", "player"],
+          "description": "Server-assigned RBAC role."
+        },
+        "money": {
+          "type": "integer",
+          "description": "Silver balance managed by server."
+        },
+        "level": {
+          "type": "integer",
+          "description": "Player progression level."
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Accumulated experience points."
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Verified via 6-digit email code."
+        },
+        "banned": {
+          "type": "boolean",
+          "description": "Server-managed moderation flag."
+        },
+        "selectedTankId": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownedTanks": {
+          "type": "array",
+          "description": "List of owned tank IDs."
+        },
+        "stats": {
+          "type": "object",
+          "description": "Aggregate combat statistics."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Synced client game settings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "nickname",
+        "nicknameLower",
+        "role",
+        "money",
+        "level",
+        "xp",
+        "emailVerified",
+        "banned",
+        "selectedTankId",
+        "ownedTanks",
+        "stats",
+        "settings",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchHistoryRecord": {
+      "title": "MatchHistoryRecord",
+      "description": "Server-recorded battle history entry for a player.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "timestamp": { "type": "number" },
+        "modeId": { "type": "string", "maxLength": 40 },
+        "modeName": { "type": "string", "maxLength": 80 },
+        "mapId": { "type": "string", "maxLength": 40 },
+        "mapName": { "type": "string", "maxLength": 80 },
+        "won": { "type": "boolean" },
+        "tankId": { "type": "string", "maxLength": 40 },
+        "tankName": { "type": "string", "maxLength": 60 },
+        "scoreText": { "type": "string", "maxLength": 80 },
+        "playerKills": { "type": "integer" },
+        "playerDeaths": { "type": "integer" },
+        "silverEarned": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "timestamp",
+        "modeId",
+        "modeName",
+        "won",
+        "tankId",
+        "tankName",
+        "scoreText",
+        "playerKills",
+        "playerDeaths",
+        "silverEarned",
+        "createdAt"
+      ]
+    },
+    "NicknameReservation": {
+      "title": "NicknameReservation",
+      "description": "Server-only uniqueness registry mapping lowercase nickname to owner UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "nickname": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "nickname", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-managed administrator / owner registry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "nickname": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "role": { "type": "string", "enum": ["owner", "admin"] },
+        "assignedBy": { "type": "string", "maxLength": 128 },
+        "assignedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "nickname", "role", "assignedBy", "assignedAt"]
+    },
+    "EmailVerificationRecord": {
+      "title": "EmailVerificationRecord",
+      "description": "Server-only salted scrypt hash and rate-limit state for 6-digit OTP verification.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "codeHash": { "type": "string", "maxLength": 128 },
+        "salt": { "type": "string", "maxLength": 64 },
+        "attempts": { "type": "integer" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "lastSentAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "codeHash", "salt", "attempts", "expiresAt", "lastSentAt"]
+    },
+    "SystemBootstrap": {
+      "title": "SystemBootstrap",
+      "description": "Server-only one-time initial owner bootstrap lock.",
+      "type": "object",
+      "properties": {
+        "ownerClaimed": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerClaimed"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Player profile document indexed by Firebase Auth UID."
+    },
+    "/users/{userId}/matchHistory/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchHistoryRecord" },
+      "description": "Player recent battle history subcollection."
+    },
+    "/nicknames/{nicknameLower}": {
+      "schema": { "$ref": "#/entities/NicknameReservation" },
+      "description": "Atomic nickname uniqueness index managed exclusively by Cloud Functions."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authoritative admin and owner role records managed by Cloud Functions."
+    },
+    "/emailVerifications/{userId}": {
+      "schema": { "$ref": "#/entities/EmailVerificationRecord" },
+      "description": "Hashed 6-digit verification codes and brute-force state (server-only)."
+    },
+    "/system/{docId}": {
+      "schema": { "$ref": "#/entities/SystemBootstrap" },
+      "description": "System lock documents for safe initial owner bootstrap (server-only)."
+    }
+  }
+}

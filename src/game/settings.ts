@@ -237,6 +237,35 @@ export function resetSettings(): void {
   emit('*', null);
 }
 
+export function hydrateSettingsFromAccount(raw?: Partial<GameSettings> | null): void {
+  if (!raw || typeof raw !== 'object') return;
+  for (const k in raw) {
+    if (k === 'keys') {
+      const incomingKeys = (raw as { keys?: unknown }).keys;
+      if (incomingKeys && typeof incomingKeys === 'object') {
+        for (const action of Object.keys(DEFAULT_KEYS) as KeyAction[]) {
+          const val = (incomingKeys as Record<string, unknown>)[action];
+          if (typeof val === 'string' && val.length > 0 && val.length <= 32) {
+            settings.keys[action] = val;
+          }
+        }
+      }
+    } else if (k in DEFAULTS) {
+      const val = (raw as Record<string, unknown>)[k];
+      if (val !== undefined && val !== null) {
+        (settings as unknown as Record<string, unknown>)[k] = val;
+      }
+    }
+  }
+  persist();
+  emit('*', null);
+}
+
+export function getSerializableSettings(): GameSettings {
+  return JSON.parse(JSON.stringify(settings)) as GameSettings;
+}
+
+
 export function keyName(code: string, lang: SupportedLanguage = settings?.language || 'ru'): string {
   if (!code) return '—';
   if (code.startsWith('Key')) return code.slice(3);

@@ -26,6 +26,12 @@ import {
   summarizeMatchHistory,
 } from './matchHistory';
 import {
+  clearMatchHistoryInCloud,
+  getAccountSnapshot,
+  purchaseTankViaServer,
+  saveSelectedTankToCloud,
+} from '../firebase/accountStore';
+import {
   applyDocumentLanguage,
   getLanguage,
   getMapText,
@@ -738,7 +744,9 @@ export function createUI(h: UIHandlers) {
   };
   $('bHistoryClear').onclick = () => {
     click();
-    clearMatchHistory();
+    void clearMatchHistoryInCloud().then(() => {
+      renderHistory();
+    });
     renderHistory();
   };
   $('bCtl').onclick = () => {
@@ -1242,6 +1250,21 @@ export function createUI(h: UIHandlers) {
       selectBtn.disabled = !canBuy;
       selectBtn.className = 'btn hangar-select-btn';
       selectBtn.onclick = () => {
+        if (getAccountSnapshot().status === 'authenticated') {
+          selectBtn.disabled = true;
+          selectBtn.textContent = '...';
+          void purchaseTankViaServer(spec.id)
+            .then(() => {
+              audio.ui('silver');
+              renderHangar();
+            })
+            .catch((err) => {
+              selectBtn.disabled = false;
+              selectBtn.textContent = t('hangarBtnBuy', { price: spec.priceSilver });
+              statusEl.textContent = err instanceof Error ? err.message : t('hangarNotEnoughSilver');
+            });
+          return;
+        }
         const res = purchaseTank(spec.id);
         if (res.ok) {
           audio.ui('silver');
@@ -1261,6 +1284,7 @@ export function createUI(h: UIHandlers) {
     selectBtn.onclick = () => {
       click();
       setSelectedTankId(spec.id);
+      void saveSelectedTankToCloud(spec.id);
       h.onSelectTank(spec.id);
       renderHangar();
     };

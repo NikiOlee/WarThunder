@@ -76,6 +76,7 @@ import {
 import { recordPlayerDeath, recordPlayerHit, recordPlayerKill, recordPlayerShot } from './playerSkill';
 import { recordMatchHistory } from './matchHistory';
 import { applyDocumentLanguage, getLanguage, getMapText, getModeText, t } from './i18n';
+import { getAccountSnapshot, recordMatchViaServer, subscribeAccount } from '../firebase/accountStore';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -437,6 +438,10 @@ export function initGame(mountEl: HTMLElement): () => void {
   const ramCooldowns = new Map<string, number>();
   const rockCooldowns = new Map<string, number>();
   let matchSilverEarned = 0;
+  let matchShots = 0;
+  let matchHits = 0;
+  let matchPens = 0;
+  let matchDamageDealt = 0;
   let scoreboardOpen = false;
   let mode: 'third' | 'sniper' | 'binoc' = 'third';
   let zoomIdx = 0;
@@ -625,12 +630,17 @@ export function initGame(mountEl: HTMLElement): () => void {
     'language',
     '*',
   ]);
+  function getPlayerTankDisplayName(): string {
+    const nick = getAccountSnapshot().profile?.nickname;
+    return nick ? `${nick} (${tank.spec.name})` : t('sbPlayerSelf', { name: tank.spec.name });
+  }
+
   const unsubSettings = onSettings((k) => {
     if (k === 'language') {
       applyDocumentLanguage();
       ui.updateAllStaticTexts();
       updateHelp();
-      tank.name = t('sbPlayerSelf', { name: tank.spec.name });
+      tank.name = getPlayerTankDisplayName();
       ui.show(ui.currentScreen);
     }
     if (k === 'controlMode' || k === '*') {
@@ -855,7 +865,7 @@ export function initGame(mountEl: HTMLElement): () => void {
     rockCooldowns.clear();
     if (isFirstRound) world.resetTrees?.();
     tank.reset(world.spawnPlayer.x, world.spawnPlayer.z, 0, chosenTankId);
-    tank.name = t('sbPlayerSelf', { name: tank.spec.name });
+    tank.name = getPlayerTankDisplayName();
     if (isFirstRound) {
       tank.matchKills = 0;
       tank.matchDeaths = 0;
@@ -966,6 +976,10 @@ export function initGame(mountEl: HTMLElement): () => void {
     teamBRounds = 0;
     roundNum = 1;
     matchSilverEarned = 0;
+    matchShots = 0;
+    matchHits = 0;
+    matchPens = 0;
+    matchDamageDealt = 0;
     matchEnded = false;
     matchRecorded = false;
     setScoreboardOpen(false);
@@ -1095,6 +1109,9 @@ export function initGame(mountEl: HTMLElement): () => void {
   }
 
   function startPlay(fresh: boolean) {
+    if (document.body.dataset.auth && document.body.dataset.auth !== 'authenticated') {
+      return;
+    }
     audio.init();
     audio.resume();
     menuOrbit.dragging = false;
@@ -1238,7 +1255,7 @@ export function initGame(mountEl: HTMLElement): () => void {
       smokeClouds.length = 0;
       clearGalixGrenades();
       tank.reset(world.spawnPlayer.x, world.spawnPlayer.z, 0, getSelectedTankId());
-      tank.name = t('sbPlayerSelf', { name: tank.spec.name });
+      tank.name = getPlayerTankDisplayName();
       const activeMode = getModeDef(currentModeId);
       for (const b of bots) {
         b.respawn({ randomTank: !!(activeMode.randomEnemyTanks && b.team === 'B') });
@@ -1334,7 +1351,7 @@ export function initGame(mountEl: HTMLElement): () => void {
       syncMenuTank(tankId);
       if (!battleStarted) {
         tank.reset(world.spawnPlayer.x, world.spawnPlayer.z, 0, tankId);
-        tank.name = t('sbPlayerSelf', { name: tank.spec.name });
+        tank.name = getPlayerTankDisplayName();
       }
       if (engineReady && hangarOpen) {
         menuCamera(0);
@@ -1372,7 +1389,7 @@ export function initGame(mountEl: HTMLElement): () => void {
         syncMenuTank(getSelectedTankId());
         if (!battleStarted) {
           tank.reset(world.spawnPlayer.x, world.spawnPlayer.z, 0, getSelectedTankId());
-          tank.name = t('sbPlayerSelf', { name: tank.spec.name });
+          tank.name = getPlayerTankDisplayName();
         }
         if (engineReady && state === 'menu') {
           applyMenuShowcaseLook();
@@ -1639,6 +1656,13 @@ export function initGame(mountEl: HTMLElement): () => void {
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (ui.rebinding) return;
+    if (
+      document.activeElement instanceof HTMLInputElement ||
+      document.activeElement instanceof HTMLTextAreaElement ||
+      document.activeElement instanceof HTMLSelectElement
+    ) {
+      if (document.activeElement.id !== 'conIn') return;
+    }
     const K = settings.keys;
     if (e.code === K.console && state !== 'menu') {
       e.preventDefault();
@@ -1668,6 +1692,7 @@ export function initGame(mountEl: HTMLElement): () => void {
       state === 'menu' &&
       !hangarOpen &&
       ui.currentScreen === 'main' &&
+      (!document.body.dataset.auth || document.body.dataset.auth === 'authenticated') &&
       !e.repeat &&
       (e.code === 'Enter' || e.code === 'Space') &&
       !(document.activeElement instanceof HTMLButtonElement)
@@ -3085,6 +3110,26 @@ export function initGame(mountEl: HTMLElement): () => void {
       playerDeaths: tank.matchDeaths,
       silverEarned: matchSilverEarned,
     });
+    if (getAccountSnapshot().status === 'authenticated') {
+      void recordMatchViaServer({
+        modeId: activeMode.id,
+        modeName: activeMode.name,
+        mapId: currentMap,
+        mapName: activeMap?.name || currentMap,
+        won,
+        tankId: tank.spec.id,
+        tankName: tank.spec.name,
+        scoreText,
+        playerKills: kills,
+        playerDeaths: tank.matchDeaths,
+        shotsDelta: matchShots,
+        hitsDelta: matchHits,
+        pensDelta: matchPens,
+        damageDelta: matchDamageDealt,
+      }).then(() => {
+        ui.refreshSilver();
+      });
+    }
   }
 
   function finishMatch(winner: 'A' | 'B', victorySilver: number) {
@@ -3494,7 +3539,11 @@ export function initGame(mountEl: HTMLElement): () => void {
 
     if (e.owner === tank) {
       if (!e.isMg && e.target.team === 'B') {
-        recordPlayerHit(e.result === 'pen' || e.result === 'crit' || e.result === 'fuel', e.damage);
+        const isPen = e.result === 'pen' || e.result === 'crit' || e.result === 'fuel';
+        recordPlayerHit(isPen, e.damage);
+        matchHits++;
+        if (isPen) matchPens++;
+        matchDamageDealt += Math.round(Math.max(0, e.damage));
       }
       if (e.result === 'fuel') {
         showMsg(t('msgFuelDestroyed'), '#ff4c2a');
@@ -3597,7 +3646,54 @@ export function initGame(mountEl: HTMLElement): () => void {
   }
   engineReady = true;
 
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('autostart') === '1') {
+  let lastAuthStatus = getAccountSnapshot().status;
+  let lastAccountTankId: string | null = null;
+  const unsubAccount = subscribeAccount((accSnap) => {
+    if (accSnap.status === 'authenticated' && accSnap.profile) {
+      const nextSelected = getSelectedTankId();
+      tank.name = getPlayerTankDisplayName();
+      ui.refreshSilver();
+      if (!battleStarted && lastAccountTankId !== nextSelected) {
+        lastAccountTankId = nextSelected;
+        syncMenuTank(nextSelected);
+        tank.reset(world.spawnPlayer.x, world.spawnPlayer.z, 0, nextSelected);
+        tank.name = getPlayerTankDisplayName();
+        if (hangarOpen) {
+          previewTank.reset(0, 0, 0, nextSelected);
+          previewTank.setDetailLevel('high', !isSoftwareGl);
+        }
+      }
+      if (state === 'menu' && ui.currentScreen) {
+        ui.show(ui.currentScreen);
+      }
+      if (
+        lastAuthStatus !== 'authenticated' &&
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('autostart') === '1' &&
+        state === 'menu'
+      ) {
+        startPlay(true);
+      }
+    } else {
+      lastAccountTankId = null;
+      tank.name = getPlayerTankDisplayName();
+      ui.refreshSilver();
+      if (state !== 'menu') {
+        matchEnded = true;
+        battleStarted = false;
+        toMenu();
+      } else if (ui.currentScreen && ui.currentScreen !== 'main' && accSnap.status === 'unauthenticated') {
+        ui.show('main');
+      }
+    }
+    lastAuthStatus = accSnap.status;
+  });
+
+  if (
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('autostart') === '1' &&
+    getAccountSnapshot().status === 'authenticated'
+  ) {
     startPlay(true);
   }
 
@@ -4444,6 +4540,7 @@ export function initGame(mountEl: HTMLElement): () => void {
       if (shot) {
         const isSkyShot = shot.dir.y > 0.08 && isShotIntoSky(shot.dir.y, aim.range, !!world.raycast(shot.pos, shot.dir, 650));
         recordPlayerShot();
+        matchShots++;
         ballistics.fire({ ...shot, owner: tank, suppressMissVoice: isSkyShot });
         if (shot.type === 'DM63') {
           showMsg(t('msgDm63Fired'), '#78f0ff');
@@ -4669,6 +4766,7 @@ export function initGame(mountEl: HTMLElement): () => void {
     clearTimeout(frameId);
     clearTimeout(lockTimer);
     unsubSettings();
+    unsubAccount();
     removeEventListener('pointerdown', unlockMenuMusic);
     document.removeEventListener('pointerlockchange', onPointerLockChange);
     document.removeEventListener('pointerlockerror', onPointerLockError);

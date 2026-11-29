@@ -1229,3 +1229,19 @@ export function setSelectedTankId(id: string): string {
   }
   return validId;
 }
+
+export function hydrateSelectedTankFromAccount(id?: string | null): string {
+  return setSelectedTankId(id || DEFAULT_TANK_ID);
+}
+
+export function clearPrivateSelectedTank(): void {
+  memorySelectedTankId = DEFAULT_TANK_ID;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(TANK_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage failures
+  }
+}
+

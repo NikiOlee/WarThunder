@@ -142,3 +142,22 @@ export function computeKillReward(newPlayerKills: number): KillRewardResult {
     bonusLabel,
   };
 }
+
+export function hydrateEconomyFromAccount(money: number, ownedTanks: string[]): void {
+  setSilver(money);
+  saveOwnedTanks(ownedTanks);
+}
+
+export function clearPrivateEconomyState(): void {
+  memorySilver = 0;
+  memoryOwnedTanks = ensureFreeTanks([DEFAULT_TANK_ID]);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(SILVER_STORAGE_KEY);
+      localStorage.removeItem(OWNED_TANKS_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage access issues
+  }
+}
+

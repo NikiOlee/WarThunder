@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { initGame } from './game/engine';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { AccountOverlay } from './components/AccountOverlay';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -14,7 +16,7 @@ export default function App() {
   }, []);
 
   return (
-    <>
+    <ErrorBoundary>
       <div id="app" ref={mountRef} data-testid="game-canvas" />
       <canvas id="scope" />
       <div id="vignette" />
@@ -703,7 +705,8 @@ export default function App() {
         </div>
       </div>
 
+      <AccountOverlay />
       <div id="err" />
-    </>
+    </ErrorBoundary>
   );
 }

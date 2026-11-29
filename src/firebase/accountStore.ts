@@ -1178,8 +1178,8 @@ export async function runAdminCommand(payload: {
     throw new Error('Нельзя заблокировать самого себя.');
   }
 
-  if (currentProfile.role === 'admin' && target.role !== 'player') {
-    throw new Error('Обычный администратор может применять команды только к обычным игрокам.');
+  if (currentProfile.role === 'admin' && target.role === 'owner') {
+    throw new Error('Администратор не может воздействовать на главного администратора.');
   }
 
   if (currentProfile.role === 'owner' && target.role === 'owner' && targetUid !== currentUser.uid) {
@@ -1197,11 +1197,10 @@ export async function runAdminCommand(payload: {
 
   if (payload.action === 'grant_silver') {
     const amount = Math.floor(Number(payload.amount));
-    const maxDelta = currentProfile.role === 'owner' ? 10_000_000 : 100_000;
-    if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > maxDelta) {
-      throw new Error(`Укажите сумму серебра от -${maxDelta} до ${maxDelta}.`);
+    if (!Number.isFinite(amount) || amount === 0) {
+      throw new Error('Укажите ненулевую сумму серебра.');
     }
-    nextMoney = Math.max(0, Math.min(100_000_000, target.money + amount));
+    nextMoney = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, target.money + amount));
     updates.money = nextMoney;
   } else if (payload.action === 'set_level') {
     const level = Math.floor(Number(payload.level));

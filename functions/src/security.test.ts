@@ -133,7 +133,7 @@ describe('Cloud Functions OTP & security primitives', () => {
     assert.equal(validateRoleAction({ actorUid: 'u1', actorRole: 'player', action: 'list_admins' }).allowed, false);
     assert.equal(validateRoleAction({ actorUid: 'u1', actorRole: 'player', action: 'grant_silver' }).allowed, false);
 
-    // Admin can list admins & affect players, but CANNOT promote/demote or touch owner/other admins
+    // Admin can list admins and run every command on players and other admins, but CANNOT promote/demote or modify owner
     assert.equal(validateRoleAction({ actorUid: 'a1', actorRole: 'admin', action: 'list_admins' }).allowed, true);
     assert.equal(
       validateRoleAction({ actorUid: 'a1', actorRole: 'admin', targetUid: 'p1', targetRole: 'player', action: 'grant_silver' }).allowed,
@@ -153,7 +153,15 @@ describe('Cloud Functions OTP & security primitives', () => {
     );
     assert.equal(
       validateRoleAction({ actorUid: 'a1', actorRole: 'admin', targetUid: 'a2', targetRole: 'admin', action: 'grant_silver' }).allowed,
-      false,
+      true,
+    );
+    assert.equal(
+      validateRoleAction({ actorUid: 'a1', actorRole: 'admin', targetUid: 'a2', targetRole: 'admin', action: 'set_ban' }).allowed,
+      true,
+    );
+    assert.equal(
+      validateRoleAction({ actorUid: 'a1', actorRole: 'admin', targetUid: 'o1', targetRole: 'owner', action: 'lookup_player' }).allowed,
+      true,
     );
 
     // Owner can promote/demote admins and execute commands, but cannot demote/ban self or another owner

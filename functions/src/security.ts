@@ -211,11 +211,8 @@ export function validateRoleAction(params: {
 
   // Allowed admin commands
   if (actorRole === 'admin') {
-    if (targetRole === 'owner') {
+    if (action !== 'lookup_player' && targetRole === 'owner') {
       return { allowed: false, reason: 'Администратор не может воздействовать на главного администратора.' };
-    }
-    if (action !== 'lookup_player' && targetRole === 'admin' && targetUid !== actorUid) {
-      return { allowed: false, reason: 'Обычный администратор не может изменять других администраторов.' };
     }
     if (action === 'set_ban' && targetUid === actorUid) {
       return { allowed: false, reason: 'Нельзя заблокировать самого себя.' };

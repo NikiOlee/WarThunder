@@ -628,11 +628,10 @@ exports.adminExecuteCommand = (0, https_1.onCall)({ cors: true }, async (request
         const now = firestore_1.FieldValue.serverTimestamp();
         if (action === 'grant_silver') {
             const amount = Math.floor(Number(request.data?.amount));
-            const maxDelta = caller.role === 'owner' ? 10_000_000 : 100_000;
-            if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > maxDelta) {
-                throw new https_1.HttpsError('invalid-argument', `Укажите сумму серебра от -${maxDelta} до ${maxDelta}.`);
+            if (!Number.isFinite(amount) || amount === 0) {
+                throw new https_1.HttpsError('invalid-argument', 'Укажите ненулевую сумму серебра.');
             }
-            nextMoney = Math.max(0, nextMoney + amount);
+            nextMoney = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, nextMoney + amount));
             tx.update(targetUserRef, { money: nextMoney, updatedAt: now });
         }
         else if (action === 'set_level') {

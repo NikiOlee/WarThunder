@@ -112,7 +112,7 @@ service cloud.firestore {
         && isValidNicknameLower(data.nicknameLower)
         && data.nicknameLower == data.nickname.lower()
         && data.role in ['owner', 'admin', 'player']
-        && data.money is int && data.money >= 0 && data.money <= 100000000
+        && data.money is int && data.money >= 0
         && data.level is int && data.level >= 1 && data.level <= 100
         && data.xp is int && data.xp >= 0 && data.xp <= 1000000000
         && data.emailVerified is bool
@@ -270,6 +270,8 @@ service cloud.firestore {
             && incoming().role == existing().role
             && incoming().emailVerified == existing().emailVerified
             && incoming().banned == existing().banned
+            // Players keep the normal 100M ceiling; admin-granted balances above it may only grow by 1M per save.
+            && incoming().money <= (existing().money > 100000000 ? existing().money + 1000000 : 100000000)
           )
           ||
           // Action 3: Safe one-time owner bootstrap by verified primary developer email
@@ -291,12 +293,12 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'banned', 'updatedAt'])
           )
           ||
-          // Action 5: Regular admin commands (only on player accounts, cannot promote/demote)
+          // Action 5: Regular admin commands (on player/admin accounts, cannot change roles or touch owner)
           (
             isAdmin()
             && !isOwnerRole()
-            && existing().role == 'player'
-            && incoming().role == 'player'
+            && existing().role in ['player', 'admin']
+            && incoming().role == existing().role
             && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'banned', 'updatedAt'])
           )
         );

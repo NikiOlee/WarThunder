@@ -37,6 +37,8 @@ export interface MatchDoc {
   mapId: string;
   players: NetPlayerInfo[];
   memberUids: string[];
+  /** Uids of team A, used by the rules to protect the team chat. */
+  teamA: string[];
   status: 'forming' | 'live' | 'ended';
   createdAt: number;
   updatedAt: number;

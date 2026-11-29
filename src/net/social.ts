@@ -560,6 +560,7 @@ export async function tryFormMatch(uid: string, mode: NetMode): Promise<string |
     mapId,
     players,
     memberUids: players.map((p) => p.uid),
+    teamA: players.filter((p) => p.team === 'A').map((p) => p.uid),
     status: 'forming',
     createdAt: ts,
     updatedAt: ts,

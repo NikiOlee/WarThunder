@@ -6,6 +6,7 @@ import {
   type AccountSnapshot,
 } from '../firebase/accountStore';
 import { getSelectedTankId } from '../game/tanks';
+import { ChatOverlay } from './ChatOverlay';
 import { getNetBattle, type NetBattleSnapshot } from '../net/battleNet';
 import {
   cancelQueue,
@@ -162,6 +163,12 @@ export function MultiplayerOverlay() {
     }
     return subscribeParty(partyId, (p) => {
       setParty(p);
+      // A kicked player can still read the party document: drop it locally.
+      if (p && !p.memberUids.includes(uid)) {
+        setParty(null);
+        setPartyId(null);
+        return;
+      }
       if (!p) setPartyId(null);
       if (p) {
         setMode(p.mode);
@@ -169,7 +176,7 @@ export function MultiplayerOverlay() {
         if (p.matchId) setMatchId(p.matchId);
       }
     });
-  }, [partyId]);
+  }, [partyId, uid]);
 
   useEffect(() => {
     if (!uid) return;
@@ -266,6 +273,16 @@ export function MultiplayerOverlay() {
     obs.observe(document.body, { attributes: true, attributeFilter: ['data-state'] });
     return () => obs.disconnect();
   }, [uid, party]);
+
+  // Close the network window as soon as a battle starts. A focused field or
+  // select would also swallow the game's keyboard input, so drop focus.
+  const battleStatus = battle?.status;
+  useEffect(() => {
+    if (battleStatus !== 'starting' && battleStatus !== 'live') return;
+    setOpen(false);
+    setNotice(null);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }, [battleStatus]);
 
   /* ---------------- actions ---------------- */
 
@@ -446,6 +463,14 @@ export function MultiplayerOverlay() {
 
   return (
     <>
+      <ChatOverlay
+        uid={uid}
+        nickname={nickname}
+        role={snap.profile.role}
+        lobbyPartyId={party && party.members.length >= 2 && party.memberUids.includes(uid) ? party.id : null}
+        battleMatchId={battle?.status === 'live' ? battle.matchId : null}
+        team={battle?.localTeam ?? null}
+      />
       <NetBadge battle={battle} onOpen={() => setOpen(true)} />
       {open && (
         <div className="net-backdrop" onClick={() => setOpen(false)}>

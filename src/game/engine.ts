@@ -1466,7 +1466,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   };
   const onPointerLockError = () => {
     if (settings.controlMode === 'touch' || state !== 'play' || consoleOpen) return;
-    if (++lockTries > 8 && !everLocked) {
+    // Online battles start from a timer, without a user gesture, so the first
+    // lock may fail. Never drop to the unlocked fallback there: wait for a click.
+    if (++lockTries > 8 && !everLocked && !netActive) {
       enableFallback();
       return;
     }
@@ -4861,6 +4863,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       remoteRigs.set(p.uid, rig);
     }
     rebuildTankLists();
+    // Close game windows and forget an earlier fallback so the cursor can lock.
+    if (gcon.open) gcon.close();
+    setScoreboardOpen(false);
+    hangarOpen = false;
+    fallback = false;
+    locked = document.pointerLockElement === renderer.domElement;
+    lockTries = 0;
     startPlay(true);
     if (!netIsHost) ballistics.targets = [];
   }
@@ -5195,6 +5204,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       getScores: netGetScores,
       showHit: netShowHit,
       showAssist: announceAssist,
+      // Typing in chat behaves like the console: free the cursor without pausing.
+      setChatOpen: (open: boolean) => game.onConsole(open),
       isActive: () => netActive,
       isHost: () => netIsHost,
     },

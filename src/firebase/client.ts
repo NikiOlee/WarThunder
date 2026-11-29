@@ -1,10 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { browserLocalPersistence, getAuth, setPersistence } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import { getFunctions } from 'firebase/functions';
 import firebaseConfig from '../../firebase-applet-config.json';
-
-export const FUNCTIONS_REGION = 'europe-west1';
 
 export const firebaseApp = initializeApp(firebaseConfig);
 export const auth = getAuth(firebaseApp);
@@ -12,7 +9,6 @@ export const db =
   firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
     ? getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId)
     : getFirestore(firebaseApp);
-export const functions = getFunctions(firebaseApp, FUNCTIONS_REGION);
 
 if (typeof window !== 'undefined') {
   void setPersistence(auth, browserLocalPersistence).catch(() => {

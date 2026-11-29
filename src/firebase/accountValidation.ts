@@ -4,7 +4,7 @@ export const NICKNAME_REGEX = /^[a-zA-Z0-9а-яА-ЯёЁ_\-]{3,20}$/;
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const PASSWORD_MIN_LEN = 6;
 export const PASSWORD_MAX_LEN = 128;
-export const OTP_CODE_REGEX = /^\d{6}$/;
+export const OWNER_DEVELOPER_EMAIL = 'nikitakorch08@gmail.com';
 
 export interface ValidationResult {
   ok: boolean;
@@ -80,12 +80,56 @@ export function validateRegistrationInput(input: {
   return { ok: true };
 }
 
-export function validateVerificationCode(raw: string): ValidationResult {
-  const clean = raw.trim();
-  if (!OTP_CODE_REGEX.test(clean)) {
-    return { ok: false, error: 'Введите 6-значный цифровой код из письма.' };
+export function computeLevelFromXp(xp: number): number {
+  const safeXp = Math.max(0, Math.floor(Number.isFinite(xp) ? xp : 0));
+  let level = 1;
+  let remaining = safeXp;
+  while (level < 100) {
+    const needed = 250 * level;
+    if (remaining < needed) break;
+    remaining -= needed;
+    level += 1;
   }
-  return { ok: true };
+  return level;
+}
+
+const MODE_REWARD_CAPS: Record<
+  string,
+  { silverRewards: boolean; victoryReward: number; maxKillsPerMatch: number }
+> = {
+  tdm100: { silverRewards: true, victoryReward: 500, maxKillsPerMatch: 100 },
+  rounds5v5: { silverRewards: true, victoryReward: 500, maxKillsPerMatch: 60 },
+  juggernaut: { silverRewards: true, victoryReward: 1500, maxKillsPerMatch: 10 },
+  dead: { silverRewards: true, victoryReward: 1500, maxKillsPerMatch: 120 },
+  bombardment: { silverRewards: true, victoryReward: 1000, maxKillsPerMatch: 0 },
+  training: { silverRewards: false, victoryReward: 0, maxKillsPerMatch: 200 },
+};
+
+export function computeMatchReward(params: {
+  modeId: string;
+  won: boolean;
+  playerKills: number;
+  abandoned?: boolean;
+}): { silverEarned: number; xpEarned: number; cappedKills: number } {
+  const cap = MODE_REWARD_CAPS[params.modeId];
+  if (!cap || !cap.silverRewards) {
+    return { silverEarned: 0, xpEarned: 0, cappedKills: 0 };
+  }
+
+  const rawKills = Math.max(0, Math.floor(Number.isFinite(params.playerKills) ? params.playerKills : 0));
+  const cappedKills = Math.min(rawKills, cap.maxKillsPerMatch);
+
+  let silverEarned = cappedKills * 50;
+  if (params.modeId === 'tdm100') {
+    if (cappedKills >= 10) silverEarned += 150;
+    if (cappedKills >= 20) silverEarned += 300;
+  }
+  if (params.won && !params.abandoned) {
+    silverEarned += cap.victoryReward;
+  }
+
+  const xpEarned = cappedKills * 30 + (params.won && !params.abandoned ? 120 : 25);
+  return { silverEarned, xpEarned, cappedKills };
 }
 
 export function mapFirebaseErrorMessage(err: unknown): string {
@@ -110,18 +154,19 @@ export function mapFirebaseErrorMessage(err: unknown): string {
     case 'auth/user-disabled':
       return 'Этот аккаунт заблокирован администратором.';
     case 'auth/too-many-requests':
-      return 'Слишком много попыток входа. Подождите немного и попробуйте снова.';
+      return 'Слишком много попыток. Подождите немного и попробуйте снова.';
     case 'auth/network-request-failed':
       return 'Ошибка сети. Проверьте подключение к интернету.';
     case 'auth/operation-not-allowed':
       return 'Вход по Email/Паролю не включён в Firebase Console (Authentication → Sign-in method).';
     case 'auth/requires-recent-login':
       return 'Требуется повторный вход в аккаунт для выполнения этой операции.';
-    case 'functions/not-found':
-      return 'Серверная функция не найдена. Убедитесь, что Cloud Functions развёрнуты в Firebase.';
-    case 'functions/unavailable':
-    case 'functions/internal':
-      return msg && !msg.startsWith('internal') ? msg : 'Серверная функция временно недоступна.';
+    case 'permission-denied':
+      return 'Недостаточно прав доступа или данные не прошли проверку правил безопасности.';
+    case 'already-exists':
+      return 'Запись с такими данными уже существует.';
+    case 'unavailable':
+      return 'База данных временно недоступна. Попробуйте повторить через пару секунд.';
     default:
       if (msg.includes('FirebaseError:')) {
         return msg.replace(/^Firebase:\s*/i, '').trim();

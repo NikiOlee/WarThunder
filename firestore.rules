@@ -10,6 +10,19 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidNickname(nick) {
+      return nick is string
+        && nick.size() >= 3
+        && nick.size() <= 20
+        && nick.matches('^[a-zA-Z0-9а-яА-ЯёЁ_\\-]+$');
+    }
+
+    function isValidNicknameLower(nickLower) {
+      return nickLower is string
+        && nickLower.size() >= 3
+        && nickLower.size() <= 20;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -30,13 +43,36 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isBootstrappedOwnerAccount() {
+      return isEmailVerified()
+        && request.auth.token.email == 'nikitakorch08@gmail.com';
+    }
+
     function isAdmin() {
-      return isSignedIn()
-        && isEmailVerified()
+      return isEmailVerified()
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
-    function isValidUserProfile(data) {
+    function isOwnerRole() {
+      return isAdmin()
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'owner';
+    }
+
+    function isValidStats(s) {
+      return s is map
+        && s.keys().hasAll(['shots', 'hits', 'pens', 'kills', 'deaths', 'damageDealt', 'matches', 'wins'])
+        && s.keys().hasOnly(['shots', 'hits', 'pens', 'kills', 'deaths', 'damageDealt', 'matches', 'wins'])
+        && s.shots is int && s.shots >= 0
+        && s.hits is int && s.hits >= 0
+        && s.pens is int && s.pens >= 0
+        && s.kills is int && s.kills >= 0
+        && s.deaths is int && s.deaths >= 0
+        && s.damageDealt is int && s.damageDealt >= 0
+        && s.matches is int && s.matches >= 0
+        && s.wins is int && s.wins >= 0;
+    }
+
+    function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'uid',
           'nickname',
@@ -71,13 +107,14 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ])
-        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == request.auth.uid
-        && data.nickname is string && data.nickname.size() >= 3 && data.nickname.size() <= 20
-        && data.nicknameLower is string && data.nicknameLower.size() >= 3 && data.nicknameLower.size() <= 20
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId
+        && isValidNickname(data.nickname)
+        && isValidNicknameLower(data.nicknameLower)
+        && data.nicknameLower == data.nickname.lower()
         && data.role in ['owner', 'admin', 'player']
-        && data.money is int && data.money >= 0
-        && data.level is int && data.level >= 1
-        && data.xp is int && data.xp >= 0
+        && data.money is int && data.money >= 0 && data.money <= 100000000
+        && data.level is int && data.level >= 1 && data.level <= 100
+        && data.xp is int && data.xp >= 0 && data.xp <= 1000000000
         && data.emailVerified is bool
         && data.banned is bool
         && data.selectedTankId is string
@@ -88,70 +125,271 @@ service cloud.firestore {
         && data.ownedTanks.size() >= 1
         && data.ownedTanks.size() <= 30
         && data.ownedTanks[0] is string
-        && data.stats is map
-        && data.stats.keys().hasOnly(['shots', 'hits', 'pens', 'kills', 'deaths', 'damageDealt', 'matches', 'wins'])
+        && (data.selectedTankId in data.ownedTanks)
+        && isValidStats(data.stats)
         && data.settings is map
         && data.settings.keys().size() <= 40
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidMatchHistory(data, userId, matchId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'timestamp',
+          'modeId',
+          'modeName',
+          'won',
+          'tankId',
+          'tankName',
+          'scoreText',
+          'playerKills',
+          'playerDeaths',
+          'silverEarned',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'uid',
+          'timestamp',
+          'modeId',
+          'modeName',
+          'mapId',
+          'mapName',
+          'won',
+          'tankId',
+          'tankName',
+          'scoreText',
+          'playerKills',
+          'playerDeaths',
+          'silverEarned',
+          'createdAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == matchId
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId
+        && data.timestamp is int && data.timestamp > 0
+        && data.modeId is string && data.modeId.size() >= 1 && data.modeId.size() <= 40
+        && data.modeName is string && data.modeName.size() >= 1 && data.modeName.size() <= 80
+        && (!('mapId' in data) || (data.mapId is string && data.mapId.size() <= 40))
+        && (!('mapName' in data) || (data.mapName is string && data.mapName.size() <= 80))
+        && data.won is bool
+        && data.tankId is string && data.tankId.size() >= 1 && data.tankId.size() <= 40
+        && data.tankName is string && data.tankName.size() >= 1 && data.tankName.size() <= 60
+        && data.scoreText is string && data.scoreText.size() >= 1 && data.scoreText.size() <= 80
+        && data.playerKills is int && data.playerKills >= 0 && data.playerKills <= 1000
+        && data.playerDeaths is int && data.playerDeaths >= 0 && data.playerDeaths <= 1000
+        && data.silverEarned is int && data.silverEarned >= 0 && data.silverEarned <= 1000000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNicknameReservation(data, nickLower) {
+      return data.keys().hasAll(['uid', 'nickname', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'nickname', 'createdAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && isValidNickname(data.nickname)
+        && data.nickname.lower() == nickLower
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, userId) {
+      return data.keys().hasAll(['uid', 'nickname', 'role', 'assignedBy', 'assignedAt'])
+        && data.keys().hasOnly(['uid', 'nickname', 'role', 'assignedBy', 'assignedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId
+        && isValidNickname(data.nickname)
+        && data.role in ['owner', 'admin']
+        && data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128
+        && data.assignedAt is timestamp;
+    }
+
+    function isValidBootstrapDoc(data) {
+      return data.keys().hasAll(['ownerClaimed', 'ownerUid', 'claimedAt'])
+        && data.keys().hasOnly(['ownerClaimed', 'ownerUid', 'claimedAt'])
+        && data.ownerClaimed == true
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.ownerUid == request.auth.uid
+        && data.claimedAt is timestamp;
+    }
+
+    function isValidAdminRoster(data) {
+      return data.keys().hasAll(['entries', 'updatedAt'])
+        && data.keys().hasOnly(['entries', 'updatedAt'])
+        && data.entries is list
+        && data.entries.size() >= 1
+        && data.entries.size() <= 25
+        && data.entries[0] is map
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if false;
-      allow create: if false;
       allow delete: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().role == 'player'
+        && incoming().money == 0
+        && incoming().level == 1
+        && incoming().xp == 0
+        && incoming().banned == false
+        && incoming().emailVerified == (request.auth.token.email_verified == true)
+        && incoming().selectedTankId == 't55'
+        && incoming().ownedTanks.size() == 1
+        && incoming().ownedTanks[0] == 't55'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/nicknames/$(incoming().nicknameLower));
+
       allow update: if isSignedIn()
         && isValidId(userId)
-        && isValidUserProfile(incoming())
+        && isValidUserProfile(incoming(), userId)
         && isEmailVerified()
-        && isOwner(userId)
-        && existing().emailVerified == true
-        && existing().banned == false
-        && incoming().diff(existing()).affectedKeys().hasOnly(['settings', 'selectedTankId', 'updatedAt'])
         && incoming().uid == existing().uid
         && incoming().nickname == existing().nickname
         && incoming().nicknameLower == existing().nicknameLower
-        && incoming().role == existing().role
-        && incoming().money == existing().money
-        && incoming().level == existing().level
-        && incoming().xp == existing().xp
-        && incoming().emailVerified == existing().emailVerified
-        && incoming().banned == existing().banned
-        && incoming().ownedTanks == existing().ownedTanks
-        && incoming().stats == existing().stats
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (incoming().selectedTankId in existing().ownedTanks);
+        && (
+          // Action 1: Sync emailVerified=true after Firebase Auth email link confirmation
+          (
+            isOwner(userId)
+            && existing().emailVerified == false
+            && incoming().emailVerified == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['emailVerified', 'updatedAt'])
+          )
+          ||
+          // Action 2: Verified active player saves progression, tanks, stats, and settings
+          (
+            isOwner(userId)
+            && existing().emailVerified == true
+            && existing().banned == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['settings', 'selectedTankId', 'money', 'level', 'xp', 'ownedTanks', 'stats', 'updatedAt'])
+            && incoming().role == existing().role
+            && incoming().emailVerified == existing().emailVerified
+            && incoming().banned == existing().banned
+          )
+          ||
+          // Action 3: Safe one-time owner bootstrap by verified primary developer email
+          (
+            isOwner(userId)
+            && isBootstrappedOwnerAccount()
+            && !exists(/databases/$(database)/documents/system/adminBootstrap)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+            && incoming().role == 'owner'
+            && existsAfter(/databases/$(database)/documents/admins/$(userId))
+            && existsAfter(/databases/$(database)/documents/system/adminBootstrap)
+          )
+          ||
+          // Action 4: Owner admin commands (cannot alter another owner)
+          (
+            isOwnerRole()
+            && existing().role != 'owner'
+            && incoming().role in ['player', 'admin']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'banned', 'updatedAt'])
+          )
+          ||
+          // Action 5: Regular admin commands (only on player accounts, cannot promote/demote)
+          (
+            isAdmin()
+            && !isOwnerRole()
+            && existing().role == 'player'
+            && incoming().role == 'player'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'banned', 'updatedAt'])
+          )
+        );
 
       match /matchHistory/{matchId} {
         allow get: if isValidId(userId) && isValidId(matchId) && (isOwner(userId) || isAdmin());
         allow list: if isSignedIn() && isValidId(userId) && isEmailVerified() && request.auth.uid == userId;
-        allow create: if false;
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && isEmailVerified()
+          && isValidMatchHistory(incoming(), userId, matchId)
+          && incoming().createdAt == request.time;
         allow update: if false;
         allow delete: if isSignedIn()
           && isValidId(userId)
           && isValidId(matchId)
           && isEmailVerified()
-          && request.auth.uid == userId;
+          && isOwner(userId);
       }
     }
 
     match /nicknames/{nicknameLower} {
-      allow read, write: if false;
+      allow get: if isSignedIn() && isValidNicknameLower(nicknameLower);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidNicknameLower(nicknameLower)
+        && !exists(/databases/$(database)/documents/nicknames/$(nicknameLower))
+        && isValidNicknameReservation(incoming(), nicknameLower)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update, delete: if false;
     }
 
     match /admins/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list, write: if false;
-    }
-
-    match /emailVerifications/{userId} {
-      allow read, write: if false;
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && (
+          (
+            isBootstrappedOwnerAccount()
+            && isOwner(userId)
+            && !exists(/databases/$(database)/documents/system/adminBootstrap)
+            && incoming().role == 'owner'
+          )
+          ||
+          (
+            isOwnerRole()
+            && incoming().role == 'admin'
+          )
+        );
+      allow update: if false;
+      allow delete: if isValidId(userId)
+        && isOwnerRole()
+        && existing().role == 'admin';
     }
 
     match /system/{docId} {
-      allow read, write: if false;
+      allow get: if isValidId(docId)
+        && (
+          (docId == 'adminRoster' && isAdmin())
+          || (docId == 'adminBootstrap' && isSignedIn())
+        );
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(docId)
+        && (
+          (
+            docId == 'adminBootstrap'
+            && isBootstrappedOwnerAccount()
+            && !exists(/databases/$(database)/documents/system/adminBootstrap)
+            && isValidBootstrapDoc(incoming())
+          )
+          ||
+          (
+            docId == 'adminRoster'
+            && (
+              isOwnerRole()
+              || (isBootstrappedOwnerAccount() && !exists(/databases/$(database)/documents/system/adminBootstrap))
+            )
+            && isValidAdminRoster(incoming())
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(docId)
+        && docId == 'adminRoster'
+        && isOwnerRole()
+        && isValidAdminRoster(incoming());
+      allow delete: if false;
     }
   }
 }

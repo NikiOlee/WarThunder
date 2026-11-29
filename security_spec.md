@@ -1,22 +1,22 @@
-# IRON & SKY Security Specification
+# Security Specification — IRON & SKY (Firebase Spark Tier)
 
-## Data Invariants
-1. Every `users/{userId}` document belongs exclusively to `request.auth.uid == userId`, can only be created via Cloud Functions (`registerProfile`), and never exposes email PII.
-2. Protected fields (`uid`, `nickname`, `nicknameLower`, `role`, `money`, `level`, `xp`, `emailVerified`, `banned`, `ownedTanks`, `stats`, `createdAt`) cannot be modified by clients via Firestore SDK.
-3. Clients can only update `settings`, `selectedTankId` (strictly restricted to `existing().ownedTanks`), and `updatedAt == request.time`, and only while `emailVerified == true` and `!banned`.
-4. `nicknames/{nicknameLower}`, `emailVerifications/{userId}`, `admins/{userId}` (list/write), and `system/{docId}` are strictly denied to direct client writes; all privileged actions run in Firebase Cloud Functions.
-5. `users/{userId}/matchHistory/{matchId}` can only be read or deleted by the owning user; creation/updates happen exclusively via server-side Cloud Functions.
+## 1. Data Invariants
+- Every `/users/{userId}` document can only be created for `request.auth.uid == userId`, with `role == 'player'`, `money == 0`, `level == 1`, `xp == 0`, `banned == false`, `ownedTanks == ['t55']`, `selectedTankId == 't55'`, and an atomic `/nicknames/{nicknameLower}` reservation enforced via `existsAfter()`.
+- `uid`, `nickname`, `nicknameLower`, and `createdAt` are immutable after creation; `/nicknames/{nicknameLower}` is append-only (`update` and `delete` denied), preventing impersonation or nickname theft.
+- `/users` collection `list` queries are forbidden (`allow list: if false`) to prevent profile enumeration or PII leaks.
+- Initial `owner` bootstrap (`/system/adminBootstrap` + `/admins/{uid}` + `role: 'owner'`) is restricted strictly to verified email `nikitakorch08@gmail.com` (`request.auth.token.email_verified == true`) and can happen only once (`!exists(/system/adminBootstrap)`). It is never granted by nickname alone.
+- Only `isOwnerRole()` can promote or demote `/admins/{uid}` (`role: 'admin'`) or update `/system/adminRoster`. Regular `admin` accounts can view `/system/adminRoster` and execute moderation/economy commands only on `player` accounts (`existing().role == 'player' && incoming().role == 'player'`), never touching `owner` or other `admin`s.
 
-## Dirty Dozen Adversarial Payloads (Must Return PERMISSION_DENIED)
-1. Unauthenticated read on `users/user123`.
-2. Authenticated user A reading `users/userB` (cross-account profile read).
-3. Client creating `users/user123` directly with `role: "owner"` and `money: 999999`.
-4. Authenticated verified user updating own `users/user123` with `role: "admin"`.
-5. Authenticated verified user updating own `users/user123` with `money: 100000`.
-6. Authenticated verified user updating own `users/user123` with `ownedTanks: ["t55", "maus"]`.
-7. Authenticated verified user updating `selectedTankId: "leopard2a7"` when `"leopard2a7"` is not in `ownedTanks`.
-8. Authenticated verified user sending a ghost field `{ isSuperAdmin: true }` in `users/user123` update.
-9. Unverified user (`email_verified == false`) attempting to update `settings` on `users/user123`.
-10. Client writing directly to `nicknames/thetrueadmin` to hijack or spoof a nickname.
-11. Client reading or writing `emailVerifications/user123` to read OTP hash or reset attempts.
-12. Client writing `admins/user123` (`role: "owner"`) or `system/adminBootstrap`.
+## 2. Dirty Dozen Attack Payloads (Must Return PERMISSION_DENIED)
+1. Unauthenticated read or write on `/users/{uid}`.
+2. Creating `/users/{uid}` with `role: 'owner'` or `role: 'admin'`.
+3. Creating `/users/{uid}` with `money: 999999` or `ownedTanks: ['m1a2sepv3']`.
+4. Creating `/users/{uid}` without an atomic `/nicknames/{nicknameLower}` reservation in the same batch.
+5. Overwriting or deleting an existing `/nicknames/{nicknameLower}` document to steal another player's nickname.
+6. Updating `users/{uid}` to escalate `role` from `'player'` to `'admin'` or `'owner'`.
+7. Updating `users/{uid}` when `emailVerified == false` or `banned == true`.
+8. Spoofing `uid` or `createdAt` on `/users/{uid}` or `/users/{uid}/matchHistory/{matchId}`.
+9. Listing `/users` (`collection(db, 'users')`) from any client, including admins.
+10. Bootstrapping `owner` in `/system/adminBootstrap` from any email other than verified `nikitakorch08@gmail.com`.
+11. Regular `admin` trying to demote/modify `owner` or promote another player to `admin`.
+12. Ghost/shadow field injection (e.g., `{ isSuperUser: true }`) on any collection.

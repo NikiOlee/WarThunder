@@ -1,9 +1,11 @@
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
+  updateProfile,
   type Unsubscribe,
   type User,
 } from 'firebase/auth';
@@ -20,21 +22,22 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { httpsCallable } from 'firebase/functions';
 import {
   auth,
   db,
-  functions,
   handleFirestoreError,
   OperationType,
 } from './client';
 import {
+  computeLevelFromXp,
+  computeMatchReward,
   mapFirebaseErrorMessage,
+  normalizeNickname,
+  OWNER_DEVELOPER_EMAIL,
   validateEmail,
   validateNickname,
   validatePassword,
   validateRegistrationInput,
-  validateVerificationCode,
 } from './accountValidation';
 import {
   clearPrivateEconomyState,
@@ -58,7 +61,9 @@ import {
 } from '../game/settings';
 import {
   clearPrivateSelectedTank,
+  getTankSpec,
   hydrateSelectedTankFromAccount,
+  TANK_CATALOG,
 } from '../game/tanks';
 
 export type AccountRole = 'owner' | 'admin' | 'player';
@@ -136,6 +141,7 @@ let profileUnsub: Unsubscribe | null = null;
 let hydratingFromCloud = false;
 let settingsSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let initialized = false;
+let registrationInFlight = false;
 
 function emit(): void {
   const snap: AccountSnapshot = {
@@ -181,6 +187,15 @@ function detachProfileListener(): void {
     profileUnsub();
     profileUnsub = null;
   }
+}
+
+function isPermissionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const anyErr = err as { code?: string; message?: string };
+  return (
+    String(anyErr.code || '').toLowerCase() === 'permission-denied' ||
+    String(anyErr.message || '').includes('Missing or insufficient permissions')
+  );
 }
 
 function normalizeProfileData(uid: string, raw: Record<string, unknown>): PlayerProfile {
@@ -254,9 +269,77 @@ async function loadCloudMatchHistory(uid: string): Promise<void> {
     });
     hydrateMatchHistoryFromAccount(items);
   } catch (err) {
-    if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
+    if (isPermissionError(err)) {
       handleFirestoreError(err, OperationType.LIST, path);
     }
+  }
+}
+
+async function createProfileDocsAtomically(user: User, nickname: string): Promise<void> {
+  const nickLower = normalizeNickname(nickname);
+  const emailLower = (user.email || '').trim().toLowerCase();
+  if (nickLower === 'thetrueadmin' && emailLower !== OWNER_DEVELOPER_EMAIL) {
+    throw new Error('Этот никнейм зарезервирован для главного администратора.');
+  }
+
+  const nickPath = `nicknames/${nickLower}`;
+  const nickRef = doc(db, 'nicknames', nickLower);
+  const userRef = doc(db, 'users', user.uid);
+
+  let nickSnap;
+  try {
+    nickSnap = await getDoc(nickRef);
+  } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.GET, nickPath);
+    }
+    throw err;
+  }
+
+  if (nickSnap.exists()) {
+    throw new Error('Этот никнейм уже занят. Выберите другой.');
+  }
+
+  const batch = writeBatch(db);
+  batch.set(nickRef, {
+    uid: user.uid,
+    nickname,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(userRef, {
+    uid: user.uid,
+    nickname,
+    nicknameLower: nickLower,
+    role: 'player',
+    money: 0,
+    level: 1,
+    xp: 0,
+    emailVerified: Boolean(user.emailVerified),
+    banned: false,
+    selectedTankId: 't55',
+    ownedTanks: ['t55'],
+    stats: {
+      shots: 0,
+      hits: 0,
+      pens: 0,
+      kills: 0,
+      deaths: 0,
+      damageDealt: 0,
+      matches: 0,
+      wins: 0,
+    },
+    settings: getSerializableSettings(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    if (isPermissionError(err)) {
+      throw new Error('Этот никнейм уже занят или профиль не прошёл проверку.');
+    }
+    throw err;
   }
 }
 
@@ -269,7 +352,7 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
   try {
     initialSnap = await getDoc(userRef);
   } catch (err) {
-    if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
+    if (isPermissionError(err)) {
       handleFirestoreError(err, OperationType.GET, userPath);
     }
     throw err;
@@ -282,7 +365,25 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
     return;
   }
 
-  const profile = normalizeProfileData(user.uid, initialSnap.data() as Record<string, unknown>);
+  let profile = normalizeProfileData(user.uid, initialSnap.data() as Record<string, unknown>);
+
+  // Sync Firebase Auth email verification status into Firestore profile automatically
+  if (user.emailVerified && !profile.emailVerified) {
+    await user.getIdToken(true);
+    try {
+      await updateDoc(userRef, {
+        emailVerified: true,
+        updatedAt: serverTimestamp(),
+      });
+      profile = { ...profile, emailVerified: true };
+    } catch (err) {
+      if (isPermissionError(err)) {
+        handleFirestoreError(err, OperationType.UPDATE, userPath);
+      }
+      throw err;
+    }
+  }
+
   currentProfile = profile;
 
   if (!user.emailVerified || !profile.emailVerified) {
@@ -341,7 +442,7 @@ export function initAccountStore(): void {
         settings: getSerializableSettings(),
         updatedAt: serverTimestamp(),
       }).catch((err) => {
-        if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
+        if (isPermissionError(err)) {
           handleFirestoreError(err, OperationType.UPDATE, path);
         }
       });
@@ -360,6 +461,7 @@ export function initAccountStore(): void {
 
     currentStatus = 'loading';
     emit();
+    if (registrationInFlight) return;
     void syncUserDocument(user, true).catch((err) => {
       console.error('Failed to load player profile:', err);
       currentStatus = 'unauthenticated';
@@ -377,6 +479,9 @@ export async function loginWithEmail(email: string, password: string): Promise<v
   try {
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
     await cred.user.reload();
+    if (cred.user.emailVerified) {
+      await cred.user.getIdToken(true);
+    }
     await syncUserDocument(cred.user, true);
   } catch (err) {
     throw new Error(mapFirebaseErrorMessage(err));
@@ -394,30 +499,18 @@ export async function registerAccount(input: {
 
   const nickname = input.nickname.trim();
   const email = input.email.trim();
-
-  try {
-    const checkNickFn = httpsCallable<{ nickname: string }, { available: boolean; reason?: string }>(
-      functions,
-      'checkNicknameAvailability',
-    );
-    const nickRes = await checkNickFn({ nickname });
-    if (!nickRes.data.available) {
-      throw new Error(nickRes.data.reason || 'Этот никнейм уже занят.');
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message && !err.message.includes('functions/')) {
-      throw err;
-    }
-    throw new Error(mapFirebaseErrorMessage(err));
+  const nickLower = normalizeNickname(nickname);
+  if (nickLower === 'thetrueadmin' && email.toLowerCase() !== OWNER_DEVELOPER_EMAIL) {
+    throw new Error('Этот никнейм зарезервирован для главного администратора.');
   }
 
   let createdUser: User | null = null;
+  registrationInFlight = true;
   try {
     const cred = await createUserWithEmailAndPassword(auth, email, input.password);
     createdUser = cred.user;
-
-    const registerProfileFn = httpsCallable<{ nickname: string }, { ok: boolean }>(functions, 'registerProfile');
-    await registerProfileFn({ nickname });
+    await updateProfile(createdUser, { displayName: nickname }).catch(() => undefined);
+    await createProfileDocsAtomically(createdUser, nickname);
   } catch (err) {
     if (createdUser) {
       try {
@@ -426,14 +519,16 @@ export async function registerAccount(input: {
         await signOut(auth).catch(() => undefined);
       }
     }
+    registrationInFlight = false;
     throw new Error(mapFirebaseErrorMessage(err));
   }
+  registrationInFlight = false;
 
   let warning: string | undefined;
   let verificationEmailSent = false;
   try {
-    const sendCodeFn = httpsCallable<Record<string, never>, { ok: boolean }>(functions, 'sendVerificationCode');
-    await sendCodeFn({});
+    auth.languageCode = settings.language || 'ru';
+    await sendEmailVerification(createdUser);
     verificationEmailSent = true;
   } catch (err) {
     warning = mapFirebaseErrorMessage(err);
@@ -446,58 +541,64 @@ export async function registerAccount(input: {
   return { verificationEmailSent, warning };
 }
 
-export async function completeMissingProfile(nicknameRaw: string): Promise<{ verificationEmailSent: boolean; warning?: string }> {
+export async function completeMissingProfile(
+  nicknameRaw: string,
+): Promise<{ verificationEmailSent: boolean; warning?: string }> {
   const check = validateNickname(nicknameRaw);
   if (!check.ok) throw new Error(check.error);
-  if (!auth.currentUser) throw new Error('Требуется вход в аккаунт.');
+  const user = auth.currentUser;
+  if (!user) throw new Error('Требуется вход в аккаунт.');
 
   try {
-    const registerProfileFn = httpsCallable<{ nickname: string }, { ok: boolean }>(functions, 'registerProfile');
-    await registerProfileFn({ nickname: nicknameRaw.trim() });
+    await createProfileDocsAtomically(user, nicknameRaw.trim());
+    await updateProfile(user, { displayName: nicknameRaw.trim() }).catch(() => undefined);
   } catch (err) {
     throw new Error(mapFirebaseErrorMessage(err));
   }
 
   let warning: string | undefined;
   let verificationEmailSent = false;
-  try {
-    const sendCodeFn = httpsCallable<Record<string, never>, { ok: boolean }>(functions, 'sendVerificationCode');
-    await sendCodeFn({});
-    verificationEmailSent = true;
-  } catch (err) {
-    warning = mapFirebaseErrorMessage(err);
+  if (!user.emailVerified) {
+    try {
+      auth.languageCode = settings.language || 'ru';
+      await sendEmailVerification(user);
+      verificationEmailSent = true;
+    } catch (err) {
+      warning = mapFirebaseErrorMessage(err);
+    }
   }
 
-  await auth.currentUser.reload();
-  await syncUserDocument(auth.currentUser, true);
+  await user.reload();
+  if (user.emailVerified) {
+    await user.getIdToken(true);
+  }
+  await syncUserDocument(user, true);
   return { verificationEmailSent, warning };
 }
 
-export async function resendVerificationCode(): Promise<{ cooldownSeconds: number }> {
+export async function resendVerificationEmail(): Promise<{ cooldownSeconds: number }> {
   if (!auth.currentUser) throw new Error('Требуется вход в аккаунт.');
   try {
-    const sendCodeFn = httpsCallable<Record<string, never>, { ok: boolean; cooldownSeconds?: number }>(
-      functions,
-      'sendVerificationCode',
-    );
-    const res = await sendCodeFn({});
-    return { cooldownSeconds: res.data.cooldownSeconds ?? 60 };
+    auth.languageCode = settings.language || 'ru';
+    await sendEmailVerification(auth.currentUser);
+    return { cooldownSeconds: 60 };
   } catch (err) {
     throw new Error(mapFirebaseErrorMessage(err));
   }
 }
 
-export async function submitVerificationCode(codeRaw: string): Promise<void> {
-  const check = validateVerificationCode(codeRaw);
-  if (!check.ok) throw new Error(check.error);
-  if (!auth.currentUser) throw new Error('Требуется вход в аккаунт.');
+export async function checkEmailVerificationStatus(): Promise<{ verified: boolean }> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Требуется вход в аккаунт.');
 
   try {
-    const verifyFn = httpsCallable<{ code: string }, { ok: boolean }>(functions, 'verifyEmailCode');
-    await verifyFn({ code: codeRaw.trim() });
-    await auth.currentUser.getIdToken(true);
-    await auth.currentUser.reload();
-    await syncUserDocument(auth.currentUser, true);
+    await user.reload();
+    if (!user.emailVerified) {
+      return { verified: false };
+    }
+    await user.getIdToken(true);
+    await syncUserDocument(user, true);
+    return { verified: true };
   } catch (err) {
     throw new Error(mapFirebaseErrorMessage(err));
   }
@@ -532,7 +633,7 @@ export async function saveSelectedTankToCloud(tankId: string): Promise<void> {
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
+    if (isPermissionError(err)) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
   }
@@ -543,30 +644,66 @@ export async function purchaseTankViaServer(tankId: string): Promise<{
   ownedTanks: string[];
   selectedTankId: string;
 }> {
-  if (currentStatus !== 'authenticated' || !currentUser) {
+  if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
     throw new Error('Требуется авторизация.');
   }
+  const spec = getTankSpec(tankId);
+  if (spec.id !== tankId || !(tankId in TANK_CATALOG)) {
+    throw new Error('Неизвестная модель танка.');
+  }
+
+  const userPath = `users/${currentUser.uid}`;
+  const userRef = doc(db, 'users', currentUser.uid);
+
+  let snap;
   try {
-    const fn = httpsCallable<{ tankId: string }, { ok: boolean; money: number; ownedTanks: string[]; selectedTankId: string }>(
-      functions,
-      'purchaseTank',
-    );
-    const res = await fn({ tankId });
-    hydrateEconomyFromAccount(res.data.money, res.data.ownedTanks);
-    hydrateSelectedTankFromAccount(res.data.selectedTankId);
-    if (currentProfile) {
-      currentProfile = {
-        ...currentProfile,
-        money: res.data.money,
-        ownedTanks: res.data.ownedTanks,
-        selectedTankId: res.data.selectedTankId,
-      };
-      emit();
-    }
-    return res.data;
+    snap = await getDoc(userRef);
   } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.GET, userPath);
+    }
     throw new Error(mapFirebaseErrorMessage(err));
   }
+
+  if (!snap.exists()) {
+    throw new Error('Профиль игрока не найден.');
+  }
+
+  const fresh = normalizeProfileData(currentUser.uid, snap.data() as Record<string, unknown>);
+  if (fresh.ownedTanks.includes(tankId)) {
+    throw new Error('Этот танк уже находится в вашем ангаре.');
+  }
+  if (fresh.money < spec.priceSilver) {
+    throw new Error('Недостаточно серебра для покупки.');
+  }
+
+  const nextMoney = fresh.money - spec.priceSilver;
+  const nextOwned = [...fresh.ownedTanks, tankId];
+
+  try {
+    await updateDoc(userRef, {
+      money: nextMoney,
+      ownedTanks: nextOwned,
+      selectedTankId: tankId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.UPDATE, userPath);
+    }
+    throw new Error(mapFirebaseErrorMessage(err));
+  }
+
+  hydrateEconomyFromAccount(nextMoney, nextOwned);
+  hydrateSelectedTankFromAccount(tankId);
+  currentProfile = {
+    ...fresh,
+    money: nextMoney,
+    ownedTanks: nextOwned,
+    selectedTankId: tankId,
+  };
+  emit();
+  return { money: nextMoney, ownedTanks: nextOwned, selectedTankId: tankId };
 }
 
 export async function recordMatchViaServer(payload: {
@@ -586,27 +723,96 @@ export async function recordMatchViaServer(payload: {
   pensDelta: number;
   damageDelta: number;
 }): Promise<void> {
-  if (currentStatus !== 'authenticated' || !currentUser) return;
+  if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) return;
+
+  const uid = currentUser.uid;
+  const userPath = `users/${uid}`;
+  const userRef = doc(db, 'users', uid);
+
+  const shotsDelta = Math.max(0, Math.min(1000, Math.floor(Number(payload.shotsDelta) || 0)));
+  const hitsDelta = Math.max(0, Math.min(shotsDelta, Math.floor(Number(payload.hitsDelta) || 0)));
+  const pensDelta = Math.max(0, Math.min(hitsDelta, Math.floor(Number(payload.pensDelta) || 0)));
+  const damageDelta = Math.max(0, Math.min(150_000, Math.floor(Number(payload.damageDelta) || 0)));
+  const playerDeaths = Math.max(0, Math.min(200, Math.floor(Number(payload.playerDeaths) || 0)));
+
+  const reward = computeMatchReward({
+    modeId: payload.modeId,
+    won: Boolean(payload.won),
+    playerKills: payload.playerKills,
+    abandoned: payload.abandoned,
+  });
+
   try {
-    const fn = httpsCallable<
-      typeof payload,
-      { ok: boolean; money: number; xp: number; level: number; stats: PlayerStats; silverEarned: number }
-    >(functions, 'recordMatchResult');
-    const res = await fn(payload);
-    if (currentProfile) {
-      currentProfile = {
-        ...currentProfile,
-        money: res.data.money,
-        xp: res.data.xp,
-        level: res.data.level,
-        stats: res.data.stats,
-      };
-      hydrateEconomyFromAccount(res.data.money, currentProfile.ownedTanks);
-      hydratePlayerSkillFromAccount(res.data.stats);
-      emit();
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) return;
+    const fresh = normalizeProfileData(uid, snap.data() as Record<string, unknown>);
+
+    const nextMoney = fresh.money + reward.silverEarned;
+    const nextXp = fresh.xp + reward.xpEarned;
+    const nextLevel = Math.max(fresh.level, computeLevelFromXp(nextXp));
+    const nextStats: PlayerStats = {
+      shots: fresh.stats.shots + shotsDelta,
+      hits: fresh.stats.hits + hitsDelta,
+      pens: fresh.stats.pens + pensDelta,
+      kills: fresh.stats.kills + reward.cappedKills,
+      deaths: fresh.stats.deaths + playerDeaths,
+      damageDealt: fresh.stats.damageDealt + damageDelta,
+      matches: fresh.stats.matches + 1,
+      wins: fresh.stats.wins + (payload.won && !payload.abandoned ? 1 : 0),
+    };
+
+    const batch = writeBatch(db);
+    batch.update(userRef, {
+      money: nextMoney,
+      xp: nextXp,
+      level: nextLevel,
+      stats: nextStats,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (!payload.abandoned) {
+      const historyRef = doc(collection(db, `users/${uid}/matchHistory`));
+      const modeId = (payload.modeId || 'tdm100').trim().slice(0, 40) || 'tdm100';
+      const modeName = (payload.modeName || modeId).trim().slice(0, 80) || modeId;
+      const tankId = (payload.tankId || 't55').trim().slice(0, 40) || 't55';
+      const tankName = (payload.tankName || 'Т-55').trim().slice(0, 60) || 'Т-55';
+      const scoreText = (payload.scoreText || '0 : 0').trim().slice(0, 80) || '0 : 0';
+      batch.set(historyRef, {
+        id: historyRef.id,
+        uid,
+        timestamp: Math.floor(Date.now()),
+        modeId,
+        modeName,
+        mapId: (payload.mapId || 'hills').trim().slice(0, 40),
+        mapName: (payload.mapName || '').trim().slice(0, 80),
+        won: Boolean(payload.won),
+        tankId,
+        tankName,
+        scoreText,
+        playerKills: reward.cappedKills,
+        playerDeaths,
+        silverEarned: reward.silverEarned,
+        createdAt: serverTimestamp(),
+      });
     }
-    await loadCloudMatchHistory(currentUser.uid);
+
+    await batch.commit();
+
+    currentProfile = {
+      ...fresh,
+      money: nextMoney,
+      xp: nextXp,
+      level: nextLevel,
+      stats: nextStats,
+    };
+    hydrateEconomyFromAccount(nextMoney, currentProfile.ownedTanks);
+    hydratePlayerSkillFromAccount(nextStats);
+    emit();
+    await loadCloudMatchHistory(uid);
   } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.WRITE, userPath);
+    }
     console.warn('Cloud match sync failed:', err);
   }
 }
@@ -622,49 +828,293 @@ export async function clearMatchHistoryInCloud(): Promise<void> {
     snap.docs.forEach((d) => batch.delete(d.ref));
     await batch.commit();
   } catch (err) {
-    if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
+    if (isPermissionError(err)) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
   }
 }
 
+function normalizeRosterEntries(raw: unknown): AdminListEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const dedup = new Map<string, AdminListEntry>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const uid = String(rec.uid || '').trim();
+    const nickname = String(rec.nickname || '').trim();
+    if (!uid || !nickname) continue;
+    dedup.set(uid, {
+      uid,
+      nickname,
+      role: rec.role === 'owner' ? 'owner' : 'admin',
+      assignedBy: String(rec.assignedBy || 'system'),
+      assignedAtMs: Math.max(0, Math.floor(Number(rec.assignedAtMs) || 0)),
+    });
+  }
+  return Array.from(dedup.values()).sort((a, b) => {
+    if (a.role !== b.role) return a.role === 'owner' ? -1 : 1;
+    return a.nickname.localeCompare(b.nickname, 'ru');
+  });
+}
+
+export async function claimInitialOwner(): Promise<{ role: AccountRole; nickname: string }> {
+  const user = auth.currentUser;
+  if (!user || !currentProfile) {
+    throw new Error('Требуется вход в аккаунт.');
+  }
+  if ((user.email || '').trim().toLowerCase() !== OWNER_DEVELOPER_EMAIL) {
+    throw new Error('Права владельца доступны только подтверждённой почте разработчика.');
+  }
+  if (!user.emailVerified || !currentProfile.emailVerified) {
+    throw new Error('Сначала подтвердите электронную почту.');
+  }
+
+  await user.getIdToken(true);
+
+  const bootRef = doc(db, 'system', 'adminBootstrap');
+  const bootSnap = await getDoc(bootRef);
+  if (bootSnap.exists() && bootSnap.data()?.ownerClaimed === true) {
+    throw new Error('Главный администратор уже активирован.');
+  }
+
+  const nowMs = Date.now();
+  const batch = writeBatch(db);
+  batch.set(bootRef, {
+    ownerClaimed: true,
+    ownerUid: user.uid,
+    claimedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'admins', user.uid), {
+    uid: user.uid,
+    nickname: currentProfile.nickname,
+    role: 'owner',
+    assignedBy: 'system-bootstrap',
+    assignedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'users', user.uid), {
+    role: 'owner',
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'system', 'adminRoster'), {
+    entries: [
+      {
+        uid: user.uid,
+        nickname: currentProfile.nickname,
+        role: 'owner',
+        assignedBy: 'system-bootstrap',
+        assignedAtMs: nowMs,
+      },
+    ],
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.WRITE, 'system/adminBootstrap');
+    }
+    throw new Error(mapFirebaseErrorMessage(err));
+  }
+
+  await syncUserDocument(user, false);
+  return { role: 'owner', nickname: currentProfile.nickname };
+}
+
 export async function fetchAdminsList(): Promise<AdminListEntry[]> {
+  if (currentStatus !== 'authenticated' || !currentProfile) {
+    throw new Error('Требуется авторизация.');
+  }
+  if (currentProfile.role === 'player') {
+    throw new Error('Недостаточно прав для просмотра списка администраторов.');
+  }
+
+  const rosterPath = 'system/adminRoster';
   try {
-    const fn = httpsCallable<Record<string, never>, { ok: boolean; admins: AdminListEntry[] }>(
-      functions,
-      'listAdmins',
-    );
-    const res = await fn({});
-    return res.data.admins;
+    const snap = await getDoc(doc(db, 'system', 'adminRoster'));
+    if (!snap.exists()) {
+      return [
+        {
+          uid: currentProfile.uid,
+          nickname: currentProfile.nickname,
+          role: currentProfile.role === 'owner' ? 'owner' : 'admin',
+          assignedBy: 'system',
+          assignedAtMs: 0,
+        },
+      ];
+    }
+    return normalizeRosterEntries(snap.data().entries);
   } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.GET, rosterPath);
+    }
     throw new Error(mapFirebaseErrorMessage(err));
   }
 }
 
-export async function promoteAdminByNickname(nickname: string): Promise<{ nickname: string }> {
+export async function promoteAdminByNickname(nicknameRaw: string): Promise<{ nickname: string }> {
+  if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
+    throw new Error('Требуется авторизация.');
+  }
+  if (currentProfile.role !== 'owner') {
+    throw new Error('Назначать администраторов может только владелец (owner).');
+  }
+
+  const nickCheck = validateNickname(nicknameRaw);
+  if (!nickCheck.ok) throw new Error(nickCheck.error);
+  const nickLower = normalizeNickname(nicknameRaw);
+
+  const nickSnap = await getDoc(doc(db, 'nicknames', nickLower));
+  if (!nickSnap.exists()) {
+    throw new Error(`Игрок с никнеймом "${nicknameRaw.trim()}" не найден.`);
+  }
+  const targetUid = String(nickSnap.data()?.uid || '');
+  if (!targetUid) throw new Error('Некорректная запись игрока.');
+  if (targetUid === currentUser.uid) {
+    throw new Error('Владелец не может изменить собственную роль.');
+  }
+
+  const targetUserRef = doc(db, 'users', targetUid);
+  const targetAdminRef = doc(db, 'admins', targetUid);
+  const rosterRef = doc(db, 'system', 'adminRoster');
+
+  const [targetUserSnap, targetAdminSnap, rosterSnap] = await Promise.all([
+    getDoc(targetUserRef),
+    getDoc(targetAdminRef),
+    getDoc(rosterRef),
+  ]);
+
+  if (!targetUserSnap.exists()) {
+    throw new Error('Профиль игрока не найден.');
+  }
+  const targetProfile = normalizeProfileData(targetUid, targetUserSnap.data() as Record<string, unknown>);
+  if (targetProfile.role === 'owner') {
+    throw new Error('Нельзя изменить права главного администратора.');
+  }
+  if (targetAdminSnap.exists() || targetProfile.role === 'admin') {
+    throw new Error(`Игрок ${targetProfile.nickname} уже является администратором.`);
+  }
+
+  const existingEntries = rosterSnap.exists() ? normalizeRosterEntries(rosterSnap.data().entries) : [];
+  if (existingEntries.length >= 25) {
+    throw new Error('Достигнут лимит администраторов (25).');
+  }
+
+  const nextEntries = normalizeRosterEntries([
+    ...existingEntries.filter((e) => e.uid !== targetUid),
+    {
+      uid: targetUid,
+      nickname: targetProfile.nickname,
+      role: 'admin',
+      assignedBy: currentProfile.nickname,
+      assignedAtMs: Date.now(),
+    },
+  ]);
+
+  const batch = writeBatch(db);
+  batch.update(targetUserRef, {
+    role: 'admin',
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(targetAdminRef, {
+    uid: targetUid,
+    nickname: targetProfile.nickname,
+    role: 'admin',
+    assignedBy: currentProfile.nickname,
+    assignedAt: serverTimestamp(),
+  });
+  if (rosterSnap.exists()) {
+    batch.update(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
+  } else {
+    batch.set(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
+  }
+
   try {
-    const fn = httpsCallable<{ nickname: string }, { ok: boolean; nickname: string }>(
-      functions,
-      'promoteAdminByNickname',
-    );
-    const res = await fn({ nickname: nickname.trim() });
-    return { nickname: res.data.nickname };
+    await batch.commit();
   } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.WRITE, `admins/${targetUid}`);
+    }
     throw new Error(mapFirebaseErrorMessage(err));
   }
+
+  return { nickname: targetProfile.nickname };
 }
 
-export async function demoteAdminByNickname(nickname: string): Promise<{ nickname: string }> {
+export async function demoteAdminByNickname(nicknameRaw: string): Promise<{ nickname: string }> {
+  if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
+    throw new Error('Требуется авторизация.');
+  }
+  if (currentProfile.role !== 'owner') {
+    throw new Error('Снимать права администратора может только владелец (owner).');
+  }
+
+  const nickCheck = validateNickname(nicknameRaw);
+  if (!nickCheck.ok) throw new Error(nickCheck.error);
+  const nickLower = normalizeNickname(nicknameRaw);
+
+  const nickSnap = await getDoc(doc(db, 'nicknames', nickLower));
+  if (!nickSnap.exists()) {
+    throw new Error(`Игрок с никнеймом "${nicknameRaw.trim()}" не найден.`);
+  }
+  const targetUid = String(nickSnap.data()?.uid || '');
+  if (!targetUid) throw new Error('Некорректная запись игрока.');
+  if (targetUid === currentUser.uid) {
+    throw new Error('Владелец не может снять права с самого себя.');
+  }
+
+  const targetUserRef = doc(db, 'users', targetUid);
+  const targetAdminRef = doc(db, 'admins', targetUid);
+  const rosterRef = doc(db, 'system', 'adminRoster');
+
+  const [targetUserSnap, targetAdminSnap, rosterSnap] = await Promise.all([
+    getDoc(targetUserRef),
+    getDoc(targetAdminRef),
+    getDoc(rosterRef),
+  ]);
+
+  if (!targetUserSnap.exists()) {
+    throw new Error('Профиль игрока не найден.');
+  }
+  const targetProfile = normalizeProfileData(targetUid, targetUserSnap.data() as Record<string, unknown>);
+  if (!targetAdminSnap.exists() || targetAdminSnap.data()?.role !== 'admin') {
+    throw new Error(`Игрок ${targetProfile.nickname} не является обычным администратором.`);
+  }
+
+  const existingEntries = rosterSnap.exists() ? normalizeRosterEntries(rosterSnap.data().entries) : [];
+  const nextEntries = existingEntries.filter((e) => e.uid !== targetUid);
+  if (nextEntries.length === 0) {
+    nextEntries.push({
+      uid: currentProfile.uid,
+      nickname: currentProfile.nickname,
+      role: 'owner',
+      assignedBy: 'system-bootstrap',
+      assignedAtMs: Date.now(),
+    });
+  }
+
+  const batch = writeBatch(db);
+  batch.update(targetUserRef, {
+    role: 'player',
+    updatedAt: serverTimestamp(),
+  });
+  batch.delete(targetAdminRef);
+  if (rosterSnap.exists()) {
+    batch.update(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
+  } else {
+    batch.set(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
+  }
+
   try {
-    const fn = httpsCallable<{ nickname: string }, { ok: boolean; nickname: string }>(
-      functions,
-      'demoteAdminByNickname',
-    );
-    const res = await fn({ nickname: nickname.trim() });
-    return { nickname: res.data.nickname };
+    await batch.commit();
   } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.WRITE, `admins/${targetUid}`);
+    }
     throw new Error(mapFirebaseErrorMessage(err));
   }
+
+  return { nickname: targetProfile.nickname };
 }
 
 export async function runAdminCommand(payload: {
@@ -675,30 +1125,135 @@ export async function runAdminCommand(payload: {
   tankId?: string;
   banned?: boolean;
 }): Promise<AdminTargetSummary> {
-  try {
-    const fn = httpsCallable<typeof payload, { ok: boolean; target: AdminTargetSummary }>(
-      functions,
-      'adminExecuteCommand',
-    );
-    const res = await fn(payload);
-    return res.data.target;
-  } catch (err) {
-    throw new Error(mapFirebaseErrorMessage(err));
+  if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
+    throw new Error('Требуется авторизация.');
   }
-}
+  if (currentProfile.role === 'player') {
+    throw new Error('Доступ к административным командам запрещён.');
+  }
 
-export async function claimInitialOwner(bootstrapSecret: string): Promise<{ role: AccountRole; nickname: string }> {
-  if (!auth.currentUser) throw new Error('Требуется вход в аккаунт.');
+  const nickCheck = validateNickname(payload.targetNickname);
+  if (!nickCheck.ok) throw new Error(nickCheck.error);
+  const nickLower = normalizeNickname(payload.targetNickname);
+
+  const nickSnap = await getDoc(doc(db, 'nicknames', nickLower));
+  if (!nickSnap.exists()) {
+    throw new Error(`Игрок "${payload.targetNickname.trim()}" не найден.`);
+  }
+  const targetUid = String(nickSnap.data()?.uid || '');
+  const targetPath = `users/${targetUid}`;
+  const targetRef = doc(db, 'users', targetUid);
+
+  let targetSnap;
   try {
-    const fn = httpsCallable<{ bootstrapSecret: string }, { ok: boolean; role: AccountRole; nickname: string }>(
-      functions,
-      'claimInitialOwner',
-    );
-    const res = await fn({ bootstrapSecret: bootstrapSecret.trim() });
-    await auth.currentUser.getIdToken(true);
-    await syncUserDocument(auth.currentUser, false);
-    return { role: res.data.role, nickname: res.data.nickname };
+    targetSnap = await getDoc(targetRef);
   } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.GET, targetPath);
+    }
     throw new Error(mapFirebaseErrorMessage(err));
   }
+
+  if (!targetSnap.exists()) {
+    throw new Error('Профиль цели не найден.');
+  }
+
+  const target = normalizeProfileData(targetUid, targetSnap.data() as Record<string, unknown>);
+
+  if (payload.action === 'lookup_player') {
+    return {
+      uid: target.uid,
+      nickname: target.nickname,
+      role: target.role,
+      money: target.money,
+      level: target.level,
+      banned: target.banned,
+      emailVerified: target.emailVerified,
+      ownedTanks: target.ownedTanks,
+      stats: target.stats,
+    };
+  }
+
+  if (payload.action === 'set_ban' && targetUid === currentUser.uid) {
+    throw new Error('Нельзя заблокировать самого себя.');
+  }
+
+  if (currentProfile.role === 'admin' && target.role !== 'player') {
+    throw new Error('Обычный администратор может применять команды только к обычным игрокам.');
+  }
+
+  if (currentProfile.role === 'owner' && target.role === 'owner' && targetUid !== currentUser.uid) {
+    throw new Error('Нельзя изменять профиль другого владельца.');
+  }
+
+  const updates: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  let nextMoney = target.money;
+  let nextLevel = target.level;
+  let nextOwnedTanks = [...target.ownedTanks];
+  let nextStats = { ...target.stats };
+  let nextBanned = target.banned;
+
+  if (payload.action === 'grant_silver') {
+    const amount = Math.floor(Number(payload.amount));
+    const maxDelta = currentProfile.role === 'owner' ? 10_000_000 : 100_000;
+    if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > maxDelta) {
+      throw new Error(`Укажите сумму серебра от -${maxDelta} до ${maxDelta}.`);
+    }
+    nextMoney = Math.max(0, Math.min(100_000_000, target.money + amount));
+    updates.money = nextMoney;
+  } else if (payload.action === 'set_level') {
+    const level = Math.floor(Number(payload.level));
+    if (!Number.isFinite(level) || level < 1 || level > 100) {
+      throw new Error('Уровень должен быть от 1 до 100.');
+    }
+    nextLevel = level;
+    updates.level = nextLevel;
+  } else if (payload.action === 'grant_tank') {
+    const tankId = String(payload.tankId || '').trim();
+    if (!(tankId in TANK_CATALOG)) {
+      throw new Error('Указан неизвестный ID танка.');
+    }
+    if (!nextOwnedTanks.includes(tankId)) {
+      nextOwnedTanks.push(tankId);
+    }
+    updates.ownedTanks = nextOwnedTanks;
+  } else if (payload.action === 'reset_stats') {
+    nextStats = {
+      shots: 0,
+      hits: 0,
+      pens: 0,
+      kills: 0,
+      deaths: 0,
+      damageDealt: 0,
+      matches: 0,
+      wins: 0,
+    };
+    updates.stats = nextStats;
+  } else if (payload.action === 'set_ban') {
+    nextBanned = Boolean(payload.banned);
+    updates.banned = nextBanned;
+  }
+
+  try {
+    await updateDoc(targetRef, updates);
+  } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.UPDATE, targetPath);
+    }
+    throw new Error(mapFirebaseErrorMessage(err));
+  }
+
+  return {
+    uid: target.uid,
+    nickname: target.nickname,
+    role: target.role,
+    money: nextMoney,
+    level: nextLevel,
+    banned: nextBanned,
+    emailVerified: target.emailVerified,
+    ownedTanks: nextOwnedTanks,
+    stats: nextStats,
+  };
 }

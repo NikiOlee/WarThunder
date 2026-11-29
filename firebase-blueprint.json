@@ -27,11 +27,11 @@
         "role": {
           "type": "string",
           "enum": ["owner", "admin", "player"],
-          "description": "Server-assigned RBAC role."
+          "description": "Assigned RBAC role."
         },
         "money": {
           "type": "integer",
-          "description": "Silver balance managed by server."
+          "description": "Silver balance."
         },
         "level": {
           "type": "integer",
@@ -43,11 +43,11 @@
         },
         "emailVerified": {
           "type": "boolean",
-          "description": "Verified via 6-digit email code."
+          "description": "Verified via Firebase Auth email link."
         },
         "banned": {
           "type": "boolean",
-          "description": "Server-managed moderation flag."
+          "description": "Admin moderation ban flag."
         },
         "selectedTankId": {
           "type": "string",
@@ -95,7 +95,7 @@
     },
     "MatchHistoryRecord": {
       "title": "MatchHistoryRecord",
-      "description": "Server-recorded battle history entry for a player.",
+      "description": "Recorded battle history entry for a player.",
       "type": "object",
       "properties": {
         "id": {
@@ -140,7 +140,7 @@
     },
     "NicknameReservation": {
       "title": "NicknameReservation",
-      "description": "Server-only uniqueness registry mapping lowercase nickname to owner UID.",
+      "description": "Immutable nickname uniqueness index mapping lowercase nickname to owner UID.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
@@ -151,7 +151,7 @@
     },
     "AdminRecord": {
       "title": "AdminRecord",
-      "description": "Server-managed administrator / owner registry.",
+      "description": "Protected administrator / owner role marker document.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
@@ -162,30 +162,17 @@
       },
       "required": ["uid", "nickname", "role", "assignedBy", "assignedAt"]
     },
-    "EmailVerificationRecord": {
-      "title": "EmailVerificationRecord",
-      "description": "Server-only salted scrypt hash and rate-limit state for 6-digit OTP verification.",
-      "type": "object",
-      "properties": {
-        "uid": { "type": "string", "maxLength": 128 },
-        "codeHash": { "type": "string", "maxLength": 128 },
-        "salt": { "type": "string", "maxLength": 64 },
-        "attempts": { "type": "integer" },
-        "expiresAt": { "type": "string", "format": "date-time" },
-        "lastSentAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["uid", "codeHash", "salt", "attempts", "expiresAt", "lastSentAt"]
-    },
-    "SystemBootstrap": {
-      "title": "SystemBootstrap",
-      "description": "Server-only one-time initial owner bootstrap lock.",
+    "SystemDocument": {
+      "title": "SystemDocument",
+      "description": "System lock (adminBootstrap) and owner-maintained admin roster (adminRoster).",
       "type": "object",
       "properties": {
         "ownerClaimed": { "type": "boolean" },
         "ownerUid": { "type": "string", "maxLength": 128 },
-        "claimedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["ownerClaimed"]
+        "claimedAt": { "type": "string", "format": "date-time" },
+        "entries": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
     }
   },
   "firestore": {
@@ -199,19 +186,15 @@
     },
     "/nicknames/{nicknameLower}": {
       "schema": { "$ref": "#/entities/NicknameReservation" },
-      "description": "Atomic nickname uniqueness index managed exclusively by Cloud Functions."
+      "description": "Atomic nickname uniqueness index (no PII)."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Authoritative admin and owner role records managed by Cloud Functions."
-    },
-    "/emailVerifications/{userId}": {
-      "schema": { "$ref": "#/entities/EmailVerificationRecord" },
-      "description": "Hashed 6-digit verification codes and brute-force state (server-only)."
+      "description": "Authoritative admin and owner role records."
     },
     "/system/{docId}": {
-      "schema": { "$ref": "#/entities/SystemBootstrap" },
-      "description": "System lock documents for safe initial owner bootstrap (server-only)."
+      "schema": { "$ref": "#/entities/SystemDocument" },
+      "description": "System bootstrap lock and admin roster document."
     }
   }
 }

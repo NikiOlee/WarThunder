@@ -1,16 +1,17 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeLevelFromXp,
+  computeMatchReward,
   mapFirebaseErrorMessage,
   normalizeNickname,
   validateEmail,
   validateNickname,
   validatePassword,
   validateRegistrationInput,
-  validateVerificationCode,
 } from './accountValidation';
 
-describe('Account validation & error mapping', () => {
+describe('Account validation, progression & error mapping', () => {
   it('validates nicknames with length and character rules', () => {
     assert.equal(validateNickname('TheTrueAdmin').ok, true);
     assert.equal(validateNickname('ЗлойМандарин228').ok, true);
@@ -43,14 +44,27 @@ describe('Account validation & error mapping', () => {
 
     assert.equal(validateEmail('bad-email').ok, false);
     assert.equal(validatePassword('12345').ok, false);
-    assert.equal(validateVerificationCode('123456').ok, true);
-    assert.equal(validateVerificationCode('12345').ok, false);
-    assert.equal(validateVerificationCode('12a456').ok, false);
+  });
+
+  it('computes player level and match rewards accurately', () => {
+    assert.equal(computeLevelFromXp(0), 1);
+    assert.equal(computeLevelFromXp(249), 1);
+    assert.equal(computeLevelFromXp(250), 2);
+    assert.equal(computeLevelFromXp(750), 3);
+
+    const tdmWin = computeMatchReward({ modeId: 'tdm100', won: true, playerKills: 12 });
+    assert.equal(tdmWin.silverEarned, 12 * 50 + 150 + 500);
+    assert.equal(tdmWin.xpEarned, 12 * 30 + 120);
+
+    const train = computeMatchReward({ modeId: 'training', won: true, playerKills: 30 });
+    assert.equal(train.silverEarned, 0);
+    assert.equal(train.xpEarned, 0);
   });
 
   it('maps Firebase error codes to clear localized Russian messages', () => {
     assert.match(mapFirebaseErrorMessage({ code: 'auth/invalid-credential' }), /Неверная электронная почта или пароль/);
     assert.match(mapFirebaseErrorMessage({ code: 'auth/email-already-in-use' }), /уже зарегистрирована/);
     assert.match(mapFirebaseErrorMessage({ code: 'auth/operation-not-allowed' }), /Firebase Console/);
+    assert.match(mapFirebaseErrorMessage({ code: 'permission-denied' }), /правил безопасности/);
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  checkEmailVerificationStatus,
   claimInitialOwner,
   completeMissingProfile,
   demoteAdminByNickname,
@@ -11,14 +12,14 @@ import {
   promoteAdminByNickname,
   registerAccount,
   requestPasswordReset,
-  resendVerificationCode,
+  resendVerificationEmail,
   runAdminCommand,
   subscribeAccount,
-  submitVerificationCode,
   type AccountSnapshot,
   type AdminListEntry,
   type AdminTargetSummary,
 } from '../firebase/accountStore';
+import { OWNER_DEVELOPER_EMAIL } from '../firebase/accountValidation';
 import { getAllTanks } from '../game/tanks';
 import { getLanguage, setLanguage } from '../game/i18n';
 import type { SupportedLanguage } from '../game/settings';
@@ -51,7 +52,6 @@ export function AccountOverlay() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [otpCode, setOtpCode] = useState('');
   const [cooldownSec, setCooldownSec] = useState(0);
 
   // Feedback & loading
@@ -63,10 +63,6 @@ export function AccountOverlay() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [adminTab, setAdminTab] = useState<AdminTab>('admins');
-
-  // Owner bootstrap
-  const [ownerSecret, setOwnerSecret] = useState('');
-  const [ownerPanelExpanded, setOwnerPanelExpanded] = useState(false);
 
   // Admin panel state
   const [adminsList, setAdminsList] = useState<AdminListEntry[]>([]);
@@ -161,11 +157,12 @@ export function AccountOverlay() {
       setConfirmPassword('');
       if (res.verificationEmailSent) {
         setCooldownSec(60);
-        setSuccessMsg('Аккаунт создан! 6-значный код подтверждения отправлен на вашу почту.');
+        setSuccessMsg(
+          'Аккаунт создан! Письмо со ссылкой подтверждения отправлено на вашу почту (проверьте «Спам»).',
+        );
       } else {
         setErrorMsg(
-          res.warning ||
-            'Аккаунт создан, но отправка письма не выполнена. Проверьте настройки почтового сервиса (SMTP).',
+          res.warning || 'Аккаунт создан, но отправка письма не удалась. Попробуйте нажать «Отправить письмо повторно».',
         );
       }
     } catch (err) {
@@ -183,9 +180,9 @@ export function AccountOverlay() {
       const res = await completeMissingProfile(nickname);
       if (res.verificationEmailSent) {
         setCooldownSec(60);
-        setSuccessMsg('Профиль создан! Код подтверждения отправлен на почту.');
+        setSuccessMsg('Профиль создан! Письмо со ссылкой подтверждения отправлено на почту.');
       } else {
-        setErrorMsg(res.warning || 'Профиль создан. Нажмите «Отправить код повторно».');
+        setErrorMsg(res.warning || 'Профиль создан.');
       }
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -194,14 +191,18 @@ export function AccountOverlay() {
     }
   };
 
-  const handleVerifyCode = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleCheckVerification = async () => {
     clearAlerts();
     setBusy(true);
     try {
-      await submitVerificationCode(otpCode);
-      setOtpCode('');
-      setSuccessMsg('Почта успешно подтверждена!');
+      const res = await checkEmailVerificationStatus();
+      if (res.verified) {
+        setSuccessMsg('Почта успешно подтверждена!');
+      } else {
+        setErrorMsg(
+          'Подтверждение пока не обнаружено. Откройте письмо от Firebase, перейдите по ссылке и нажмите проверку снова.',
+        );
+      }
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -209,14 +210,14 @@ export function AccountOverlay() {
     }
   };
 
-  const handleResendCode = async () => {
+  const handleResendEmail = async () => {
     if (cooldownSec > 0 || busy) return;
     clearAlerts();
     setBusy(true);
     try {
-      const res = await resendVerificationCode();
+      const res = await resendVerificationEmail();
       setCooldownSec(res.cooldownSeconds);
-      setSuccessMsg('Новый 6-значный код отправлен на вашу электронную почту.');
+      setSuccessMsg('Письмо со ссылкой подтверждения отправлено повторно (проверьте «Спам»).');
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -245,7 +246,6 @@ export function AccountOverlay() {
       await logoutAccount();
       setProfileOpen(false);
       setAdminOpen(false);
-      setOtpCode('');
       setAuthMode('login');
     } finally {
       setBusy(false);
@@ -325,14 +325,11 @@ export function AccountOverlay() {
     }
   };
 
-  const handleClaimOwner = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleClaimOwner = async () => {
     clearAlerts();
     setBusy(true);
     try {
-      const res = await claimInitialOwner(ownerSecret);
-      setOwnerSecret('');
-      setOwnerPanelExpanded(false);
+      const res = await claimInitialOwner();
       setSuccessMsg(`Права главного администратора (${res.role}) успешно активированы!`);
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -412,53 +409,42 @@ export function AccountOverlay() {
           )}
 
           {snap.status === 'needs_verification' && (
-            <form onSubmit={handleVerifyCode} data-testid="auth-verify-panel">
+            <div data-testid="auth-verify-panel">
               <div className="tag">ПОДТВЕРЖДЕНИЕ ПОЧТЫ</div>
               <div className="auth-sub">
                 Аккаунт: <b>{snap.profile?.nickname || 'Боец'}</b> ({snap.email})
                 <br />
-                Введите 6-значный код, отправленный на вашу электронную почту. Код действует 10 минут.
+                Мы отправили письмо со ссылкой подтверждения от Firebase на ваш адрес. Перейдите по ссылке в письме (если не видите — проверьте папку «Спам»), а затем нажмите кнопку проверки ниже.
               </div>
 
               {errorMsg && <div className="auth-alert auth-alert-err" role="alert">{errorMsg}</div>}
               {successMsg && <div className="auth-alert auth-alert-ok">{successMsg}</div>}
 
-              <label className="auth-field">
-                <span>ШЕСТИЗНАЧНЫЙ КОД ИЗ ПИСЬМА</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  className="auth-otp-input"
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="000000"
-                  required
-                  disabled={busy}
-                  data-testid="input-otp-code"
-                />
-              </label>
-
-              <button type="submit" className="btn" disabled={busy} data-testid="btn-verify-code">
-                {busy ? 'ПРОВЕРКА КОДА...' : 'ПОДТВЕРДИТЬ ПОЧТУ'}
+              <button
+                type="button"
+                className="btn"
+                onClick={handleCheckVerification}
+                disabled={busy}
+                data-testid="btn-check-verification"
+              >
+                {busy ? 'ПРОВЕРКА...' : 'Я ПОДТВЕРДИЛ ПОЧТУ (ПРОВЕРИТЬ)'}
               </button>
 
               <div className="auth-actions-row">
                 <button
                   type="button"
                   className="btn dim"
-                  onClick={handleResendCode}
+                  onClick={handleResendEmail}
                   disabled={busy || cooldownSec > 0}
-                  data-testid="btn-resend-code"
+                  data-testid="btn-resend-email"
                 >
-                  {cooldownSec > 0 ? `ПОВТОРНО ЧЕРЕЗ ${cooldownSec} С` : 'ОТПРАВИТЬ КОД ПОВТОРНО'}
+                  {cooldownSec > 0 ? `ПОВТОРНО ЧЕРЕЗ ${cooldownSec} С` : 'ОТПРАВИТЬ ПИСЬМО ПОВТОРНО'}
                 </button>
                 <button type="button" className="btn dim" onClick={handleLogout} disabled={busy}>
                   ВЫЙТИ
                 </button>
               </div>
-            </form>
+            </div>
           )}
 
           {snap.status === 'unauthenticated' && authMode === 'login' && (
@@ -676,6 +662,10 @@ export function AccountOverlay() {
   if (!profile) return null;
 
   const isPrivileged = profile.role === 'owner' || profile.role === 'admin';
+  const canClaimOwner =
+    profile.role === 'player' &&
+    profile.emailVerified &&
+    snap.email.trim().toLowerCase() === OWNER_DEVELOPER_EMAIL;
   const allTanks = getAllTanks();
 
   return (
@@ -779,33 +769,17 @@ export function AccountOverlay() {
               </div>
             </div>
 
-            {profile.nickname === 'TheTrueAdmin' && profile.role === 'player' && (
+            {canClaimOwner && (
               <div className="owner-claim-box">
                 <button
                   type="button"
-                  className="btn dim"
-                  onClick={() => setOwnerPanelExpanded((v) => !v)}
+                  className="btn"
+                  onClick={handleClaimOwner}
+                  disabled={busy}
+                  data-testid="btn-claim-owner"
                 >
-                  {ownerPanelExpanded ? 'СКРЫТЬ АКТИВАЦИЮ ВЛАДЕЛЬЦА' : 'АКТИВИРОВАТЬ ПРАВА ВЛАДЕЛЬЦА'}
+                  {busy ? 'АКТИВАЦИЯ...' : 'АКТИВИРОВАТЬ ПРАВА ВЛАДЕЛЬЦА'}
                 </button>
-                {ownerPanelExpanded && (
-                  <form onSubmit={handleClaimOwner} className="owner-claim-form">
-                    <label className="auth-field">
-                      <span>КЛЮЧ ПЕРВОНАЧАЛЬНОЙ АКТИВАЦИИ (OWNER_BOOTSTRAP_SECRET)</span>
-                      <input
-                        type="password"
-                        value={ownerSecret}
-                        onChange={(e) => setOwnerSecret(e.target.value)}
-                        placeholder="Введите серверный секретный ключ"
-                        required
-                        disabled={busy}
-                      />
-                    </label>
-                    <button type="submit" className="btn" disabled={busy}>
-                      {busy ? 'ПРОВЕРКА...' : 'ПОДТВЕРДИТЬ ПРАВА ВЛАДЕЛЬЦА'}
-                    </button>
-                  </form>
-                )}
               </div>
             )}
 

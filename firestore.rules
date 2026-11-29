@@ -293,6 +293,15 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'banned', 'updatedAt'])
           )
           ||
+          // Action 4b: Owner applies admin commands to own profile (cannot change own role or ban self)
+          (
+            isOwnerRole()
+            && isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().banned == existing().banned
+            && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'updatedAt'])
+          )
+          ||
           // Action 5: Regular admin commands (on player/admin accounts, cannot change roles or touch owner)
           (
             isAdmin()
@@ -358,6 +367,202 @@ service cloud.firestore {
       allow delete: if isValidId(userId)
         && isOwnerRole()
         && existing().role == 'admin';
+    }
+
+    function isValidPresence(data, userId) {
+      return data.keys().hasAll(['uid', 'nickname', 'online', 'partyId', 'matchId', 'lastSeen'])
+        && data.keys().hasOnly(['uid', 'nickname', 'online', 'partyId', 'matchId', 'lastSeen'])
+        && data.uid is string && data.uid == userId
+        && data.nickname is string && data.nickname.size() <= 32
+        && data.online is bool
+        && data.partyId is string && data.partyId.size() <= 128
+        && data.matchId is string && data.matchId.size() <= 128
+        && data.lastSeen is int && data.lastSeen > 0;
+    }
+
+    function isValidFriendRequest(data, reqId) {
+      return data.keys().hasAll(['id', 'from', 'fromNick', 'to', 'toNick', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'from', 'fromNick', 'to', 'toNick', 'status', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == reqId
+        && data.from is string && data.from.size() >= 1 && data.from.size() <= 128
+        && data.to is string && data.to.size() >= 1 && data.to.size() <= 128
+        && data.from != data.to
+        && data.fromNick is string && data.fromNick.size() >= 3 && data.fromNick.size() <= 32
+        && data.toNick is string && data.toNick.size() >= 3 && data.toNick.size() <= 32
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is int && data.createdAt > 0
+        && data.updatedAt is int && data.updatedAt > 0;
+    }
+
+    function isValidParty(data, partyId) {
+      return data.keys().hasAll(['id', 'leaderUid', 'members', 'memberUids', 'mode', 'mapId', 'maxPlayers', 'status', 'matchId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'leaderUid', 'members', 'memberUids', 'mode', 'mapId', 'maxPlayers', 'status', 'matchId', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == partyId
+        && data.leaderUid is string && data.leaderUid.size() >= 1 && data.leaderUid.size() <= 128
+        && data.members is list && data.members.size() >= 1 && data.members.size() <= 8
+        && data.memberUids is list
+        && data.memberUids.size() == data.members.size()
+        && data.memberUids[0] is string
+        && data.leaderUid in data.memberUids
+        && data.mode in ['pvp', 'coop']
+        && data.mapId is string && data.mapId.size() <= 40
+        && data.maxPlayers is int && data.maxPlayers >= 1 && data.maxPlayers <= 8
+        && data.status in ['lobby', 'queued', 'matched']
+        && (data.matchId == null || (data.matchId is string && data.matchId.size() <= 128))
+        && data.createdAt is int && data.createdAt > 0
+        && data.updatedAt is int && data.updatedAt > 0;
+    }
+
+    function isValidPartyInvite(data, inviteId) {
+      return data.keys().hasAll(['id', 'partyId', 'fromUid', 'fromNick', 'toUid', 'toNick', 'createdAt'])
+        && data.keys().hasOnly(['id', 'partyId', 'fromUid', 'fromNick', 'toUid', 'toNick', 'createdAt'])
+        && data.id is string && data.id == inviteId
+        && data.partyId is string && data.partyId.size() >= 1 && data.partyId.size() <= 128
+        && data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128
+        && data.fromNick is string && data.fromNick.size() >= 3 && data.fromNick.size() <= 32
+        && data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128
+        && data.toNick is string && data.toNick.size() >= 3 && data.toNick.size() <= 32
+        && data.createdAt is int && data.createdAt > 0;
+    }
+
+    function isValidQueue(data, userId) {
+      return data.keys().hasAll(['uid', 'nickname', 'mode', 'partyId', 'tankId', 'mapId', 'joinedAt', 'status', 'matchId', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'nickname', 'mode', 'partyId', 'tankId', 'mapId', 'joinedAt', 'status', 'matchId', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && data.nickname is string && data.nickname.size() >= 3 && data.nickname.size() <= 32
+        && data.mode in ['pvp', 'coop']
+        && data.partyId is string && data.partyId.size() <= 128
+        && data.tankId is string && data.tankId.size() >= 1 && data.tankId.size() <= 40
+        && data.mapId is string && data.mapId.size() <= 40
+        && data.joinedAt is int && data.joinedAt > 0
+        && data.status in ['waiting', 'matched', 'cancelled']
+        && (data.matchId == null || (data.matchId is string && data.matchId.size() <= 128))
+        && data.updatedAt is int && data.updatedAt > 0;
+    }
+
+    function isValidMatch(data, matchId) {
+      return data.keys().hasAll(['id', 'hostUid', 'mode', 'mapId', 'players', 'memberUids', 'status', 'createdAt', 'updatedAt', 'seed', 'targetKills'])
+        && data.keys().hasOnly(['id', 'hostUid', 'mode', 'mapId', 'players', 'memberUids', 'status', 'createdAt', 'updatedAt', 'seed', 'targetKills'])
+        && data.id is string && data.id == matchId
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && data.mode in ['pvp', 'coop']
+        && data.mapId is string && data.mapId.size() <= 40
+        && data.players is list && data.players.size() >= 1 && data.players.size() <= 8
+        && data.memberUids is list
+        && data.memberUids.size() == data.players.size()
+        && data.hostUid in data.memberUids
+        && data.status in ['forming', 'live', 'ended']
+        && data.createdAt is int && data.createdAt > 0
+        && data.updatedAt is int && data.updatedAt > 0
+        && data.seed is int
+        && data.targetKills is int && data.targetKills > 0;
+    }
+
+    match /presence/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(userId) && isValidPresence(incoming(), userId);
+      allow delete: if isOwner(userId);
+    }
+
+    match /friendRequests/{reqId} {
+      // The client checks whether a request exists before creating it, so the
+      // two participants must also be able to get a missing document.
+      allow get: if isSignedIn()
+        && (
+          (resource == null && (reqId.split('_')[0] == request.auth.uid || reqId.split('_')[1] == request.auth.uid))
+          || (resource != null && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid))
+        );
+      allow list: if isSignedIn()
+        && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidFriendRequest(incoming(), reqId)
+        && incoming().from == request.auth.uid
+        && incoming().status == 'pending'
+        && reqId == incoming().from + '_' + incoming().to
+        && !exists(/databases/$(database)/documents/friendRequests/$(incoming().to + '_' + incoming().from));
+      allow update: if isSignedIn()
+        && isValidFriendRequest(incoming(), reqId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        // Only the recipient may accept or decline; the sender cannot self-accept.
+        && existing().to == request.auth.uid;
+      allow delete: if isSignedIn()
+        && (existing().from == request.auth.uid || existing().to == request.auth.uid);
+    }
+
+    match /parties/{partyId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidParty(incoming(), partyId)
+        && incoming().leaderUid == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidParty(incoming(), partyId)
+        && (
+          existing().leaderUid == request.auth.uid
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['members', 'memberUids', 'updatedAt'])
+            // Outsiders may only touch a party by joining it themselves.
+            && (request.auth.uid in existing().memberUids || request.auth.uid in incoming().memberUids)
+            && incoming().leaderUid == existing().leaderUid
+            && incoming().mode == existing().mode
+            && incoming().mapId == existing().mapId
+            && incoming().maxPlayers == existing().maxPlayers
+            && incoming().status == existing().status
+            && incoming().matchId == existing().matchId
+          )
+        );
+      allow delete: if isSignedIn() && existing().leaderUid == request.auth.uid;
+    }
+
+    match /partyInvites/{inviteId} {
+      allow get, list: if isSignedIn()
+        && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidPartyInvite(incoming(), inviteId)
+        && incoming().fromUid == request.auth.uid
+        && inviteId == incoming().partyId + '_' + incoming().toUid;
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+    }
+
+    match /matchmaking/{userId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isSignedIn()
+        && isOwner(userId)
+        && isValidQueue(incoming(), userId)
+        && incoming().status == 'waiting';
+      allow update: if isSignedIn()
+        && (
+          (isOwner(userId) && isValidQueue(incoming(), userId))
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'updatedAt'])
+            && incoming().status == 'matched'
+            && incoming().matchId is string
+            && incoming().matchId.size() >= 1
+            && incoming().matchId.size() <= 128
+          )
+        );
+      allow delete: if isSignedIn() && isOwner(userId);
+    }
+
+    match /matches/{matchId} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidMatch(incoming(), matchId)
+        && incoming().hostUid == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidMatch(incoming(), matchId)
+        && existing().hostUid == request.auth.uid
+        && incoming().hostUid == existing().hostUid
+        && incoming().players == existing().players;
+      allow delete: if false;
+
+      match /signals/{signalId} {
+        allow read, write: if isSignedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids;
+      }
     }
 
     match /system/{docId} {

@@ -21,3 +21,17 @@
 10. Bootstrapping `owner` in `/system/adminBootstrap` from any email other than verified `nikitakorch08@gmail.com`.
 11. Regular `admin` trying to demote/modify `owner`, change any account's `role`, or promote another player to `admin`.
 12. Ghost/shadow field injection (e.g., `{ isSuperUser: true }`) on any collection.
+
+## Online play (friends, parties, matchmaking)
+
+- `friendRequests`: only the recipient can accept or decline. Participants may `get` a not-yet-existing request.
+- `parties`: a non-leader can change only the member list, and only while joining or already being a member.
+- Matches: the host creates the match in the same transaction that claims the queue entries. HP, deaths and score are host-authoritative.
+
+Known limitations (the rules and netcode trust more than they should):
+
+- Any signed-in user can mark another player's `matchmaking` entry as `matched`.
+- Any signed-in user can read `presence`, `parties`, `matches` and `matchmaking`.
+- A non-leader party member (or a joining user) can rewrite the member list.
+- Any match member can read or write every signaling document of that match.
+- The host trusts client positions and shot parameters, and a cheating host controls the whole match.

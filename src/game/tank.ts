@@ -3759,6 +3759,12 @@ export class Tank {
     }
   }
 
+  /** Snap height and hull tilt to the terrain (for tanks posed from network data). */
+  alignToGround(): void {
+    this._sampleGround(0, true);
+    this._applyPose();
+  }
+
   private _applyPose(): void {
     const baseTurretY =
       this.spec.id === 'maus'

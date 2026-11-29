@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { initGame } from './game/engine';
+import { createNetHooks } from './net/battleNet';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AccountOverlay } from './components/AccountOverlay';
+import { MultiplayerOverlay } from './components/MultiplayerOverlay';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -9,7 +11,7 @@ export default function App() {
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
-    const cleanup = initGame(el);
+    const cleanup = initGame(el, createNetHooks());
     return () => {
       cleanup();
     };
@@ -463,6 +465,9 @@ export default function App() {
               <button type="button" className="btn dim menu-edge-btn" id="bLang" data-testid="btn-lang">
                 Язык/Language/Jezik
               </button>
+              <button type="button" className="btn menu-edge-btn menu-edge-net" id="bNet" data-testid="btn-net">
+                СЕТЬ · ДРУЗЬЯ
+              </button>
             </nav>
           </div>
 
@@ -706,6 +711,7 @@ export default function App() {
       </div>
 
       <AccountOverlay />
+      <MultiplayerOverlay />
       <div id="err" />
     </ErrorBoundary>
   );

@@ -38,6 +38,14 @@ import { GameConsole, type ConsoleGameAPI } from './console';
 import { createUI } from './ui';
 import { attachTouchControls } from './touchControls';
 import { getSelectedTankId, DEFAULT_TANK_ID } from './tanks';
+import {
+  RemoteTankRig,
+  readShotNetData,
+  readTankNetState,
+  shotFromNetData,
+  type NetHooks,
+} from './netplay';
+import type { NetMode, NetStartConfig, NetTeam, ShotNetData, TankNetState } from '../net/types';
 import { addSilver, computeKillReward, getSilver } from './economy';
 import {
   DEFAULT_MODE_ID,
@@ -102,7 +110,7 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-export function initGame(mountEl: HTMLElement): () => void {
+export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => void {
   const isSoftwareGl = detectSoftwareGl();
 
   const renderer = new THREE.WebGLRenderer({
@@ -269,13 +277,22 @@ export function initGame(mountEl: HTMLElement): () => void {
   const nonBossTanks: Tank[] = [];
   const aliveAlliesCache: Tank[] = [];
 
+  let netActive = false;
+  let netIsHost = false;
+  let netLocalUid = '';
+  let netLocalNickname = '';
+  let netMode: NetMode = 'pvp';
+  let netTankIdOverride: string | null = null;
+  let netRespawnRequested = false;
+  const remoteRigs = new Map<string, RemoteTankRig>();
+
   function rebuildTankLists() {
     allTanksList.length = 0;
     teamATanks.length = 0;
     teamBTanks.length = 0;
     nonBossTanks.length = 0;
     allTanksList.push(tank);
-    teamATanks.push(tank);
+    (tank.team === 'A' ? teamATanks : teamBTanks).push(tank);
     nonBossTanks.push(tank);
     for (let i = 0; i < bots.length; i++) {
       const bt = bots[i].tank;
@@ -283,6 +300,12 @@ export function initGame(mountEl: HTMLElement): () => void {
       nonBossTanks.push(bt);
       if (bt.team === 'A') teamATanks.push(bt);
       else teamBTanks.push(bt);
+    }
+    for (const rig of remoteRigs.values()) {
+      allTanksList.push(rig.tank);
+      nonBossTanks.push(rig.tank);
+      if (rig.tank.team === 'A') teamATanks.push(rig.tank);
+      else teamBTanks.push(rig.tank);
     }
     if (boss) {
       allTanksList.push(boss.tank);
@@ -299,8 +322,13 @@ export function initGame(mountEl: HTMLElement): () => void {
 
   function syncTeamRoster(modeDef: GameModeDef) {
     syncBoss(!!modeDef.boss);
-    const wantAllies = Math.max(0, modeDef.teamSize - 1);
-    const wantEnemies = modeDef.boss ? 0 : Math.max(0, modeDef.enemyCount ?? modeDef.teamSize);
+    let wantAllies = Math.max(0, modeDef.teamSize - 1);
+    let wantEnemies = modeDef.boss ? 0 : Math.max(0, modeDef.enemyCount ?? modeDef.teamSize);
+    if (netActive) {
+      // Online matches fill teams with real players; only coop uses AI enemies.
+      wantAllies = 0;
+      wantEnemies = netMode === 'coop' ? 3 : 0;
+    }
 
     const removeExtra = (team: 'A' | 'B', keep: number) => {
       let seen = 0;
@@ -856,7 +884,7 @@ export function initGame(mountEl: HTMLElement): () => void {
 
   function startRound(isFirstRound: boolean) {
     const activeMode = getModeDef(currentModeId);
-    const chosenTankId = getSelectedTankId();
+    const chosenTankId = netTankIdOverride || getSelectedTankId();
     ballistics.clear();
     smokeClouds.length = 0;
     clearGalixGrenades();
@@ -864,8 +892,9 @@ export function initGame(mountEl: HTMLElement): () => void {
     ramCooldowns.clear();
     rockCooldowns.clear();
     if (isFirstRound) world.resetTrees?.();
-    tank.reset(world.spawnPlayer.x, world.spawnPlayer.z, 0, chosenTankId);
-    tank.name = getPlayerTankDisplayName();
+    const playerSpawn = tank.team === 'A' ? world.spawnPlayer : world.spawnB(0);
+    tank.reset(playerSpawn.x, playerSpawn.z, playerSpawn.heading || 0, chosenTankId);
+    tank.name = netActive && netLocalNickname ? netLocalNickname : getPlayerTankDisplayName();
     if (isFirstRound) {
       tank.matchKills = 0;
       tank.matchDeaths = 0;
@@ -3135,6 +3164,7 @@ export function initGame(mountEl: HTMLElement): () => void {
   function finishMatch(winner: 'A' | 'B', victorySilver: number) {
     if (matchEnded) return;
     matchEnded = true;
+    if (netActive) netHooks.onMatchEnd?.(winner);
     cutsceneActive = false;
     hideCutsceneOverlay();
     state = 'matchEnd';
@@ -3262,9 +3292,10 @@ export function initGame(mountEl: HTMLElement): () => void {
 
       if (target === tank) {
         recordPlayerDeath();
+        if (netActive) netHooks.onLocalDeath?.();
       }
 
-      if (owner === tank && target.team === 'B') {
+      if (owner === tank && target.team !== tank.team) {
         recordPlayerKill();
         kills = tank.matchKills;
         el.kills.textContent = String(kills);
@@ -3535,6 +3566,20 @@ export function initGame(mountEl: HTMLElement): () => void {
     });
     if (voiceCue && !(e.target === tank && e.destroyed)) {
       audio.playVoice(voiceCue);
+    }
+
+    if (netActive && netIsHost) {
+      const shooterUid = netUidOfTank(e.owner);
+      const targetUid = netUidOfTank(e.target);
+      if (shooterUid || targetUid) {
+        netHooks.onNetHit?.({
+          shooterUid,
+          targetUid,
+          result: e.result,
+          damage: e.damage,
+          destroyed: e.destroyed,
+        });
+      }
     }
 
     if (e.owner === tank) {
@@ -4255,8 +4300,18 @@ export function initGame(mountEl: HTMLElement): () => void {
     }
     tank.root.updateMatrixWorld(true);
 
+    if (netActive) {
+      for (const rig of remoteRigs.values()) rig.update(dt);
+      const localState = readTankNetState(tank, netLocalUid);
+      // Repeat the flag until the host revives us: the state channel is lossy.
+      if (netRespawnRequested) localState.respawn = true;
+      netHooks.onLocalState?.(localState);
+    }
+
     for (let i = 0; i < bots.length; i++) {
       const b = bots[i];
+      // Clients never simulate bots locally: their poses arrive in snapshots.
+      if (netActive && !netIsHost) continue;
       if (flags.ai) {
         b.update(dt, b.team === 'A' ? teamBTanks : teamATanks, ballistics.fx, {
           respawns: activeMode.respawns,
@@ -4469,16 +4524,31 @@ export function initGame(mountEl: HTMLElement): () => void {
       if (activeMode.respawns) {
         playerDeadT += dt;
         deadEl.style.display = 'flex';
-        deadEl.textContent = t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
+        if (netActive) {
+          deadEl.textContent = netRespawnRequested
+            ? 'Ожидание возрождения на сервере…'
+            : t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
+        } else {
+          deadEl.textContent = t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
+        }
         if (playerDeadT > 6) {
-          tank.reset(world.spawnPlayer.x + 70, world.spawnPlayer.z, 0, getSelectedTankId());
-          aim.yaw = 0;
-          aim.elev = 0;
-          mgAim.yaw = 0;
-          mgAim.elev = 0;
-          cam.yaw = 0;
-          playerDeadT = 0;
-          deadEl.style.display = 'none';
+          if (netActive && !netIsHost) {
+            // Host is authoritative over health: ask it to revive us and wait.
+            if (!netRespawnRequested) {
+              netRespawnRequested = true;
+              netHooks.onLocalRespawn?.(readTankNetState(tank, netLocalUid));
+            }
+          } else {
+            const respawnAt = tank.team === 'A' ? world.spawnPlayer : world.spawnB(0);
+            tank.reset(respawnAt.x + 70, respawnAt.z, respawnAt.heading || 0, netTankIdOverride || getSelectedTankId());
+            aim.yaw = 0;
+            aim.elev = 0;
+            mgAim.yaw = 0;
+            mgAim.elev = 0;
+            cam.yaw = 0;
+            playerDeadT = 0;
+            deadEl.style.display = 'none';
+          }
         }
       } else if (activeMode.spectatorOnDeath && roundPhase === 'active') {
         deadEl.style.display = 'none';
@@ -4542,6 +4612,7 @@ export function initGame(mountEl: HTMLElement): () => void {
         recordPlayerShot();
         matchShots++;
         ballistics.fire({ ...shot, owner: tank, suppressMissVoice: isSkyShot });
+        if (netActive) netHooks.onLocalShot?.(readShotNetData(shot), false);
         if (shot.type === 'DM63') {
           showMsg(t('msgDm63Fired'), '#78f0ff');
         }
@@ -4559,6 +4630,7 @@ export function initGame(mountEl: HTMLElement): () => void {
       const mgShot = tank.fireMg();
       if (mgShot) {
         ballistics.fire({ ...mgShot, owner: tank });
+        if (netActive) netHooks.onLocalShot?.(readShotNetData(mgShot), true);
         if (
           mgShot.dir.y > 0.08 &&
           simTime - lastSkyMsgTime >= 2.5 &&
@@ -4704,6 +4776,299 @@ export function initGame(mountEl: HTMLElement): () => void {
     scheduleNext();
   }
 
+  /* ---------------------------------------------------------------- */
+  /* Online match bridge (used by the Firestore + WebRTC controller)   */
+  /* ---------------------------------------------------------------- */
+
+  function netStartMatch(cfg: NetStartConfig) {
+    const me = cfg.players.find((p) => p.uid === cfg.localUid);
+    netActive = true;
+    netIsHost = cfg.isHost;
+    netLocalUid = cfg.localUid;
+    netLocalNickname = me?.nickname || '';
+    netMode = cfg.mode;
+    netTankIdOverride = me?.tankId || null;
+    netRespawnRequested = false;
+    tank.team = me?.team || 'A';
+    currentModeId = cfg.mode === 'coop' ? 'netcoop' : 'netpvp';
+
+    for (const rig of remoteRigs.values()) {
+      ballistics.targets = ballistics.targets.filter((t) => t !== rig.tank);
+      rig.dispose(scene);
+    }
+    remoteRigs.clear();
+
+    if (cfg.mapId) loadMap(cfg.mapId);
+
+    for (const p of cfg.players) {
+      if (p.uid === cfg.localUid) continue;
+      const sp = p.team === 'A' ? world.spawnA(p.slot % 6) : world.spawnB(p.slot % 6);
+      const rig = new RemoteTankRig(
+        scene,
+        world,
+        {
+          uid: p.uid,
+          nickname: p.nickname,
+          team: p.team,
+          tankId: p.tankId,
+          x: sp.x,
+          z: sp.z,
+          heading: sp.heading,
+        },
+        (t) => {
+          if (netIsHost) ballistics.addTarget(t);
+        },
+        netIsHost,
+      );
+      remoteRigs.set(p.uid, rig);
+    }
+    rebuildTankLists();
+    startPlay(true);
+    if (!netIsHost) ballistics.targets = [];
+  }
+
+  function netStopMatch() {
+    if (state !== 'menu') toMenu();
+    for (const rig of remoteRigs.values()) {
+      ballistics.targets = ballistics.targets.filter((t) => t !== rig.tank);
+      rig.dispose(scene);
+    }
+    remoteRigs.clear();
+    netActive = false;
+    netIsHost = false;
+    netLocalUid = '';
+    netLocalNickname = '';
+    netTankIdOverride = null;
+    netRespawnRequested = false;
+    tank.team = 'A';
+    rebuildTankLists();
+  }
+
+  function netApplyRemoteState(s: TankNetState) {
+    const rig = remoteRigs.get(s.uid);
+    if (!rig) return;
+    rig.target = s;
+    rig.lastPacketAt = performance.now();
+    if (netIsHost) {
+      // The client owns its pose only. HP, death and score stay with the host.
+      if (s.respawn && !rig.tank.alive) {
+        const slot = Math.floor(Math.random() * 6);
+        const sp = rig.tank.team === 'A' ? world.spawnA(slot) : world.spawnB(slot);
+        rig.tank.reset(sp.x, sp.z, sp.heading || 0, rig.tank.spec.id);
+      }
+      return;
+    }
+    if (!s.alive) {
+      if (rig.tank.alive) {
+        rig.tank.hp = 0;
+        rig.tank.destroy(false);
+      }
+    } else {
+      if (!rig.tank.alive) rig.tank.reset(s.x, s.z, s.heading, rig.tank.spec.id);
+      rig.tank.hp = s.hp;
+    }
+    rig.tank.matchKills = s.kills;
+    rig.tank.matchDeaths = s.deaths;
+  }
+
+  function netApplyLocalState(s: TankNetState) {
+    if (!netActive) return;
+    if (s.alive && !tank.alive) {
+      const sp = tank.team === 'A' ? world.spawnPlayer : world.spawnB(0);
+      tank.reset(sp.x, sp.z, sp.heading || 0, tank.spec.id);
+      playerDeadT = 0;
+      netRespawnRequested = false;
+      deadEl.style.display = 'none';
+      aim.yaw = 0;
+      aim.elev = 0;
+      cam.yaw = 0;
+      hudCache.kills = String(s.kills);
+    }
+    if (!s.alive && tank.alive) {
+      tank.hp = 0;
+      tank.destroy(true);
+    } else if (s.alive) {
+      tank.hp = Math.max(1, s.hp);
+    }
+    kills = s.kills;
+    tank.matchKills = s.kills;
+    tank.matchDeaths = s.deaths;
+    if (el.kills.textContent !== String(kills)) el.kills.textContent = String(kills);
+    hudCache.kills = String(kills);
+  }
+
+  function netApplyBotState(
+    index: number,
+    s: { x: number; y: number; z: number; heading: number; turretYaw: number; gunElev: number; hp: number; alive: boolean },
+  ) {
+    const b = bots.find((x) => x.team === 'B' && x.index === index);
+    if (!b) return;
+    const t = b.tank;
+    if (s.alive && !t.alive) t.reset(s.x, s.z, s.heading, t.spec.id);
+    else if (!s.alive && t.alive) {
+      t.hp = 0;
+      t.destroy(false);
+    }
+    t.root.position.set(s.x, s.y, s.z);
+    t.heading = s.heading;
+    t.turretYaw = s.turretYaw;
+    t.gunElev = s.gunElev;
+    t.speed = 0;
+    t.update(0, { throttle: 0, steer: 0, brake: true }, null);
+    t.alignToGround();
+    t.updateTurret(0, s.turretYaw, s.gunElev);
+    if (s.alive) t.hp = s.hp;
+    t.root.updateMatrixWorld(true);
+  }
+
+  function netSetScores(a: number, b: number) {
+    teamAKills = a;
+    teamBKills = b;
+    updateModeScoreHud();
+    if (scoreboardOpen) renderScoreboard();
+  }
+
+  function netEndMatch(winner: NetTeam) {
+    if (!matchEnded) finishMatch(winner, 0);
+  }
+
+  function netFireRemoteShot(uid: string, shot: ShotNetData, isMg: boolean) {
+    const rig = remoteRigs.get(uid);
+    if (!rig) return;
+    rig.tank.recoil = 1;
+    ballistics.fire({ ...shotFromNetData(shot, isMg), owner: rig.tank });
+  }
+
+  function netShowShot(uid: string | null, shot: ShotNetData, isMg: boolean) {
+    const owner = uid ? remoteRigs.get(uid)?.tank ?? null : null;
+    ballistics.fire({ ...shotFromNetData(shot, isMg), owner });
+  }
+
+  function netShowImpact(x: number, y: number, z: number) {
+    ballistics.fx.emit({
+      additive: true,
+      x,
+      y: y + 0.6,
+      z,
+      life: 0.5,
+      s0: 3.2,
+      s1: 12,
+      r: 1,
+      g: 0.7,
+      b: 0.3,
+      a: 0.9,
+    });
+    for (let i = 0; i < 7; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      ballistics.fx.emit({
+        x,
+        y: y + 0.4,
+        z,
+        vx: Math.cos(ang) * (2 + Math.random() * 5),
+        vy: 2 + Math.random() * 5,
+        vz: Math.sin(ang) * (2 + Math.random() * 5),
+        life: 0.7 + Math.random() * 0.5,
+        s0: 1.6,
+        s1: 0.3,
+        r: 0.9,
+        g: 0.55,
+        b: 0.25,
+        a: 0.85,
+        grav: -12,
+      });
+    }
+  }
+
+  function netRemovePlayer(uid: string) {
+    const rig = remoteRigs.get(uid);
+    if (!rig) return;
+    ballistics.targets = ballistics.targets.filter((t) => t !== rig.tank);
+    rig.dispose(scene);
+    remoteRigs.delete(uid);
+    rebuildTankLists();
+  }
+
+  function netSetConnectionLabel(text: string) {
+    const node = document.getElementById('netStatusLabel');
+    if (node) node.textContent = text;
+  }
+
+  function netGetLocalState(): TankNetState {
+    return readTankNetState(tank, netLocalUid);
+  }
+
+  /** Host only: a remote player's pose merged with host-owned HP and score. */
+  function netGetPlayerState(uid: string): TankNetState | null {
+    const rig = remoteRigs.get(uid);
+    if (!rig || !rig.target) return null;
+    return {
+      ...rig.target,
+      respawn: false,
+      hp: Math.max(0, rig.tank.hp),
+      maxHp: rig.tank.maxHp,
+      alive: rig.tank.alive,
+      kills: rig.tank.matchKills,
+      deaths: rig.tank.matchDeaths,
+    };
+  }
+
+  function netUidOfTank(t: Tank | null): string | null {
+    if (!t) return null;
+    if (t === tank) return netLocalUid;
+    for (const [uid, rig] of remoteRigs) {
+      if (rig.tank === t) return uid;
+    }
+    return null;
+  }
+
+  function netGetBotStates() {
+    const out: Array<{
+      index: number;
+      x: number;
+      y: number;
+      z: number;
+      heading: number;
+      turretYaw: number;
+      gunElev: number;
+      hp: number;
+      alive: boolean;
+    }> = [];
+    for (const b of bots) {
+      if (b.team !== 'B') continue;
+      out.push({
+        index: b.index,
+        x: b.tank.root.position.x,
+        y: b.tank.root.position.y,
+        z: b.tank.root.position.z,
+        heading: b.tank.heading,
+        turretYaw: b.tank.turretYaw,
+        gunElev: b.tank.gunElev,
+        hp: Math.max(0, b.tank.hp),
+        alive: b.tank.alive,
+      });
+    }
+    return out;
+  }
+
+  function netGetScores(): [number, number] {
+    return [teamAKills, teamBKills];
+  }
+
+  function netShowHit(asVictim: boolean, result: string, damage: number) {
+    if (asVictim) {
+      shake = Math.max(shake, 0.5);
+      showMsg(t('msgYouWereHit', { res: getCombatResultText(result) }), '#ff9a7a');
+      return;
+    }
+    if (result === 'fuel') {
+      showMsg(t('msgFuelDestroyed'), '#ff4c2a');
+    } else if (damage >= 450) {
+      showMsg(t('msgDm63Hit', { dmg: Math.round(damage) }), '#78f0ff');
+    } else {
+      showMsg(getCombatResultText(result), RESULT_COL[result] || '#ffd27a');
+    }
+  }
+
   function scheduleNext() {
     if (disposed) return;
     if (isSoftwareGl) afterDraw(stepFrame);
@@ -4757,6 +5122,27 @@ export function initGame(mountEl: HTMLElement): () => void {
     },
     get survivalRemaining() {
       return survivalRemaining;
+    },
+    net: {
+      startMatch: netStartMatch,
+      stopMatch: netStopMatch,
+      applyRemoteState: netApplyRemoteState,
+      applyLocalState: netApplyLocalState,
+      applyBotState: netApplyBotState,
+      setTeamScores: netSetScores,
+      endMatch: netEndMatch,
+      fireRemoteShot: netFireRemoteShot,
+      showShot: netShowShot,
+      showImpact: netShowImpact,
+      removePlayer: netRemovePlayer,
+      setConnectionLabel: netSetConnectionLabel,
+      getLocalState: netGetLocalState,
+      getPlayerState: netGetPlayerState,
+      getBotStates: netGetBotStates,
+      getScores: netGetScores,
+      showHit: netShowHit,
+      isActive: () => netActive,
+      isHost: () => netIsHost,
     },
   };
 

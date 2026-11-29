@@ -285,6 +285,9 @@ export class Tank {
   }
   matchKills = 0;
   matchDeaths = 0;
+  matchAssists = 0;
+  /** Enemies who damaged this tank during its current life (for assists). */
+  readonly damagers = new Set<Tank>();
 
   private _burn = 0;
   private _turretLift = 0;
@@ -4234,6 +4237,7 @@ export class Tank {
       this._disposeHull();
       this._build();
     }
+    this.damagers.clear();
     this.alive = true;
     this.hp = this.maxHp;
     this._burn = 0;

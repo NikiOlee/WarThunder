@@ -136,6 +136,7 @@ export interface TankNetState {
   alive: boolean;
   kills: number;
   deaths: number;
+  assists: number;
   /** Set by a client once after it respawned so the host can restore HP. */
   respawn?: boolean;
 }
@@ -175,6 +176,7 @@ export type NetMessage =
       winner: NetTeam | null;
     }
   | { t: 'hit'; uid: string; killer: string | null; result: string; damage: number; destroyed: boolean }
+  | { t: 'assist'; uid: string }
   | { t: 'impact'; x: number; y: number; z: number }
   | { t: 'respawn'; uid: string; x: number; z: number; heading: number }
   | { t: 'start'; delayMs: number; targetKills: number; mapId: string; mode: NetMode; players: NetPlayerInfo[] }

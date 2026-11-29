@@ -14,6 +14,8 @@ export interface NetHooks {
   onLocalRespawn?(state: TankNetState): void;
   /** Called when a match ends on this client (host authoritative). */
   onMatchEnd?(winner: NetTeam): void;
+  /** Host only: a remote player earned an assist. */
+  onNetAssist?(uid: string): void;
   /** Host only: a shell fired by / at an online player connected or destroyed. */
   onNetHit?(e: {
     shooterUid: string | null;
@@ -124,6 +126,7 @@ export class RemoteTankRig {
       }
       t.matchKills = target.kills;
       t.matchDeaths = target.deaths;
+      t.matchAssists = target.assists;
       if (target.alive) t.hp = target.hp;
     }
 
@@ -182,6 +185,7 @@ export function readTankNetState(tank: Tank, uid: string): TankNetState {
     alive: tank.alive,
     kills: tank.matchKills,
     deaths: tank.matchDeaths,
+    assists: tank.matchAssists,
   };
 }
 

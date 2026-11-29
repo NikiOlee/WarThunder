@@ -898,6 +898,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (isFirstRound) {
       tank.matchKills = 0;
       tank.matchDeaths = 0;
+      tank.matchAssists = 0;
       survivalRemaining = activeMode.survivalSeconds ?? 0;
       survivalElapsed = 0;
     }
@@ -906,6 +907,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       boss.respawn();
       boss.tank.matchKills = 0;
       boss.tank.matchDeaths = 0;
+      boss.tank.matchAssists = 0;
     }
     jugVictoryT = 0;
     $('victoryBanner').classList.add('hidden');
@@ -917,6 +919,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       if (isFirstRound) {
         b.tank.matchKills = 0;
         b.tank.matchDeaths = 0;
+        b.tank.matchAssists = 0;
       }
     }
     spectating = false;
@@ -3091,6 +3094,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       tankName: t.spec.name,
       kills: t.matchKills,
       deaths: t.matchDeaths,
+      assists: t.matchAssists,
       isPlayer: t.isPlayer,
       alive: t.alive,
     }));
@@ -3105,7 +3109,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         row.innerHTML = `
           <span class="sb-name">${r.name}</span>
           <span class="sb-tank">${r.tankName}</span>
-          <span class="sb-kd">${r.kills} / ${r.deaths}</span>
+          <span class="sb-kd">${r.kills} / ${r.deaths} / ${r.assists ?? 0}</span>
         `;
         box.appendChild(row);
       }
@@ -3268,8 +3272,40 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     jugVictoryT = 1.8;
   }
 
+  function noteDamage(victim: Tank, attacker: Tank | null) {
+    if (attacker && attacker !== victim && attacker.team !== victim.team) victim.damagers.add(attacker);
+  }
+
+  function announceAssist() {
+    showMsg(t('msgAssist'), '#ffd27a');
+    const cue = resolveVoiceCueForHit({
+      isPlayerOwner: true,
+      isPlayerTarget: false,
+      isMg: false,
+      result: 'pen',
+      destroyed: true,
+      isBenchmark: false,
+    });
+    if (cue) audio.playVoice(cue);
+  }
+
+  /** Everyone who damaged the target, except the killer, gets an assist. */
+  function awardAssists(target: Tank, killer: Tank | null) {
+    for (const helper of target.damagers) {
+      if (helper === killer || helper.team === target.team) continue;
+      helper.matchAssists++;
+      if (helper === tank) announceAssist();
+      else if (netActive && netIsHost) {
+        const uid = netUidOfTank(helper);
+        if (uid) netHooks.onNetAssist?.(uid);
+      }
+    }
+    target.damagers.clear();
+  }
+
   function handleTankDestroyed(target: Tank, owner: Tank | null, suffix = '') {
     if (state === 'benchmark') return;
+    if (!matchEnded) awardAssists(target, owner);
     if (target.isBoss) {
       target.matchDeaths++;
       if (owner === tank) {
@@ -3423,6 +3459,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     for (const r of ramHitsToApply) {
       if (!r.victim.alive || r.victim.god) continue;
       r.victim.hp -= r.damage;
+      if (r.damage > 0) noteDamage(r.victim, r.attacker);
       const pt = r.victim.root.position;
       audio.play('nopen', pt, 1.0);
       for (let k = 0; k < 8; k++) {
@@ -3610,6 +3647,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         shake = Math.max(shake, 0.06);
       }
     }
+    if (e.damage > 0 || e.destroyed) noteDamage(e.target, e.owner);
     if (e.destroyed) {
       const suffix = e.result === 'fuel' ? t('suffixFuel') : e.isMg ? t('suffixMg') : '';
       handleTankDestroyed(e.target, e.owner, suffix);
@@ -4869,6 +4907,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
     rig.tank.matchKills = s.kills;
     rig.tank.matchDeaths = s.deaths;
+    rig.tank.matchAssists = s.assists;
   }
 
   function netApplyLocalState(s: TankNetState) {
@@ -4893,6 +4932,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     kills = s.kills;
     tank.matchKills = s.kills;
     tank.matchDeaths = s.deaths;
+    tank.matchAssists = s.assists;
     if (el.kills.textContent !== String(kills)) el.kills.textContent = String(kills);
     hudCache.kills = String(kills);
   }
@@ -5009,6 +5049,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       alive: rig.tank.alive,
       kills: rig.tank.matchKills,
       deaths: rig.tank.matchDeaths,
+      assists: rig.tank.matchAssists,
     };
   }
 
@@ -5054,13 +5095,25 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     return [teamAKills, teamBKills];
   }
 
-  function netShowHit(asVictim: boolean, result: string, damage: number) {
+  function netShowHit(asVictim: boolean, result: string, damage: number, destroyed = false) {
     if (asVictim) {
       shake = Math.max(shake, 0.5);
       showMsg(t('msgYouWereHit', { res: getCombatResultText(result) }), '#ff9a7a');
       return;
     }
-    if (result === 'fuel') {
+    if (destroyed) {
+      // Same message and voice line the killer gets offline.
+      showMsg(t(result === 'fuel' ? 'msgFuelDestroyed' : 'msgTargetDestroyed'), '#ff6a4a');
+      const cue = resolveVoiceCueForHit({
+        isPlayerOwner: true,
+        isPlayerTarget: false,
+        isMg: false,
+        result: 'pen',
+        destroyed: true,
+        isBenchmark: false,
+      });
+      if (cue) audio.playVoice(cue);
+    } else if (result === 'fuel') {
       showMsg(t('msgFuelDestroyed'), '#ff4c2a');
     } else if (damage >= 450) {
       showMsg(t('msgDm63Hit', { dmg: Math.round(damage) }), '#78f0ff');
@@ -5141,6 +5194,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       getBotStates: netGetBotStates,
       getScores: netGetScores,
       showHit: netShowHit,
+      showAssist: announceAssist,
       isActive: () => netActive,
       isHost: () => netIsHost,
     },

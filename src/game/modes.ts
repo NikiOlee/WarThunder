@@ -339,6 +339,7 @@ export interface ScoreboardRow {
   tankName: string;
   kills: number;
   deaths: number;
+  assists?: number;
   isPlayer: boolean;
   alive: boolean;
 }

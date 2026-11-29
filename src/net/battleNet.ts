@@ -33,7 +33,8 @@ interface EngineNetApi {
   fireRemoteShot(uid: string, shot: ShotNetData, isMg: boolean): void;
   showShot(uid: string | null, shot: ShotNetData, isMg: boolean): void;
   showImpact(x: number, y: number, z: number): void;
-  showHit(asVictim: boolean, result: string, damage: number): void;
+  showHit(asVictim: boolean, result: string, damage: number, destroyed: boolean): void;
+  showAssist(): void;
   removePlayer(uid: string): void;
   setConnectionLabel(text: string): void;
   getLocalState(): TankNetState;
@@ -376,10 +377,13 @@ export class NetBattleController {
       }
       case 'hit': {
         if (this.isHost || !api) break;
-        if (msg.uid === this.localUid) api.showHit(true, msg.result, msg.damage);
-        else if (msg.killer === this.localUid) api.showHit(false, msg.result, msg.damage);
+        if (msg.uid === this.localUid) api.showHit(true, msg.result, msg.damage, msg.destroyed);
+        else if (msg.killer === this.localUid) api.showHit(false, msg.result, msg.damage, msg.destroyed);
         break;
       }
+      case 'assist':
+        if (!this.isHost && msg.uid === this.localUid) api?.showAssist();
+        break;
       case 'impact':
         if (!this.isHost) api?.showImpact(msg.x, msg.y, msg.z);
         break;
@@ -461,6 +465,10 @@ export class NetBattleController {
     }
   }
 
+  handleNetAssist(uid: string): void {
+    if (this.isHost) this.sendTo(uid, { t: 'assist', uid });
+  }
+
   handleLocalRespawn(): void {
     if (this.localState) this.handleLocalState({ ...this.localState, respawn: true });
   }
@@ -536,5 +544,6 @@ export function createNetHooks(): NetHooks {
     onLocalRespawn: () => controller.handleLocalRespawn(),
     onMatchEnd: (winner) => controller.handleMatchEnd(winner),
     onNetHit: (e) => controller.handleNetHit(e),
+    onNetAssist: (uid) => controller.handleNetAssist(uid),
   };
 }

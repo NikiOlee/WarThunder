@@ -96,6 +96,7 @@ class ChannelSet {
       msg.t === 'match-end' ||
       msg.t === 'shot' ||
       msg.t === 'hit' ||
+      msg.t === 'assist' ||
       msg.t === 'respawn' ||
       msg.t === 'impact';
     const ch = reliable ? this.events : this.state;

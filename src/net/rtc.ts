@@ -131,8 +131,8 @@ export class HostPeer {
   private channels = new ChannelSet();
   private unsub: Unsubscribe | null = null;
   private timeout: ReturnType<typeof setTimeout> | null = null;
-  private seenToCandidates = 0;
   private seenFromCandidates = 0;
+  private signalQueue: Promise<void> = Promise.resolve();
   private opened = false;
   private closed = false;
 
@@ -183,7 +183,8 @@ export class HostPeer {
       (snap) => {
         if (!snap.exists() || this.closed) return;
         const data = snap.data() as SignalDoc;
-        void this.applySignal(pc, data);
+        // One at a time: snapshots arrive while earlier ones are still being applied.
+        this.signalQueue = this.signalQueue.then(() => this.applySignal(pc, data)).catch(() => undefined);
       },
       () => undefined,
     );
@@ -205,6 +206,8 @@ export class HostPeer {
         /* stale answer */
       }
     }
+    // Candidates are rejected before the answer is applied, so keep them for later.
+    if (!pc.remoteDescription) return;
     const incoming = data.fromCandidates || [];
     for (; this.seenFromCandidates < incoming.length; this.seenFromCandidates++) {
       try {
@@ -251,6 +254,7 @@ export class ClientPeer {
   private unsub: Unsubscribe | null = null;
   private timeout: ReturnType<typeof setTimeout> | null = null;
   private seenToCandidates = 0;
+  private signalQueue: Promise<void> = Promise.resolve();
   private opened = false;
   private closed = false;
 
@@ -273,7 +277,7 @@ export class ClientPeer {
         if (!snap.exists() || this.closed) return;
         const data = snap.data() as SignalDoc;
         if (data.to !== this.localUid) return;
-        void this.handleSignal(ref, data);
+        this.signalQueue = this.signalQueue.then(() => this.handleSignal(ref, data)).catch(() => undefined);
       },
       () => undefined,
     );
@@ -316,7 +320,7 @@ export class ClientPeer {
         this.cb.onError(this.hostUid, 'Ошибка обмена SDP');
       }
     }
-    if (this.pc) {
+    if (this.pc?.remoteDescription) {
       const incoming = data.toCandidates || [];
       for (; this.seenToCandidates < incoming.length; this.seenToCandidates++) {
         try {

@@ -72,7 +72,8 @@ export interface NetBattleSnapshot {
   isHost: boolean;
 }
 
-const HOST_START_TIMEOUT_MS = 9_000;
+// Longer than the 18 s peer timeout, so the host does not start without a slow joiner.
+const HOST_START_TIMEOUT_MS = 20_000;
 const START_DELAY_MS = 1_600;
 const SNAPSHOT_INTERVAL_MS = 66;
 const CLIENT_SEND_INTERVAL_MS = 50;

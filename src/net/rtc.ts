@@ -8,6 +8,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../firebase/client';
+import { t } from '../game/i18n';
 import type { NetMessage } from './types';
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -161,7 +162,7 @@ export class HostPeer {
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-        this.cb.onError(this.remoteUid, 'Соединение потеряно');
+        this.cb.onError(this.remoteUid, t('netErrConnectionLost'));
         this.cb.onClose(this.remoteUid);
         this.close();
       }
@@ -192,7 +193,7 @@ export class HostPeer {
 
     this.timeout = setTimeout(() => {
       if (!this.opened) {
-        this.cb.onError(this.remoteUid, 'Не удалось установить P2P-соединение');
+        this.cb.onError(this.remoteUid, t('netErrP2PTimeout'));
         this.cb.onClose(this.remoteUid);
         this.close();
       }
@@ -285,7 +286,7 @@ export class ClientPeer {
 
     this.timeout = setTimeout(() => {
       if (!this.opened) {
-        this.cb.onError(this.localUid, 'Хост не ответил. Возможно, нужен TURN-сервер.');
+        this.cb.onError(this.localUid, t('netErrHostNoReply'));
         this.cb.onClose(this.hostUid);
         this.close();
       }
@@ -306,7 +307,7 @@ export class ClientPeer {
       };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-          this.cb.onError(this.hostUid, 'Соединение с хостом потеряно');
+          this.cb.onError(this.hostUid, t('netErrHostLost'));
           this.cb.onClose(this.hostUid);
           this.close();
         }
@@ -318,7 +319,7 @@ export class ClientPeer {
         await pc.setLocalDescription(answer);
         await updateDoc(ref, { answer: { type: answer.type, sdp: answer.sdp } });
       } catch {
-        this.cb.onError(this.hostUid, 'Ошибка обмена SDP');
+        this.cb.onError(this.hostUid, t('netErrSdpExchange'));
       }
     }
     if (this.pc?.remoteDescription) {

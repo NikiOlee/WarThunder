@@ -284,6 +284,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   let netMode: NetMode = 'pvp';
   let netTankIdOverride: string | null = null;
   let netRespawnRequested = false;
+  let netPrevOfflineMode: string = DEFAULT_MODE_ID;
+  let netLocalSlot = 0;
   const remoteRigs = new Map<string, RemoteTankRig>();
 
   function rebuildTankLists() {
@@ -834,6 +836,12 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     $('modeScoreTeams').classList.toggle('hidden', isSurvival);
     $('modeScoreSurvival').classList.toggle('hidden', !isSurvival);
 
+    const isB = tank.team === 'B';
+    const myKills = isB ? teamBKills : teamAKills;
+    const oppKills = isB ? teamAKills : teamBKills;
+    const myRounds = isB ? teamBRounds : teamARounds;
+    const oppRounds = isB ? teamARounds : teamBRounds;
+
     if (isSurvival) {
       $('modeTitleHud').textContent = getModeText(activeMode.id).name.toUpperCase();
       const timerTxt = formatCountdown(survivalRemaining);
@@ -850,23 +858,23 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         mode: getModeText(activeMode.id).name.toUpperCase(),
         round: roundNum,
       });
-      $('teamAKills').textContent = String(teamARounds);
-      $('teamBKills').textContent = String(teamBRounds);
+      $('teamAKills').textContent = String(myRounds);
+      $('teamBKills').textContent = String(oppRounds);
       $('modeGoalHud').textContent = `/ ${activeMode.roundsToWin}`;
     } else if (activeMode.boss) {
       $('modeTitleHud').textContent = getModeText(activeMode.id).name.toUpperCase();
-      $('teamAKills').textContent = String(teamAKills);
-      $('teamBKills').textContent = String(teamBKills);
+      $('teamAKills').textContent = String(myKills);
+      $('teamBKills').textContent = String(oppKills);
       $('modeGoalHud').textContent = t('hudGoalDestroyMaus');
     } else if (activeMode.targetKills > 0) {
       $('modeTitleHud').textContent = getModeText(activeMode.id).name.toUpperCase();
-      $('teamAKills').textContent = String(teamAKills);
-      $('teamBKills').textContent = String(teamBKills);
+      $('teamAKills').textContent = String(myKills);
+      $('teamBKills').textContent = String(oppKills);
       $('modeGoalHud').textContent = `/ ${activeMode.targetKills}`;
     } else {
       $('modeTitleHud').textContent = getModeText(activeMode.id).name.toUpperCase();
-      $('teamAKills').textContent = String(teamAKills);
-      $('teamBKills').textContent = String(teamBKills);
+      $('teamAKills').textContent = String(myKills);
+      $('teamBKills').textContent = String(oppKills);
       $('modeGoalHud').textContent = t('hudGoalFreeBattle');
     }
   }
@@ -892,8 +900,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     ramCooldowns.clear();
     rockCooldowns.clear();
     if (isFirstRound) world.resetTrees?.();
-    const playerSpawn = tank.team === 'A' ? world.spawnPlayer : world.spawnB(0);
-    tank.reset(playerSpawn.x, playerSpawn.z, playerSpawn.heading || 0, chosenTankId);
+    const playerSpawn = netActive
+      ? (tank.team === 'A' ? world.spawnA(netLocalSlot % 6) : world.spawnB(netLocalSlot % 6))
+      : (tank.team === 'A' ? world.spawnPlayer : world.spawnB(0));
+    const h0 = playerSpawn.heading || 0;
+    tank.reset(playerSpawn.x, playerSpawn.z, h0, chosenTankId);
     tank.name = netActive && netLocalNickname ? netLocalNickname : getPlayerTankDisplayName();
     if (isFirstRound) {
       tank.matchKills = 0;
@@ -931,11 +942,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     hudCache.bossVisible = false;
     playerDeadT = 0;
     $('dead').style.display = 'none';
-    aim.yaw = 0;
+    aim.yaw = h0;
     aim.elev = 0;
-    mgAim.yaw = 0;
+    mgAim.yaw = h0;
     mgAim.elev = 0;
-    cam.yaw = 0;
+    cam.yaw = h0;
     cam.pitch = 0.2;
     mode = 'third';
     fovCur = settings.fov;
@@ -1056,16 +1067,16 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     return n;
   }
 
-  function hitTank(t: Tank, type: string) {
-    if (type === 'tracks') t.immobilize(10);
-    else if (type === 'gun') t.disableGun(10);
+  function hitTank(targetTank: Tank, type: string) {
+    if (type === 'tracks') targetTank.immobilize(10);
+    else if (type === 'gun') targetTank.disableGun(10);
     else if (type === 'fuel' || type === 'crit') {
-      if (!t.alive) return;
-      t.destroy(true);
-      const p = t.root.position;
+      if (!targetTank.alive) return;
+      targetTank.destroy(true);
+      const p = targetTank.root.position;
       ballistics.fx.emit({ additive: true, x: p.x, y: p.y + 2, z: p.z, life: 0.8, s0: 10, s1: 30, r: 1, g: 0.6, b: 0.2, a: 1 });
       audio.play(type === 'fuel' ? 'fuelExplosion' : 'bigexplosion', p);
-      handleTankDestroyed(t, null, type === 'fuel' ? ' [БЕНЗОБАК]' : '');
+      handleTankDestroyed(targetTank, null, type === 'fuel' ? t('suffixFuel') : '');
     }
   }
 
@@ -1482,8 +1493,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
 
   function getAliveAllies(): Tank[] {
     aliveAlliesCache.length = 0;
-    for (let i = 0; i < teamATanks.length; i++) {
-      const t = teamATanks[i];
+    const friendlyList = tank.team === 'B' ? teamBTanks : teamATanks;
+    for (let i = 0; i < friendlyList.length; i++) {
+      const t = friendlyList[i];
       if (t.alive && t !== tank) aliveAlliesCache.push(t);
     }
     return aliveAlliesCache;
@@ -1630,6 +1642,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         damage: ab2.damage ?? 150,
         splashDamage: ab2.splashDamage ?? 40,
         splashRadius: ab2.splashRadius ?? 5,
+        visualOnly: netActive && !netIsHost,
         owner: tank,
       });
       kick += mode === 'third' ? 0.015 : 0.003;
@@ -1672,6 +1685,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
           targetPoint: kstamLockTarget.root.position,
           splashRadius: launched.splashRadius,
           damage: launched.damage,
+          visualOnly: netActive && !netIsHost,
           owner: tank,
         });
         kick += mode === 'third' ? 0.015 : 0.003;
@@ -3075,49 +3089,62 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
 
   function renderScoreboard() {
     const activeMode = getModeDef(currentModeId);
+    const isB = tank.team === 'B';
+    const myTeam: 'A' | 'B' = isB ? 'B' : 'A';
+    const oppTeam: 'A' | 'B' = isB ? 'A' : 'B';
+    const myKills = isB ? teamBKills : teamAKills;
+    const oppKills = isB ? teamAKills : teamBKills;
+    const myRounds = isB ? teamBRounds : teamARounds;
+    const oppRounds = isB ? teamARounds : teamBRounds;
+
     $('sbModeName').textContent = getModeText(activeMode.id).name.toUpperCase();
     if (isBombardmentMode(activeMode.id)) {
       $('sbTeamScore').textContent = t('sbSoloSurvival', { time: formatCountdown(survivalRemaining) });
     } else if (activeMode.survivalSeconds && activeMode.survivalSeconds > 0) {
       $('sbTeamScore').textContent = t('sbSurvivalScore', { time: formatCountdown(survivalRemaining), kills });
     } else if (activeMode.roundsToWin > 0) {
-      $('sbTeamScore').textContent = t('sbRoundsScore', { round: roundNum, a: teamARounds, b: teamBRounds, win: activeMode.roundsToWin });
+      $('sbTeamScore').textContent = t('sbRoundsScore', { round: roundNum, a: myRounds, b: oppRounds, win: activeMode.roundsToWin });
     } else if (activeMode.targetKills > 0) {
-      $('sbTeamScore').textContent = t('sbWeVsEnemiesGoal', { a: teamAKills, b: teamBKills, goal: activeMode.targetKills });
+      $('sbTeamScore').textContent = t('sbWeVsEnemiesGoal', { a: myKills, b: oppKills, goal: activeMode.targetKills });
     } else if (activeMode.boss) {
       $('sbTeamScore').textContent = boss ? t('sbBossScore', { hp: Math.max(0, Math.round(boss.tank.hp)), max: boss.tank.maxHp }) : '';
     } else {
-      $('sbTeamScore').textContent = t('sbWeVsEnemiesTraining', { a: teamAKills, b: teamBKills });
+      $('sbTeamScore').textContent = t('sbWeVsEnemiesTraining', { a: myKills, b: oppKills });
     }
 
-    const rows: ScoreboardRow[] = allTanks().map((t) => ({
-      name: t.name,
-      team: t.team,
-      tankName: t.spec.name,
-      kills: t.matchKills,
-      deaths: t.matchDeaths,
-      assists: t.matchAssists,
-      isPlayer: t.isPlayer,
-      alive: t.alive,
+    const rows: ScoreboardRow[] = allTanks().map((tk) => ({
+      name: tk.name,
+      team: tk.team,
+      tankName: tk.spec.name,
+      kills: tk.matchKills,
+      deaths: tk.matchDeaths,
+      assists: tk.matchAssists,
+      isPlayer: tk.isPlayer,
+      alive: tk.alive,
     }));
 
     const fillTeam = (containerId: string, team: 'A' | 'B') => {
       const box = $(containerId);
-      box.innerHTML = '';
+      box.textContent = '';
       const sorted = sortScoreboardRows(rows.filter((r) => r.team === team));
       for (const r of sorted) {
         const row = document.createElement('div');
         row.className = 'sb-row' + (r.isPlayer ? ' me' : '') + (r.alive ? '' : ' dead');
-        row.innerHTML = `
-          <span class="sb-name">${r.name}</span>
-          <span class="sb-tank">${r.tankName}</span>
-          <span class="sb-kd">${r.kills} / ${r.deaths} / ${r.assists ?? 0}</span>
-        `;
+        const nameEl = document.createElement('span');
+        nameEl.className = 'sb-name';
+        nameEl.textContent = r.name;
+        const tankEl = document.createElement('span');
+        tankEl.className = 'sb-tank';
+        tankEl.textContent = r.tankName;
+        const kdEl = document.createElement('span');
+        kdEl.className = 'sb-kd';
+        kdEl.textContent = `${r.kills} / ${r.deaths} / ${r.assists ?? 0}`;
+        row.append(nameEl, tankEl, kdEl);
         box.appendChild(row);
       }
     };
-    fillTeam('sbTeamA', 'A');
-    fillTeam('sbTeamB', 'B');
+    fillTeam('sbTeamA', myTeam);
+    fillTeam('sbTeamB', oppTeam);
   }
 
   function setScoreboardOpen(open: boolean) {
@@ -3170,7 +3197,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   function finishMatch(winner: 'A' | 'B', victorySilver: number) {
     if (matchEnded) return;
     matchEnded = true;
-    if (netActive) netHooks.onMatchEnd?.(winner);
+    if (netActive && netIsHost) netHooks.onMatchEnd?.(winner);
     cutsceneActive = false;
     hideCutsceneOverlay();
     state = 'matchEnd';
@@ -3203,26 +3230,27 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     const activeMode = getModeDef(currentModeId);
     const isRounds = activeMode.roundsToWin > 0;
     const isSurvival = !!(activeMode.survivalSeconds && activeMode.survivalSeconds > 0);
-    const teamAScore = isRounds ? teamARounds : teamAKills;
-    const teamBScore = isRounds ? teamBRounds : teamBKills;
+    const myTeamScore = isRounds ? (tank.team === 'B' ? teamBRounds : teamARounds) : (tank.team === 'B' ? teamBKills : teamAKills);
+    const oppTeamScore = isRounds ? (tank.team === 'B' ? teamARounds : teamBRounds) : (tank.team === 'B' ? teamAKills : teamBKills);
+    const won = winner === tank.team;
 
     let scoreText: string | undefined;
     let subLabel: string | undefined;
     let scoreLabel = isRounds ? t('meScoreRounds') : t('meScoreTeams');
-    let historyScore = `${teamAScore} : ${teamBScore}`;
+    let historyScore = `${myTeamScore} : ${oppTeamScore}`;
 
     if (isSurvival && activeMode.survivalSeconds) {
       const totalStr = formatCountdown(activeMode.survivalSeconds);
-      const survivedStr = winner === 'A' ? totalStr : formatCountdown(Math.min(activeMode.survivalSeconds, survivalElapsed));
+      const survivedStr = won ? totalStr : formatCountdown(Math.min(activeMode.survivalSeconds, survivalElapsed));
       scoreLabel = t('meScoreSurvival');
-      scoreText = winner === 'A' ? `${totalStr} / ${totalStr}` : `${survivedStr} / ${totalStr}`;
-      subLabel = winner === 'A'
+      scoreText = won ? `${totalStr} / ${totalStr}` : `${survivedStr} / ${totalStr}`;
+      subLabel = won
         ? t('meSubSurvivalSurvived', { mode: getModeText(activeMode.id).name.toUpperCase(), time: totalStr })
         : t('meSubSurvivalLived', { mode: getModeText(activeMode.id).name.toUpperCase(), time: survivedStr });
-      historyScore = t('meScoreSurvivalHistory', { time: winner === 'A' ? totalStr : survivedStr, kills });
+      historyScore = t('meScoreSurvivalHistory', { time: won ? totalStr : survivedStr, kills });
     }
 
-    recordCurrentMatch(winner === 'A', historyScore);
+    recordCurrentMatch(won, historyScore);
 
     msgEl.style.opacity = '0';
     msgEl.textContent = '';
@@ -3230,13 +3258,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     hudCache.kills = String(kills);
     document.body.dataset.state = 'matchEnd';
     ui.showMatchEnd({
-      won: winner === 'A',
+      won,
       modeName: getModeText(activeMode.id).name,
       scoreLabel,
       scoreText,
       subLabel,
-      teamAScore,
-      teamBScore,
+      teamAScore: myTeamScore,
+      teamBScore: oppTeamScore,
       targetGoal: isRounds ? activeMode.roundsToWin : activeMode.targetKills,
       playerKills: kills,
       playerDeaths: tank.matchDeaths,
@@ -3390,7 +3418,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       }
     }
     const line = owner ? `${owner.name}  >  ${target.name}${suffix}` : `${target.name}${suffix}`;
-    feed(line, target.team === 'A' ? 'ally' : 'enemy');
+    feed(line, target.team === tank.team ? 'ally' : 'enemy');
   }
 
   const collisionById = new Map<string, Tank>();
@@ -3622,7 +3650,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
 
     if (e.owner === tank) {
-      if (!e.isMg && e.target.team === 'B') {
+      if (!e.isMg && e.target.team !== tank.team) {
         const isPen = e.result === 'pen' || e.result === 'crit' || e.result === 'fuel';
         recordPlayerHit(isPen, e.damage);
         matchHits++;
@@ -4566,7 +4594,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         deadEl.style.display = 'flex';
         if (netActive) {
           deadEl.textContent = netRespawnRequested
-            ? 'Ожидание возрождения на сервере…'
+            ? t('hudNetWaitRespawn')
             : t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
         } else {
           deadEl.textContent = t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
@@ -4579,13 +4607,15 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
               netHooks.onLocalRespawn?.(readTankNetState(tank, netLocalUid));
             }
           } else {
-            const respawnAt = tank.team === 'A' ? world.spawnPlayer : world.spawnB(0);
-            tank.reset(respawnAt.x + 70, respawnAt.z, respawnAt.heading || 0, netTankIdOverride || getSelectedTankId());
-            aim.yaw = 0;
+            const rSlot = ((netActive ? netLocalSlot : 0) + tank.matchDeaths) % 6;
+            const respawnAt = tank.team === 'A' ? world.spawnA(rSlot) : world.spawnB(rSlot);
+            const rh = respawnAt.heading || 0;
+            tank.reset(respawnAt.x, respawnAt.z, rh, netTankIdOverride || getSelectedTankId());
+            aim.yaw = rh;
             aim.elev = 0;
-            mgAim.yaw = 0;
+            mgAim.yaw = rh;
             mgAim.elev = 0;
-            cam.yaw = 0;
+            cam.yaw = rh;
             playerDeadT = 0;
             deadEl.style.display = 'none';
           }
@@ -4596,7 +4626,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         if (allies.length > 0) {
           spectating = true;
           mode = 'third';
-          if (!spectateTarget || !spectateTarget.alive || spectateTarget.team !== 'A') {
+          if (!spectateTarget || !spectateTarget.alive || spectateTarget.team !== tank.team) {
             spectateIdx = spectateIdx % allies.length;
             spectateTarget = allies[spectateIdx];
           }
@@ -4651,7 +4681,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         const isSkyShot = shot.dir.y > 0.08 && isShotIntoSky(shot.dir.y, aim.range, !!world.raycast(shot.pos, shot.dir, 650));
         recordPlayerShot();
         matchShots++;
-        ballistics.fire({ ...shot, owner: tank, suppressMissVoice: isSkyShot });
+        ballistics.fire({ ...shot, owner: tank, suppressMissVoice: isSkyShot, visualOnly: netActive && !netIsHost });
         if (netActive) netHooks.onLocalShot?.(readShotNetData(shot), false);
         if (shot.type === 'DM63') {
           showMsg(t('msgDm63Fired'), '#78f0ff');
@@ -4669,7 +4699,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (!spectating && !matchEnded && firingMg && mode !== 'binoc' && !consoleOpen && !scoreboardOpen) {
       const mgShot = tank.fireMg();
       if (mgShot) {
-        ballistics.fire({ ...mgShot, owner: tank });
+        ballistics.fire({ ...mgShot, owner: tank, visualOnly: netActive && !netIsHost });
         if (netActive) netHooks.onLocalShot?.(readShotNetData(mgShot), true);
         if (
           mgShot.dir.y > 0.08 &&
@@ -4822,13 +4852,16 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
 
   function netStartMatch(cfg: NetStartConfig) {
     const me = cfg.players.find((p) => p.uid === cfg.localUid);
+    if (!netActive) netPrevOfflineMode = currentModeId;
     netActive = true;
     netIsHost = cfg.isHost;
     netLocalUid = cfg.localUid;
     netLocalNickname = me?.nickname || '';
     netMode = cfg.mode;
     netTankIdOverride = me?.tankId || null;
+    netLocalSlot = me?.slot ?? 0;
     netRespawnRequested = false;
+    document.body.dataset.net = '1';
     tank.team = me?.team || 'A';
     currentModeId = cfg.mode === 'coop' ? 'netcoop' : 'netpvp';
 
@@ -4856,7 +4889,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
           heading: sp.heading,
         },
         (t) => {
-          if (netIsHost) ballistics.addTarget(t);
+          ballistics.addTarget(t);
         },
         netIsHost,
       );
@@ -4871,11 +4904,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     locked = document.pointerLockElement === renderer.domElement;
     lockTries = 0;
     startPlay(true);
-    if (!netIsHost) ballistics.targets = [];
   }
 
   function netStopMatch() {
-    if (state !== 'menu') toMenu();
+    document.body.dataset.net = '0';
+    const prevMode = netPrevOfflineMode || DEFAULT_MODE_ID;
     for (const rig of remoteRigs.values()) {
       ballistics.targets = ballistics.targets.filter((t) => t !== rig.tank);
       rig.dispose(scene);
@@ -4886,25 +4919,49 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     netLocalUid = '';
     netLocalNickname = '';
     netTankIdOverride = null;
+    netLocalSlot = 0;
     netRespawnRequested = false;
     tank.team = 'A';
+    if (state !== 'menu') toMenu();
+    const resolved = resolveMapAndModeOnMapChange(currentMap, prevMode, DEFAULT_MODE_ID);
+    applyModeSelection(resolved.modeId);
+    tank.reset(world.spawnPlayer.x, world.spawnPlayer.z, world.spawnPlayer.heading || 0, getSelectedTankId());
+    tank.name = getPlayerTankDisplayName();
     rebuildTankLists();
+    ui.show(ui.currentScreen);
   }
 
   function netApplyRemoteState(s: TankNetState) {
     const rig = remoteRigs.get(s.uid);
     if (!rig) return;
-    rig.target = s;
     rig.lastPacketAt = performance.now();
     if (netIsHost) {
       // The client owns its pose only. HP, death and score stay with the host.
       if (s.respawn && !rig.tank.alive) {
-        const slot = Math.floor(Math.random() * 6);
+        const slot = rig.tank.matchDeaths % 6;
         const sp = rig.tank.team === 'A' ? world.spawnA(slot) : world.spawnB(slot);
-        rig.tank.reset(sp.x, sp.z, sp.heading || 0, rig.tank.spec.id);
+        const h = sp.heading || 0;
+        rig.tank.reset(sp.x, sp.z, h, rig.tank.spec.id);
+        rig.markRespawned(sp.x, sp.z, h);
+        return;
       }
+      if (rig.respawnOrigin && performance.now() < rig.pendingRespawnUntil) {
+        if (Math.hypot(s.x - rig.respawnOrigin.x, s.z - rig.respawnOrigin.z) > 8) {
+          rig.target = {
+            ...s,
+            x: rig.respawnOrigin.x,
+            z: rig.respawnOrigin.z,
+            heading: rig.tank.heading,
+          };
+          return;
+        }
+        rig.respawnOrigin = null;
+        rig.pendingRespawnUntil = 0;
+      }
+      rig.target = s;
       return;
     }
+    rig.target = s;
     if (!s.alive) {
       if (rig.tank.alive) {
         rig.tank.hp = 0;
@@ -4922,14 +4979,16 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   function netApplyLocalState(s: TankNetState) {
     if (!netActive) return;
     if (s.alive && !tank.alive) {
-      const sp = tank.team === 'A' ? world.spawnPlayer : world.spawnB(0);
-      tank.reset(sp.x, sp.z, sp.heading || 0, tank.spec.id);
+      const sh = s.heading || 0;
+      tank.reset(s.x, s.z, sh, netTankIdOverride || getSelectedTankId());
       playerDeadT = 0;
       netRespawnRequested = false;
       deadEl.style.display = 'none';
-      aim.yaw = 0;
+      aim.yaw = sh;
       aim.elev = 0;
-      cam.yaw = 0;
+      mgAim.yaw = sh;
+      mgAim.elev = 0;
+      cam.yaw = sh;
       hudCache.kills = String(s.kills);
     }
     if (!s.alive && tank.alive) {
@@ -4958,6 +5017,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       t.hp = 0;
       t.destroy(false);
     }
+    b.marker.visible = s.alive;
     t.root.position.set(s.x, s.y, s.z);
     t.heading = s.heading;
     t.turretYaw = s.turretYaw;
@@ -4990,7 +5050,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
 
   function netShowShot(uid: string | null, shot: ShotNetData, isMg: boolean) {
     const owner = uid ? remoteRigs.get(uid)?.tank ?? null : null;
-    ballistics.fire({ ...shotFromNetData(shot, isMg), owner });
+    ballistics.fire({ ...shotFromNetData(shot, isMg), owner, visualOnly: true });
   }
 
   function netShowImpact(x: number, y: number, z: number) {
@@ -5049,9 +5109,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   /** Host only: a remote player's pose merged with host-owned HP and score. */
   function netGetPlayerState(uid: string): TankNetState | null {
     const rig = remoteRigs.get(uid);
-    if (!rig || !rig.target) return null;
+    if (!rig) return null;
+    const useAuthoritativePose = !rig.target || (rig.respawnOrigin !== null && performance.now() < rig.pendingRespawnUntil);
+    const base = useAuthoritativePose ? readTankNetState(rig.tank, uid) : rig.target!;
     return {
-      ...rig.target,
+      ...base,
       respawn: false,
       hp: Math.max(0, rig.tank.hp),
       maxHp: rig.tank.maxHp,

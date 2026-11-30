@@ -81,6 +81,8 @@ export class RemoteTankRig {
   readonly uid: string;
   target: TankNetState | null = null;
   lastPacketAt = 0;
+  pendingRespawnUntil = 0;
+  respawnOrigin: { x: number; z: number } | null = null;
   private plate: THREE.Sprite | null = null;
   /** True on the host: health/alive are simulated locally, not taken from packets. */
   private authoritative: boolean;
@@ -130,10 +132,22 @@ export class RemoteTankRig {
       if (target.alive) t.hp = target.hp;
     }
 
+    if (this.authoritative && this.respawnOrigin) {
+      if (
+        performance.now() >= this.pendingRespawnUntil ||
+        Math.hypot(target.x - this.respawnOrigin.x, target.z - this.respawnOrigin.z) <= 8
+      ) {
+        this.respawnOrigin = null;
+        this.pendingRespawnUntil = 0;
+      }
+    }
+
+    const goalX = this.authoritative && this.respawnOrigin ? this.respawnOrigin.x : target.x;
+    const goalZ = this.authoritative && this.respawnOrigin ? this.respawnOrigin.z : target.z;
     const k = snap ? 1 : 1 - Math.exp(-dt * 14);
     const p = t.root.position;
-    p.x += (target.x - p.x) * k;
-    p.z += (target.z - p.z) * k;
+    p.x += (goalX - p.x) * k;
+    p.z += (goalZ - p.z) * k;
     p.y += ((target.y || p.y) - p.y) * Math.min(1, k * 1.5);
     t.heading = lerpAngle(t.heading, target.heading, k);
     t.turretYaw = lerpAngle(t.turretYaw, target.turretYaw, k);
@@ -144,10 +158,29 @@ export class RemoteTankRig {
     t.update(0, { throttle: 0, steer: 0, brake: true }, null);
     // With dt = 0 update() does not change the tilt, so align explicitly.
     t.alignToGround();
-    t.turretYaw = target.turretYaw;
-    t.gunElev = target.gunElev;
-    t.updateTurret(0, target.turretYaw, target.gunElev);
+    t.updateTurret(0, t.turretYaw, t.gunElev);
     t.root.updateMatrixWorld(true);
+  }
+
+  markRespawned(x: number, z: number, heading: number): void {
+    this.pendingRespawnUntil = performance.now() + 1400;
+    this.respawnOrigin = { x, z };
+    this.target = {
+      uid: this.uid,
+      team: this.tank.team,
+      x,
+      y: this.tank.root.position.y,
+      z,
+      heading,
+      turretYaw: heading,
+      gunElev: 0,
+      hp: Math.max(0, this.tank.hp),
+      maxHp: this.tank.maxHp,
+      alive: this.tank.alive,
+      kills: this.tank.matchKills,
+      deaths: this.tank.matchDeaths,
+      assists: this.tank.matchAssists,
+    };
   }
 
   setAlive(alive: boolean): void {

@@ -21,23 +21,23 @@ import {
 } from '../firebase/accountStore';
 import { OWNER_DEVELOPER_EMAIL } from '../firebase/accountValidation';
 import { getAllTanks } from '../game/tanks';
-import { getLanguage, setLanguage } from '../game/i18n';
-import type { SupportedLanguage } from '../game/settings';
+import { getLanguage, setLanguage, t } from '../game/i18n';
+import { onSettings, type SupportedLanguage } from '../game/settings';
 
 type AuthViewMode = 'login' | 'register' | 'reset';
 type AdminTab = 'admins' | 'commands';
 type AdminCmdAction = 'lookup_player' | 'grant_silver' | 'set_level' | 'grant_tank' | 'reset_stats' | 'set_ban';
 
 function formatRoleLabel(role: string): string {
-  if (role === 'owner') return 'ГЛАВНЫЙ АДМИНИСТРАТОР (OWNER)';
-  if (role === 'admin') return 'АДМИНИСТРАТОР';
-  return 'ИГРОК';
+  if (role === 'owner') return t('authRoleOwnerLabel');
+  if (role === 'admin') return t('authRoleAdminLabel');
+  return t('authRolePlayerLabel');
 }
 
 function formatRoleBadge(role: string): string {
-  if (role === 'owner') return 'ВЛАДЕЛЕЦ';
-  if (role === 'admin') return 'АДМИН';
-  return 'ИГРОК';
+  if (role === 'owner') return t('authRoleOwnerBadge');
+  if (role === 'admin') return t('authRoleAdminBadge');
+  return t('authRolePlayerBadge');
 }
 
 export function AccountOverlay() {
@@ -89,6 +89,12 @@ export function AccountOverlay() {
         setProfileOpen(false);
         setAdminOpen(false);
       }
+    });
+  }, []);
+
+  useEffect(() => {
+    return onSettings((k) => {
+      if (k === 'language' || k === '*') setLang(getLanguage());
     });
   }, []);
 
@@ -157,13 +163,9 @@ export function AccountOverlay() {
       setConfirmPassword('');
       if (res.verificationEmailSent) {
         setCooldownSec(60);
-        setSuccessMsg(
-          'Аккаунт создан! Письмо со ссылкой подтверждения отправлено на вашу почту (проверьте «Спам»).',
-        );
+        setSuccessMsg(t('authMsgRegCreatedSent'));
       } else {
-        setErrorMsg(
-          res.warning || 'Аккаунт создан, но отправка письма не удалась. Попробуйте нажать «Отправить письмо повторно».',
-        );
+        setErrorMsg(res.warning || t('authMsgRegCreatedFail'));
       }
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -180,9 +182,9 @@ export function AccountOverlay() {
       const res = await completeMissingProfile(nickname);
       if (res.verificationEmailSent) {
         setCooldownSec(60);
-        setSuccessMsg('Профиль создан! Письмо со ссылкой подтверждения отправлено на почту.');
+        setSuccessMsg(t('authMsgProfileCreatedSent'));
       } else {
-        setErrorMsg(res.warning || 'Профиль создан.');
+        setErrorMsg(res.warning || t('authMsgProfileCreated'));
       }
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -197,11 +199,9 @@ export function AccountOverlay() {
     try {
       const res = await checkEmailVerificationStatus();
       if (res.verified) {
-        setSuccessMsg('Почта успешно подтверждена!');
+        setSuccessMsg(t('authMsgEmailVerifiedOk'));
       } else {
-        setErrorMsg(
-          'Подтверждение пока не обнаружено. Откройте письмо от Firebase, перейдите по ссылке и нажмите проверку снова.',
-        );
+        setErrorMsg(t('authMsgEmailNotVerifiedYet'));
       }
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -217,7 +217,7 @@ export function AccountOverlay() {
     try {
       const res = await resendVerificationEmail();
       setCooldownSec(res.cooldownSeconds);
-      setSuccessMsg('Письмо со ссылкой подтверждения отправлено повторно (проверьте «Спам»).');
+      setSuccessMsg(t('authMsgResent'));
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -231,7 +231,7 @@ export function AccountOverlay() {
     setBusy(true);
     try {
       await requestPasswordReset(email);
-      setSuccessMsg('Письмо для сброса пароля отправлено на указанную почту (проверьте «Спам»).');
+      setSuccessMsg(t('authMsgResetSent'));
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -280,7 +280,7 @@ export function AccountOverlay() {
     try {
       const res = await promoteAdminByNickname(promoteNickname);
       setPromoteNickname('');
-      setAdminMsg({ type: 'ok', text: `Игрок ${res.nickname} назначен администратором.` });
+      setAdminMsg({ type: 'ok', text: t('authMsgAdminPromoted', { nick: res.nickname }) });
       await loadAdmins();
     } catch (err) {
       setAdminMsg({ type: 'err', text: (err as Error).message });
@@ -294,7 +294,7 @@ export function AccountOverlay() {
     setBusy(true);
     try {
       const res = await demoteAdminByNickname(targetNick);
-      setAdminMsg({ type: 'ok', text: `С игрока ${res.nickname} сняты права администратора.` });
+      setAdminMsg({ type: 'ok', text: t('authMsgAdminDemoted', { nick: res.nickname }) });
       await loadAdmins();
     } catch (err) {
       setAdminMsg({ type: 'err', text: (err as Error).message });
@@ -317,7 +317,7 @@ export function AccountOverlay() {
         banned: cmdAction === 'set_ban' ? cmdBanState === 'ban' : undefined,
       });
       setCmdTargetResult(target);
-      setAdminMsg({ type: 'ok', text: `Команда выполнена для игрока ${target.nickname}.` });
+      setAdminMsg({ type: 'ok', text: t('authMsgCmdDone', { nick: target.nickname }) });
     } catch (err) {
       setAdminMsg({ type: 'err', text: (err as Error).message });
     } finally {
@@ -330,7 +330,7 @@ export function AccountOverlay() {
     setBusy(true);
     try {
       const res = await claimInitialOwner();
-      setSuccessMsg(`Права главного администратора (${res.role}) успешно активированы!`);
+      setSuccessMsg(t('authMsgOwnerClaimed', { role: res.role }));
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -343,7 +343,7 @@ export function AccountOverlay() {
     return (
       <div className="auth-gate" data-testid="auth-gate">
         <div className="panel auth-panel" data-testid="auth-panel">
-          <div className="auth-lang-bar" role="group" aria-label="Язык интерфейса">
+          <div className="auth-lang-bar" role="group" aria-label={t('authLangAria')}>
             {(['ru', 'sr', 'en'] as SupportedLanguage[]).map((code) => (
               <button
                 key={code}
@@ -360,39 +360,39 @@ export function AccountOverlay() {
 
           {snap.status === 'loading' && (
             <div className="auth-loading-box" data-testid="auth-loading">
-              <div className="tag">ПРОВЕРКА СЕССИИ</div>
+              <div className="tag">{t('authTagLoading')}</div>
               <div className="auth-spinner" aria-hidden="true" />
-              <div className="auth-sub">Подключение к аккаунту игрока...</div>
+              <div className="auth-sub">{t('authSubLoading')}</div>
             </div>
           )}
 
           {snap.status === 'banned' && (
             <div data-testid="auth-banned">
-              <div className="tag">ДОСТУП ОГРАНИЧЕН</div>
+              <div className="tag">{t('authTagBanned')}</div>
               <div className="auth-alert auth-alert-err">
-                Ваш аккаунт ({snap.profile?.nickname || snap.email}) заблокирован администратором.
+                {t('authBannedText', { user: snap.profile?.nickname || snap.email })}
               </div>
               <button type="button" className="btn dim" onClick={handleLogout} disabled={busy}>
-                {busy ? 'ВЫХОД...' : 'ВЫЙТИ ИЗ АККАУНТА'}
+                {busy ? t('authLoggingOut') : t('authBtnLogoutFull')}
               </button>
             </div>
           )}
 
           {snap.status === 'needs_profile' && (
             <form onSubmit={handleCompleteProfile} data-testid="auth-complete-profile">
-              <div className="tag">ЗАВЕРШЕНИЕ РЕГИСТРАЦИИ</div>
+              <div className="tag">{t('authTagCompleteProfile')}</div>
               <div className="auth-sub">
-                Почта: <b>{snap.email}</b>. Выберите уникальный игровой никнейм.
+                {t('authCompleteProfileSub', { email: snap.email })}
               </div>
               {errorMsg && <div className="auth-alert auth-alert-err" role="alert">{errorMsg}</div>}
               {successMsg && <div className="auth-alert auth-alert-ok">{successMsg}</div>}
               <label className="auth-field">
-                <span>НИКНЕЙМ (3–20 СИМВОЛОВ)</span>
+                <span>{t('authFieldNick')}</span>
                 <input
                   type="text"
                   value={nickname}
                   onChange={(e) => setNickname(e.target.value)}
-                  placeholder="Например: TankCommander"
+                  placeholder={t('authNickExample')}
                   minLength={3}
                   maxLength={20}
                   required
@@ -400,21 +400,21 @@ export function AccountOverlay() {
                 />
               </label>
               <button type="submit" className="btn" disabled={busy}>
-                {busy ? 'СОХРАНЕНИЕ...' : 'СОЗДАТЬ ПРОФИЛЬ'}
+                {busy ? t('authSaving') : t('authBtnCreateProfile')}
               </button>
               <button type="button" className="btn dim" onClick={handleLogout} disabled={busy}>
-                ВЫЙТИ ИЗ АККАУНТА
+                {t('authBtnLogoutFull')}
               </button>
             </form>
           )}
 
           {snap.status === 'needs_verification' && (
             <div data-testid="auth-verify-panel">
-              <div className="tag">ПОДТВЕРЖДЕНИЕ ПОЧТЫ</div>
+              <div className="tag">{t('authTagVerify')}</div>
               <div className="auth-sub">
-                Аккаунт: <b>{snap.profile?.nickname || 'Боец'}</b> ({snap.email})
+                {t('authVerifyAccount', { nick: snap.profile?.nickname || t('authDefaultFighter'), email: snap.email })}
                 <br />
-                Мы отправили письмо со ссылкой подтверждения от Firebase на ваш адрес. Перейдите по ссылке в письме (если не видите — проверьте папку «Спам»), а затем нажмите кнопку проверки ниже.
+                {t('authVerifyBody')}
               </div>
 
               {errorMsg && <div className="auth-alert auth-alert-err" role="alert">{errorMsg}</div>}
@@ -427,7 +427,7 @@ export function AccountOverlay() {
                 disabled={busy}
                 data-testid="btn-check-verification"
               >
-                {busy ? 'ПРОВЕРКА...' : 'Я ПОДТВЕРДИЛ ПОЧТУ (ПРОВЕРИТЬ)'}
+                {busy ? t('authChecking') : t('authBtnCheckVerify')}
               </button>
 
               <div className="auth-actions-row">
@@ -438,10 +438,10 @@ export function AccountOverlay() {
                   disabled={busy || cooldownSec > 0}
                   data-testid="btn-resend-email"
                 >
-                  {cooldownSec > 0 ? `ПОВТОРНО ЧЕРЕЗ ${cooldownSec} С` : 'ОТПРАВИТЬ ПИСЬМО ПОВТОРНО'}
+                  {cooldownSec > 0 ? t('authResendCooldown', { sec: cooldownSec }) : t('authBtnResend')}
                 </button>
                 <button type="button" className="btn dim" onClick={handleLogout} disabled={busy}>
-                  ВЫЙТИ
+                  {t('authBtnLogoutShort')}
                 </button>
               </div>
             </div>
@@ -449,13 +449,13 @@ export function AccountOverlay() {
 
           {snap.status === 'unauthenticated' && authMode === 'login' && (
             <form onSubmit={handleLogin} data-testid="auth-login-form">
-              <div className="tag">ВХОД В АККАУНТ</div>
+              <div className="tag">{t('authTagLogin')}</div>
 
               {errorMsg && <div className="auth-alert auth-alert-err" role="alert">{errorMsg}</div>}
               {successMsg && <div className="auth-alert auth-alert-ok">{successMsg}</div>}
 
               <label className="auth-field">
-                <span>ЭЛЕКТРОННАЯ ПОЧТА</span>
+                <span>{t('authFieldEmail')}</span>
                 <input
                   type="email"
                   autoComplete="email"
@@ -469,14 +469,14 @@ export function AccountOverlay() {
               </label>
 
               <label className="auth-field">
-                <span>ПАРОЛЬ</span>
+                <span>{t('authFieldPassword')}</span>
                 <div className="auth-pass-wrap">
                   <input
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Введите пароль"
+                    placeholder={t('authPassPlaceholder')}
                     required
                     disabled={busy}
                     data-testid="login-password"
@@ -485,15 +485,15 @@ export function AccountOverlay() {
                     type="button"
                     className="auth-eye-btn"
                     onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                    aria-label={showPassword ? t('authPassHideAria') : t('authPassShowAria')}
                   >
-                    {showPassword ? 'СКРЫТЬ' : 'ПОКАЗАТЬ'}
+                    {showPassword ? t('authPassHideBtn') : t('authPassShowBtn')}
                   </button>
                 </div>
               </label>
 
               <button type="submit" className="btn" disabled={busy} data-testid="btn-login-submit">
-                {busy ? 'ВХОД...' : 'ВОЙТИ'}
+                {busy ? t('authLoggingIn') : t('authBtnLogin')}
               </button>
 
               <div className="auth-actions-row">
@@ -507,7 +507,7 @@ export function AccountOverlay() {
                   disabled={busy}
                   data-testid="btn-goto-register"
                 >
-                  РЕГИСТРАЦИЯ
+                  {t('authBtnGotoRegister')}
                 </button>
                 <button
                   type="button"
@@ -519,7 +519,7 @@ export function AccountOverlay() {
                   disabled={busy}
                   data-testid="btn-goto-reset"
                 >
-                  ЗАБЫЛИ ПАРОЛЬ?
+                  {t('authBtnForgotPass')}
                 </button>
               </div>
             </form>
@@ -527,19 +527,19 @@ export function AccountOverlay() {
 
           {snap.status === 'unauthenticated' && authMode === 'register' && (
             <form onSubmit={handleRegister} data-testid="auth-register-form">
-              <div className="tag">РЕГИСТРАЦИЯ ИГРОКА</div>
+              <div className="tag">{t('authTagRegister')}</div>
 
               {errorMsg && <div className="auth-alert auth-alert-err" role="alert">{errorMsg}</div>}
               {successMsg && <div className="auth-alert auth-alert-ok">{successMsg}</div>}
 
               <label className="auth-field">
-                <span>НИКНЕЙМ (3–20 СИМВОЛОВ)</span>
+                <span>{t('authFieldNick')}</span>
                 <input
                   type="text"
                   autoComplete="username"
                   value={nickname}
                   onChange={(e) => setNickname(e.target.value)}
-                  placeholder="Уникальный игровой ник"
+                  placeholder={t('authRegNickPlaceholder')}
                   minLength={3}
                   maxLength={20}
                   required
@@ -549,7 +549,7 @@ export function AccountOverlay() {
               </label>
 
               <label className="auth-field">
-                <span>ЭЛЕКТРОННАЯ ПОЧТА</span>
+                <span>{t('authFieldEmail')}</span>
                 <input
                   type="email"
                   autoComplete="email"
@@ -563,13 +563,13 @@ export function AccountOverlay() {
               </label>
 
               <label className="auth-field">
-                <span>ПАРОЛЬ (МИНИМУМ 6 СИМВОЛОВ)</span>
+                <span>{t('authRegPassLabel')}</span>
                 <input
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Придумайте пароль"
+                  placeholder={t('authRegPassPlaceholder')}
                   minLength={6}
                   required
                   disabled={busy}
@@ -578,13 +578,13 @@ export function AccountOverlay() {
               </label>
 
               <label className="auth-field">
-                <span>ПОВТОР ПАРОЛЯ</span>
+                <span>{t('authRegConfirmLabel')}</span>
                 <input
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Повторите пароль"
+                  placeholder={t('authRegConfirmPlaceholder')}
                   minLength={6}
                   required
                   disabled={busy}
@@ -593,7 +593,7 @@ export function AccountOverlay() {
               </label>
 
               <button type="submit" className="btn" disabled={busy} data-testid="btn-register-submit">
-                {busy ? 'РЕГИСТРАЦИЯ...' : 'СОЗДАТЬ АККАУНТ'}
+                {busy ? t('authRegistering') : t('authBtnCreateAccount')}
               </button>
 
               <button
@@ -606,23 +606,23 @@ export function AccountOverlay() {
                 disabled={busy}
                 data-testid="btn-goto-login"
               >
-                УЖЕ ЕСТЬ АККАУНТ · ВОЙТИ
+                {t('authBtnHaveAccount')}
               </button>
             </form>
           )}
 
           {snap.status === 'unauthenticated' && authMode === 'reset' && (
             <form onSubmit={handleResetPassword} data-testid="auth-reset-form">
-              <div className="tag">ВОССТАНОВЛЕНИЕ ПАРОЛЯ</div>
+              <div className="tag">{t('authTagReset')}</div>
               <div className="auth-sub">
-                Укажите электронную почту аккаунта. Мы отправим письмо со ссылкой для смены пароля.
+                {t('authResetSub')}
               </div>
 
               {errorMsg && <div className="auth-alert auth-alert-err" role="alert">{errorMsg}</div>}
               {successMsg && <div className="auth-alert auth-alert-ok">{successMsg}</div>}
 
               <label className="auth-field">
-                <span>ЭЛЕКТРОННАЯ ПОЧТА</span>
+                <span>{t('authFieldEmail')}</span>
                 <input
                   type="email"
                   autoComplete="email"
@@ -636,7 +636,7 @@ export function AccountOverlay() {
               </label>
 
               <button type="submit" className="btn" disabled={busy} data-testid="btn-reset-submit">
-                {busy ? 'ОТПРАВКА...' : 'ОТПРАВИТЬ ПИСЬМО'}
+                {busy ? t('authSending') : t('authBtnSendEmail')}
               </button>
 
               <button
@@ -649,7 +649,7 @@ export function AccountOverlay() {
                 disabled={busy}
                 data-testid="btn-reset-back"
               >
-                НАЗАД КО ВХОДУ
+                {t('authBtnBackToLogin')}
               </button>
             </form>
           )}
@@ -683,7 +683,7 @@ export function AccountOverlay() {
               </span>
             )}
             <span className="account-chip-meta">
-              Ур. {profile.level} · {profile.money} сер.
+              {t('authChipMeta', { lvl: profile.level, money: profile.money })}
             </span>
           </div>
           <div className="account-chip-actions">
@@ -697,7 +697,7 @@ export function AccountOverlay() {
               }}
               data-testid="btn-open-profile"
             >
-              ПРОФИЛЬ
+              {t('authChipProfile')}
             </button>
             {isPrivileged && (
               <button
@@ -706,7 +706,7 @@ export function AccountOverlay() {
                 onClick={openAdminModal}
                 data-testid="btn-open-admin"
               >
-                АДМИН
+                {t('authChipAdmin')}
               </button>
             )}
             <button
@@ -716,7 +716,7 @@ export function AccountOverlay() {
               disabled={busy}
               data-testid="btn-logout-chip"
             >
-              ВЫХОД
+              {t('authChipLogout')}
             </button>
           </div>
         </div>
@@ -726,7 +726,7 @@ export function AccountOverlay() {
       {profileOpen && (
         <div className="auth-gate modal-layer" data-testid="profile-modal">
           <div className="panel auth-panel profile-panel">
-            <h2>ПРОФИЛЬ БОЙЦА</h2>
+            <h2>{t('authProfileTitle')}</h2>
             <div className="tag">
               {profile.nickname} · {formatRoleLabel(profile.role)}
             </div>
@@ -736,35 +736,35 @@ export function AccountOverlay() {
 
             <div className="profile-grid">
               <div className="profile-stat">
-                <span>ПОЧТА</span>
+                <span>{t('authStatEmail')}</span>
                 <b>{snap.email}</b>
               </div>
               <div className="profile-stat">
-                <span>СТАТУС ПОЧТЫ</span>
-                <b className="ok-txt">{profile.emailVerified ? 'Подтверждена' : 'Не подтверждена'}</b>
+                <span>{t('authStatEmailStatus')}</span>
+                <b className="ok-txt">{profile.emailVerified ? t('authEmailVerifiedYes') : t('authEmailVerifiedNo')}</b>
               </div>
               <div className="profile-stat">
-                <span>УРОВЕНЬ / ОПЫТ</span>
-                <b>Ур. {profile.level} ({profile.xp} XP)</b>
+                <span>{t('authStatLevelXp')}</span>
+                <b>{t('authLevelXpVal', { lvl: profile.level, xp: profile.xp })}</b>
               </div>
               <div className="profile-stat">
-                <span>БАЛАНС СЕРЕБРА</span>
-                <b className="gold-txt">{profile.money} сер.</b>
+                <span>{t('authStatSilver')}</span>
+                <b className="gold-txt">{t('authSilverVal', { n: profile.money })}</b>
               </div>
               <div className="profile-stat">
-                <span>ТЕХНИКИ В АНГАРЕ</span>
-                <b>{profile.ownedTanks.length} ед.</b>
+                <span>{t('authStatTanks')}</span>
+                <b>{t('authTanksCountVal', { n: profile.ownedTanks.length })}</b>
               </div>
               <div className="profile-stat">
-                <span>МАТЧИ / ПОБЕДЫ</span>
+                <span>{t('authStatMatchesWins')}</span>
                 <b>{profile.stats.matches} / {profile.stats.wins}</b>
               </div>
               <div className="profile-stat">
-                <span>ФРАГИ / СМЕРТИ</span>
+                <span>{t('authStatKillsDeaths')}</span>
                 <b>{profile.stats.kills} / {profile.stats.deaths}</b>
               </div>
               <div className="profile-stat">
-                <span>НАНЕСЁННЫЙ УРОН</span>
+                <span>{t('authStatDamage')}</span>
                 <b>{profile.stats.damageDealt}</b>
               </div>
             </div>
@@ -778,7 +778,7 @@ export function AccountOverlay() {
                   disabled={busy}
                   data-testid="btn-claim-owner"
                 >
-                  {busy ? 'АКТИВАЦИЯ...' : 'АКТИВИРОВАТЬ ПРАВА ВЛАДЕЛЬЦА'}
+                  {busy ? t('authActivating') : t('authBtnClaimOwner')}
                 </button>
               </div>
             )}
@@ -791,7 +791,7 @@ export function AccountOverlay() {
                 disabled={busy}
                 data-testid="btn-profile-logout"
               >
-                {busy ? 'ВЫХОД...' : 'ВЫЙТИ ИЗ АККАУНТА'}
+                {busy ? t('authLoggingOut') : t('authBtnLogoutFull')}
               </button>
               <button
                 type="button"
@@ -799,7 +799,7 @@ export function AccountOverlay() {
                 onClick={() => setProfileOpen(false)}
                 data-testid="btn-profile-close"
               >
-                ЗАКРЫТЬ
+                {t('btnClose')}
               </button>
             </div>
           </div>
@@ -810,7 +810,7 @@ export function AccountOverlay() {
       {adminOpen && isPrivileged && (
         <div className="auth-gate modal-layer" data-testid="admin-modal">
           <div className="panel auth-panel admin-panel">
-            <h2>ПАНЕЛЬ АДМИНИСТРАТОРА</h2>
+            <h2>{t('authAdminTitle')}</h2>
             <div className="tag">
               {profile.nickname} · {formatRoleLabel(profile.role)}
             </div>
@@ -824,14 +824,14 @@ export function AccountOverlay() {
                   void loadAdmins();
                 }}
               >
-                СПИСОК АДМИНИСТРАТОРОВ
+                {t('authAdminTabAdmins')}
               </button>
               <button
                 type="button"
                 className={'tab' + (adminTab === 'commands' ? ' on' : '')}
                 onClick={() => setAdminTab('commands')}
               >
-                КОМАНДЫ УПРАВЛЕНИЯ
+                {t('authAdminTabCmds')}
               </button>
             </div>
 
@@ -852,7 +852,7 @@ export function AccountOverlay() {
                       type="text"
                       value={promoteNickname}
                       onChange={(e) => setPromoteNickname(e.target.value)}
-                      placeholder="Никнейм игрока для назначения админом"
+                      placeholder={t('authAdminPromotePlaceholder')}
                       minLength={3}
                       maxLength={20}
                       required
@@ -860,19 +860,19 @@ export function AccountOverlay() {
                       data-testid="admin-promote-input"
                     />
                     <button type="submit" className="btn" disabled={busy} data-testid="admin-promote-btn">
-                      {busy ? '...' : 'НАЗНАЧИТЬ'}
+                      {busy ? '...' : t('authAdminBtnPromote')}
                     </button>
                   </form>
                 ) : (
                   <div className="auth-sub">
-                    Назначение и снятие администраторов доступно только главному администратору (owner).
+                    {t('authAdminOnlyOwnerHint')}
                   </div>
                 )}
 
                 <div className="admin-list" data-testid="admin-roster-list">
-                  {adminsLoading && <div className="auth-sub">Загрузка списка администраторов...</div>}
+                  {adminsLoading && <div className="auth-sub">{t('authAdminLoading')}</div>}
                   {!adminsLoading && adminsList.length === 0 && (
-                    <div className="auth-sub">Список администраторов пуст.</div>
+                    <div className="auth-sub">{t('authAdminEmpty')}</div>
                   )}
                   {!adminsLoading &&
                     adminsList.map((entry) => (
@@ -882,7 +882,7 @@ export function AccountOverlay() {
                           <span className={'account-role-tag role-' + entry.role}>
                             {formatRoleBadge(entry.role)}
                           </span>
-                          <span className="admin-row-meta">Назначил: {entry.assignedBy || 'system'}</span>
+                          <span className="admin-row-meta">{t('authAdminAssignedBy', { by: entry.assignedBy || 'system' })}</span>
                         </div>
                         {profile.role === 'owner' && entry.role === 'admin' && (
                           <button
@@ -891,7 +891,7 @@ export function AccountOverlay() {
                             onClick={() => handleDemoteAdmin(entry.nickname)}
                             disabled={busy}
                           >
-                            СНЯТЬ ПРАВА
+                            {t('authAdminBtnDemote')}
                           </button>
                         )}
                       </div>
@@ -903,12 +903,12 @@ export function AccountOverlay() {
             {adminTab === 'commands' && (
               <form onSubmit={handleAdminCommand} className="admin-tab-body">
                 <label className="auth-field">
-                  <span>НИКНЕЙМ ЦЕЛЕВОГО ИГРОКА</span>
+                  <span>{t('authCmdTargetNick')}</span>
                   <input
                     type="text"
                     value={cmdTargetNick}
                     onChange={(e) => setCmdTargetNick(e.target.value)}
-                    placeholder="Введите никнейм игрока"
+                    placeholder={t('authCmdTargetPlaceholder')}
                     minLength={3}
                     maxLength={20}
                     required
@@ -917,24 +917,24 @@ export function AccountOverlay() {
                 </label>
 
                 <label className="auth-field">
-                  <span>АДМИНИСТРАТИВНАЯ КОМАНДА</span>
+                  <span>{t('authCmdLabel')}</span>
                   <select
                     value={cmdAction}
                     onChange={(e) => setCmdAction(e.target.value as AdminCmdAction)}
                     disabled={busy}
                   >
-                    <option value="lookup_player">Найти профиль игрока</option>
-                    <option value="grant_silver">Начислить / списать серебро</option>
-                    <option value="set_level">Установить уровень (1–100)</option>
-                    <option value="grant_tank">Выдать танк в ангар</option>
-                    <option value="reset_stats">Сбросить боевую статистику</option>
-                    <option value="set_ban">Блокировка / разблокировка</option>
+                    <option value="lookup_player">{t('authCmdOptLookup')}</option>
+                    <option value="grant_silver">{t('authCmdOptSilver')}</option>
+                    <option value="set_level">{t('authCmdOptLevel')}</option>
+                    <option value="grant_tank">{t('authCmdOptTank')}</option>
+                    <option value="reset_stats">{t('authCmdOptResetStats')}</option>
+                    <option value="set_ban">{t('authCmdOptBan')}</option>
                   </select>
                 </label>
 
                 {cmdAction === 'grant_silver' && (
                   <label className="auth-field">
-                    <span>СУММА СЕРЕБРА (МОЖНО ОТРИЦАТЕЛЬНУЮ)</span>
+                    <span>{t('authCmdSilverAmount')}</span>
                     <input
                       type="number"
                       value={cmdAmount}
@@ -947,7 +947,7 @@ export function AccountOverlay() {
 
                 {cmdAction === 'set_level' && (
                   <label className="auth-field">
-                    <span>НОВЫЙ УРОВЕНЬ (1–100)</span>
+                    <span>{t('authCmdNewLevel')}</span>
                     <input
                       type="number"
                       min={1}
@@ -962,7 +962,7 @@ export function AccountOverlay() {
 
                 {cmdAction === 'grant_tank' && (
                   <label className="auth-field">
-                    <span>ТАНК ДЛЯ ВЫДАЧИ</span>
+                    <span>{t('authCmdGrantTank')}</span>
                     <select value={cmdTankId} onChange={(e) => setCmdTankId(e.target.value)} disabled={busy}>
                       {allTanks.map((tank) => (
                         <option key={tank.id} value={tank.id}>
@@ -975,28 +975,28 @@ export function AccountOverlay() {
 
                 {cmdAction === 'set_ban' && (
                   <label className="auth-field">
-                    <span>ДЕЙСТВИЕ</span>
+                    <span>{t('authCmdAction')}</span>
                     <select
                       value={cmdBanState}
                       onChange={(e) => setCmdBanState(e.target.value as 'ban' | 'unban')}
                       disabled={busy}
                     >
-                      <option value="ban">Заблокировать аккаунт</option>
-                      <option value="unban">Разблокировать аккаунт</option>
+                      <option value="ban">{t('authCmdBanOpt')}</option>
+                      <option value="unban">{t('authCmdUnbanOpt')}</option>
                     </select>
                   </label>
                 )}
 
                 <button type="submit" className="btn" disabled={busy}>
-                  {busy ? 'ВЫПОЛНЕНИЕ...' : 'ВЫПОЛНИТЬ КОМАНДУ'}
+                  {busy ? t('authCmdExecuting') : t('authCmdBtnExecute')}
                 </button>
 
                 {cmdTargetResult && (
                   <div className="admin-target-card">
-                    <div><b>Никнейм:</b> {cmdTargetResult.nickname} ({cmdTargetResult.role})</div>
-                    <div><b>Уровень:</b> {cmdTargetResult.level} · <b>Серебро:</b> {cmdTargetResult.money}</div>
-                    <div><b>Почта подтверждена:</b> {cmdTargetResult.emailVerified ? 'Да' : 'Нет'} · <b>Бан:</b> {cmdTargetResult.banned ? 'Да' : 'Нет'}</div>
-                    <div><b>Танки ({cmdTargetResult.ownedTanks.length}):</b> {cmdTargetResult.ownedTanks.join(', ')}</div>
+                    <div><b>{t('authTargetNick')}</b> {cmdTargetResult.nickname} ({cmdTargetResult.role})</div>
+                    <div><b>{t('authTargetLevel')}</b> {cmdTargetResult.level} · <b>{t('authTargetSilver')}</b> {cmdTargetResult.money}</div>
+                    <div><b>{t('authTargetEmailVer')}</b> {cmdTargetResult.emailVerified ? t('authYes') : t('authNo')} · <b>{t('authTargetBan')}</b> {cmdTargetResult.banned ? t('authYes') : t('authNo')}</div>
+                    <div><b>{t('authTargetTanks', { n: cmdTargetResult.ownedTanks.length })}</b> {cmdTargetResult.ownedTanks.join(', ')}</div>
                   </div>
                 )}
               </form>
@@ -1009,7 +1009,7 @@ export function AccountOverlay() {
                 onClick={() => setAdminOpen(false)}
                 data-testid="btn-admin-close"
               >
-                ЗАКРЫТЬ
+                {t('btnClose')}
               </button>
             </div>
           </div>

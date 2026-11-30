@@ -194,7 +194,9 @@ export class Bot {
     const nextSpecId = options.specId ?? (options.randomTank ? pickRandomBotTankId() : DEFAULT_TANK_ID);
     const spec = getTankSpec(nextSpecId);
     const sp = options.avoidPos ? pickSafeSpawnPoint(this.team, this.index, options.avoidPos) : spawnPoint(this.team, this.index);
-    this.tank.reset(sp.x + rnd(-8, 8), sp.z + rnd(-6, 6), sp.heading, spec.id);
+    const jx = this.world.id === 'london' ? 2.2 : 8;
+    const jz = this.world.id === 'london' ? 2.2 : 6;
+    this.tank.reset(sp.x + rnd(-jx, jx), sp.z + rnd(-jz, jz), sp.heading, spec.id);
     this.tank.name = `${spec.name} ${this.team}${this.index + 1}`;
     this.target = null;
     this.targetVisible = false;

@@ -280,6 +280,7 @@ export class Tank {
   god = false;
   isPlayer = false;
   isBot = false;
+  isRemotePlayer = false;
   get isBoss(): boolean {
     return this.spec.id === 'maus';
   }
@@ -4124,6 +4125,132 @@ export class Tank {
       }
     }
 
+    this._applyPose();
+  }
+
+  applyRemoteState(
+    pose: {
+      x: number;
+      z: number;
+      heading: number;
+      speed: number;
+      turretYaw: number;
+      gunElev: number;
+      mgYaw?: number;
+      mgElev?: number;
+      alive: boolean;
+      hp: number;
+      shieldActive?: boolean;
+      tankId?: string;
+    },
+    dt: number,
+    fx: Particles | null,
+  ): void {
+    if (pose.tankId && pose.tankId !== this.spec.id) {
+      this.reset(pose.x, pose.z, pose.heading, pose.tankId);
+    }
+    if (!pose.alive && this.alive) {
+      this.destroy(false);
+    } else if (pose.alive && !this.alive) {
+      this.reset(pose.x, pose.z, pose.heading, pose.tankId);
+    }
+
+    this.hp = Math.max(0, Math.min(this.maxHp, pose.hp));
+    const p = this.root.position;
+    const dx = pose.x - p.x;
+    const dz = pose.z - p.z;
+    const distSq = dx * dx + dz * dz;
+    const alpha = distSq > 625 ? 1 : Math.min(1, dt * 14);
+
+    p.x += dx * alpha;
+    p.z += dz * alpha;
+    const wrapDiff = (target: number, current: number) => {
+      let d = (target - current) % (Math.PI * 2);
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      return d;
+    };
+    this.heading += wrapDiff(pose.heading, this.heading) * alpha;
+    this.turretYaw += wrapDiff(pose.turretYaw, this.turretYaw) * alpha;
+    this.gunElev += (pose.gunElev - this.gunElev) * alpha;
+    if (typeof pose.mgYaw === 'number') {
+      this.mgYaw += wrapDiff(pose.mgYaw, this.mgYaw) * alpha;
+    } else {
+      this.mgYaw = this.turretYaw;
+    }
+    if (typeof pose.mgElev === 'number') {
+      this.mgElev += (pose.mgElev - this.mgElev) * alpha;
+    } else {
+      this.mgElev = this.gunElev;
+    }
+    this.speed = pose.speed;
+
+    if (!this.alive) {
+      this._wreckFx(dt, fx);
+    }
+    this._sampleGround(dt, alpha >= 1);
+    this.recoil = Math.max(0, this.recoil - dt * 2.2);
+
+    const hw = this.spec.id === 'maus' ? 1.9 : 1.75;
+    this._trackPhase += Math.abs(this.speed) * dt * 1.35;
+    if (this.root.visible && this._lodTier !== 'low') {
+      for (const t of this.tracks) {
+        t.tex.offset.x += (this.speed * dt * t.tex.repeat.x) / t.perimeter;
+      }
+      if (this._lodTier === 'high') {
+        for (const w of this.wheels) {
+          w.mesh.rotation.x += (this.speed * dt) / w.radius;
+        }
+        updateTrackSuspensionAndFlex(this.tracks, this.wheels, {
+          phase: this._trackPhase,
+          speed: this.speed,
+          accel: 0,
+          yawRate: 0,
+          crestFlex: this._crestFlex,
+          alive: this.alive,
+        });
+      }
+    }
+    if (this.alive && fx && this.root.visible && this._lodTier !== 'low' && Math.abs(this.speed) > 1.2) {
+      this._dust += Math.min(1.4, Math.abs(this.speed) / 10) * 14 * dt;
+      const fx_ = Math.sin(this.heading);
+      const fz_ = Math.cos(this.heading);
+      const cs = Math.cos(this.heading);
+      const sn = Math.sin(this.heading);
+      while (this._dust >= 1) {
+        this._dust -= 1;
+        const back = this.speed >= 0 ? -3.0 : 3.0;
+        const side = Math.random() < 0.5 ? 1.75 : -1.75;
+        fx.emit({
+          x: p.x + fx_ * back + cs * side,
+          y: p.y + 0.3,
+          z: p.z + fz_ * back - sn * side,
+          vx: (Math.random() - 0.5) * 1.5,
+          vy: 0.6 + Math.random() * 1.2,
+          vz: (Math.random() - 0.5) * 1.5,
+          life: 1.0 + Math.random() * 0.6,
+          s0: 0.8,
+          s1: 3.0,
+          r: 0.5,
+          g: 0.45,
+          b: 0.34,
+          a: 0.3,
+          drag: 1.0,
+          grav: 0.3,
+        });
+      }
+    }
+    if (this._shieldGroup) {
+      const shieldActive = Boolean(this.alive && (pose.shieldActive ?? false));
+      this._shieldGroup.visible = shieldActive;
+      if (shieldActive) {
+        this._shieldAnimT += dt;
+        this._shieldGroup.rotation.y += dt * 1.65;
+        const pulse = 0.55 + 0.35 * Math.sin(this._shieldAnimT * 8.5);
+        if (this._shieldRingMat) this._shieldRingMat.opacity = pulse;
+        if (this._shieldDomeMat) this._shieldDomeMat.opacity = 0.08 + pulse * 0.14;
+      }
+    }
     this._applyPose();
   }
 

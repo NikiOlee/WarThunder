@@ -311,6 +311,8 @@ export function createUI(h: UIHandlers) {
     if (bCtl) bCtl.textContent = t('btnControls');
     const bCredits = $('bCredits');
     if (bCredits) bCredits.textContent = t('btnCredits');
+    const bNet = $('bNet');
+    if (bNet) bNet.textContent = t('btnOnline');
     // Note: bLang text remains invariant «Язык/Language/Jezik»
     const playEaster = $('playEaster');
     if (playEaster) playEaster.textContent = t('playEaster');
@@ -631,7 +633,11 @@ export function createUI(h: UIHandlers) {
                   ? t('extraBombardment')
                   : activeModeDef.id === 'rounds5v5'
                     ? t('extraRounds')
-                    : t('extraTdm');
+                    : activeModeDef.id === 'netpvp'
+                      ? t('extraNetPvp')
+                      : activeModeDef.id === 'netcoop'
+                        ? t('extraNetCoop')
+                        : t('extraTdm');
         const ctrlTip = settings.controlMode === 'touch' ? t('tipTouch') : t('tipPc');
         infoEl.innerHTML = `${activeModeText.shortDesc}<br />${extra}<br />${ctrlTip}`;
       }
@@ -801,7 +807,11 @@ export function createUI(h: UIHandlers) {
     $('meTitle').textContent = s.won ? t('meVictory') : t('meDefeat');
     $('meTitle').style.color = s.won ? '#8fe36a' : '#ff6a4a';
     $('meSub').textContent = s.subLabel ?? `${s.modeName.toUpperCase()} · ${s.teamAScore} : ${s.teamBScore}`;
-    const scoreRowTitle = s.scoreText ? s.scoreLabel : `${s.scoreLabel} (до ${s.targetGoal})`;
+    const scoreRowTitle = s.scoreText
+      ? s.scoreLabel
+      : s.targetGoal > 0
+        ? t('meScoreTeamsGoal', { label: s.scoreLabel, goal: s.targetGoal })
+        : s.scoreLabel;
     const scoreRowValue = s.scoreText ?? `${t('hudWe')} ${s.teamAScore} : ${s.teamBScore} ${t('hudEnemiesText')}`;
     const silverWord = t('meSilverUnit', { n: '' }).trim();
     $('meSummary').innerHTML = `
@@ -812,6 +822,8 @@ export function createUI(h: UIHandlers) {
       <div class="me-row silver"><span>${t('meRowTotalSilver')}</span><b>+${s.matchSilverEarned} ${silverWord}</b></div>
       <div class="me-row silver"><span>${t('meRowBalance')}</span><b>${s.totalSilver} ${silverWord}</b></div>
     `;
+    const bMeAgain = $('bMeAgain');
+    if (bMeAgain) bMeAgain.style.display = document.body.dataset.net === '1' ? 'none' : '';
     show('matchEnd');
   };
 
@@ -1326,7 +1338,7 @@ export function createUI(h: UIHandlers) {
       note.textContent = t('modeLondonOnlyHint');
       box.appendChild(note);
     }
-    for (const m of getAllModes()) {
+    for (const m of getAllModes().filter((m) => m.id !== 'netpvp' && m.id !== 'netcoop')) {
       const sel = activeId === m.id;
       const locked = isModeOptionLocked(activeMapId, m.id);
       const mText = getModeText(m.id);

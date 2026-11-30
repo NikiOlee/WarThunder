@@ -9,6 +9,7 @@ import {
   hillsSpawnB,
   normalAt,
 } from './world';
+import { getLondonSpawnSlot, isLondonSpawnClear } from './london';
 
 test('Hills terrain heightAt and normalAt are mirror-symmetrical across z = 0', () => {
   const xs = [-420, -280, -160, -75, 0, 75, 160, 210, 320, 440];
@@ -53,4 +54,28 @@ test('Hills objectives are symmetrical across z = 0', () => {
   for (const o of HILLS_OBJECTIVES) {
     assert.ok(keys.has(`${o.x},${-o.z}`), `Missing mirrored objective for (${o.x}, ${o.z})`);
   }
+});
+
+test('London spawns for Teams A and B are road-centered, mirrored, and kept clear', () => {
+  for (let i = 0; i < 6; i++) {
+    const a = getLondonSpawnSlot('A', i);
+    const b = getLondonSpawnSlot('B', i);
+    assert.equal(a.x, b.x);
+    assert.equal(a.z, -b.z);
+    assert.equal(a.heading, 0);
+    assert.equal(b.heading, Math.PI);
+    assert.equal(isLondonSpawnClear(a.x, a.z), false);
+    assert.equal(isLondonSpawnClear(b.x, b.z), false);
+  }
+
+  // Team A north street strip (-240 / -264) & Team B south street strip (+240 / +264)
+  assert.equal(isLondonSpawnClear(0, -240), false);
+  assert.equal(isLondonSpawnClear(-40, 240, 2), false);
+  assert.equal(isLondonSpawnClear(0, -264), false);
+  assert.equal(isLondonSpawnClear(0, 264), false);
+
+  // Outside spawn strips remains clear for buildings/props/craters
+  assert.equal(isLondonSpawnClear(0, 0), true);
+  assert.equal(isLondonSpawnClear(120, -240), true);
+  assert.equal(isLondonSpawnClear(0, 120), true);
 });

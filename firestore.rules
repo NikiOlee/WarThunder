@@ -10,6 +10,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidCompositeId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidNickname(nick) {
       return nick is string
         && nick.size() >= 3
@@ -219,6 +223,32 @@ service cloud.firestore {
         && data.entries.size() <= 25
         && data.entries[0] is map
         && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.keys().hasAll(['uid', 'nickname', 'role', 'text', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'nickname', 'role', 'text', 'createdAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && isValidNickname(data.nickname)
+        && data.role in ['owner', 'admin', 'player']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 200
+        && data.createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.banned == false
+        && get(/databases/$(database)/documents/users/$(userId)).data.emailVerified == true
+        && data.nickname == get(/databases/$(database)/documents/users/$(userId)).data.nickname
+        && data.role == get(/databases/$(database)/documents/users/$(userId)).data.role
+        && (
+          data.role in ['owner', 'admin']
+          || (
+            !data.nickname.lower().matches('^(владелец|админ|администратор|модератор|owner|admin|moderator|vlasnik)$')
+            && !data.text.lower().matches('.*\\[ *(владелец|админ|администратор|модератор|owner|admin|moderator|vlasnik)[^\\]]*\\].*')
+            && !data.text.matches('.*<[^>]*>.*')
+            && !data.text.lower().matches('.*#[0-9a-f]{6}.*')
+            && !data.text.lower().matches('.*rgba? *\\(.*')
+            && !data.text.lower().matches(' */(color|colour|tag|role|prefix|admin|owner|цвет|тег|роль).*')
+          )
+        );
     }
 
     match /users/{userId} {
@@ -441,8 +471,8 @@ service cloud.firestore {
     }
 
     function isValidMatch(data, matchId) {
-      return data.keys().hasAll(['id', 'hostUid', 'mode', 'mapId', 'players', 'memberUids', 'status', 'createdAt', 'updatedAt', 'seed', 'targetKills'])
-        && data.keys().hasOnly(['id', 'hostUid', 'mode', 'mapId', 'players', 'memberUids', 'status', 'createdAt', 'updatedAt', 'seed', 'targetKills'])
+      return data.keys().hasAll(['id', 'hostUid', 'mode', 'mapId', 'players', 'memberUids', 'teamA', 'status', 'createdAt', 'updatedAt', 'seed', 'targetKills'])
+        && data.keys().hasOnly(['id', 'hostUid', 'mode', 'mapId', 'players', 'memberUids', 'teamA', 'status', 'createdAt', 'updatedAt', 'seed', 'targetKills'])
         && data.id is string && data.id == matchId
         && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
         && data.mode in ['pvp', 'coop']
@@ -450,7 +480,11 @@ service cloud.firestore {
         && data.players is list && data.players.size() >= 1 && data.players.size() <= 8
         && data.memberUids is list
         && data.memberUids.size() == data.players.size()
+        && data.memberUids[0] is string
         && data.hostUid in data.memberUids
+        && data.teamA is list
+        && data.teamA.size() <= 8
+        && (data.teamA.size() == 0 || data.teamA[0] is string)
         && data.status in ['forming', 'live', 'ended']
         && data.createdAt is int && data.createdAt > 0
         && data.updatedAt is int && data.updatedAt > 0
@@ -459,15 +493,17 @@ service cloud.firestore {
     }
 
     match /presence/{userId} {
-      allow read: if isSignedIn();
-      allow create, update: if isOwner(userId) && isValidPresence(incoming(), userId);
-      allow delete: if isOwner(userId);
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+      allow create, update: if isOwner(userId) && isValidId(userId) && isValidPresence(incoming(), userId);
+      allow delete: if isOwner(userId) && isValidId(userId);
     }
 
     match /friendRequests/{reqId} {
       // The client checks whether a request exists before creating it, so the
       // two participants must also be able to get a missing document.
       allow get: if isSignedIn()
+        && isValidCompositeId(reqId)
         && (
           (resource == null && (reqId.split('_')[0] == request.auth.uid || reqId.split('_')[1] == request.auth.uid))
           || (resource != null && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid))
@@ -475,26 +511,32 @@ service cloud.firestore {
       allow list: if isSignedIn()
         && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
       allow create: if isSignedIn()
+        && isValidCompositeId(reqId)
         && isValidFriendRequest(incoming(), reqId)
         && incoming().from == request.auth.uid
         && incoming().status == 'pending'
         && reqId == incoming().from + '_' + incoming().to
         && !exists(/databases/$(database)/documents/friendRequests/$(incoming().to + '_' + incoming().from));
       allow update: if isSignedIn()
+        && isValidCompositeId(reqId)
         && isValidFriendRequest(incoming(), reqId)
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
         // Only the recipient may accept or decline; the sender cannot self-accept.
         && existing().to == request.auth.uid;
       allow delete: if isSignedIn()
+        && isValidCompositeId(reqId)
         && (existing().from == request.auth.uid || existing().to == request.auth.uid);
     }
 
     match /parties/{partyId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn() && isValidId(partyId);
+      allow list: if isSignedIn();
       allow create: if isSignedIn()
+        && isValidId(partyId)
         && isValidParty(incoming(), partyId)
         && incoming().leaderUid == request.auth.uid;
       allow update: if isSignedIn()
+        && isValidId(partyId)
         && isValidParty(incoming(), partyId)
         && (
           existing().leaderUid == request.auth.uid
@@ -510,29 +552,52 @@ service cloud.firestore {
             && incoming().matchId == existing().matchId
           )
         );
-      allow delete: if isSignedIn() && existing().leaderUid == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(partyId) && existing().leaderUid == request.auth.uid;
+
+      match /chat/{msgId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(msgId)
+          && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)).data.memberUids;
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)).data.memberUids;
+        allow create: if isEmailVerified()
+          && isValidId(partyId)
+          && isValidId(msgId)
+          && isValidChatMessage(incoming(), request.auth.uid)
+          && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)).data.memberUids;
+        allow update, delete: if false;
+      }
     }
 
     match /partyInvites/{inviteId} {
-      allow get, list: if isSignedIn()
+      allow get: if isSignedIn()
+        && isValidCompositeId(inviteId)
+        && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      allow list: if isSignedIn()
         && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
       allow create: if isSignedIn()
+        && isValidCompositeId(inviteId)
         && isValidPartyInvite(incoming(), inviteId)
         && incoming().fromUid == request.auth.uid
         && inviteId == incoming().partyId + '_' + incoming().toUid;
       allow update: if false;
       allow delete: if isSignedIn()
+        && isValidCompositeId(inviteId)
         && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
     }
 
     match /matchmaking/{userId} {
-      allow get: if isSignedIn();
+      allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn();
       allow create: if isSignedIn()
+        && isValidId(userId)
         && isOwner(userId)
         && isValidQueue(incoming(), userId)
         && incoming().status == 'waiting';
       allow update: if isSignedIn()
+        && isValidId(userId)
         && (
           (isOwner(userId) && isValidQueue(incoming(), userId))
           || (
@@ -543,25 +608,88 @@ service cloud.firestore {
             && incoming().matchId.size() <= 128
           )
         );
-      allow delete: if isSignedIn() && isOwner(userId);
+      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
     }
 
     match /matches/{matchId} {
-      allow get: if isSignedIn();
+      allow get: if isSignedIn() && isValidId(matchId);
       allow list: if false;
       allow create: if isSignedIn()
+        && isValidId(matchId)
         && isValidMatch(incoming(), matchId)
         && incoming().hostUid == request.auth.uid;
       allow update: if isSignedIn()
+        && isValidId(matchId)
         && isValidMatch(incoming(), matchId)
         && existing().hostUid == request.auth.uid
+        && existing().status != 'ended'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['mapId', 'status', 'updatedAt'])
         && incoming().hostUid == existing().hostUid
-        && incoming().players == existing().players;
+        && incoming().players == existing().players
+        && incoming().teamA == existing().teamA
+        && incoming().memberUids == existing().memberUids
+        && incoming().createdAt == existing().createdAt;
       allow delete: if false;
 
       match /signals/{signalId} {
-        allow read, write: if isSignedIn()
+        allow get, create, update, delete: if isSignedIn()
+          && isValidId(matchId)
+          && isValidId(signalId)
           && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids;
+        allow list: if isSignedIn()
+          && isValidId(matchId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids;
+      }
+
+      match /chatAll/{msgId} {
+        allow get: if isSignedIn()
+          && isValidId(matchId)
+          && isValidId(msgId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids;
+        allow list: if isSignedIn()
+          && isValidId(matchId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids;
+        allow create: if isEmailVerified()
+          && isValidId(matchId)
+          && isValidId(msgId)
+          && isValidChatMessage(incoming(), request.auth.uid)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids;
+        allow update, delete: if false;
+      }
+
+      match /chatA/{msgId} {
+        allow get: if isSignedIn()
+          && isValidId(matchId)
+          && isValidId(msgId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.teamA;
+        allow list: if isSignedIn()
+          && isValidId(matchId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.teamA;
+        allow create: if isEmailVerified()
+          && isValidId(matchId)
+          && isValidId(msgId)
+          && isValidChatMessage(incoming(), request.auth.uid)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.teamA;
+        allow update, delete: if false;
+      }
+
+      match /chatB/{msgId} {
+        allow get: if isSignedIn()
+          && isValidId(matchId)
+          && isValidId(msgId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids
+          && !(request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.teamA);
+        allow list: if isSignedIn()
+          && isValidId(matchId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids
+          && !(request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.teamA);
+        allow create: if isEmailVerified()
+          && isValidId(matchId)
+          && isValidId(msgId)
+          && isValidChatMessage(incoming(), request.auth.uid)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids
+          && !(request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.teamA);
+        allow update, delete: if false;
       }
     }
 

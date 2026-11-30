@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { getLanguage } from '../game/i18n';
-import { settings } from '../game/settings';
+import { onSettings, settings } from '../game/settings';
 import { CHAT_MAX_LENGTH, isFakeAttempt, sendChat, subscribeChat, type ChatMessage, type ChatRole } from '../net/chat';
 import type { NetTeam } from '../net/types';
 
@@ -58,7 +58,11 @@ function useBodyState(): string {
 }
 
 export function ChatOverlay({ uid, nickname, role, lobbyPartyId, battleMatchId, team }: ChatOverlayProps) {
-  const tx = TEXT[getLanguage()];
+  const [lang, setLang] = useState(() => getLanguage());
+  useEffect(() => onSettings((k) => {
+    if (k === 'language' || k === '*') setLang(getLanguage());
+  }), []);
+  const tx = TEXT[lang];
   const bodyState = useBodyState();
   const inBattle = !!battleMatchId && bodyState === 'playing';
   const inLobby = !battleMatchId && !!lobbyPartyId && bodyState !== 'playing' && bodyState !== 'paused';

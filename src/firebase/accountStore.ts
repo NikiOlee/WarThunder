@@ -65,6 +65,7 @@ import {
   hydrateSelectedTankFromAccount,
   TANK_CATALOG,
 } from '../game/tanks';
+import { getLanguage, t } from '../game/i18n';
 
 export type AccountRole = 'owner' | 'admin' | 'player';
 
@@ -279,7 +280,7 @@ async function createProfileDocsAtomically(user: User, nickname: string): Promis
   const nickLower = normalizeNickname(nickname);
   const emailLower = (user.email || '').trim().toLowerCase();
   if (nickLower === 'thetrueadmin' && emailLower !== OWNER_DEVELOPER_EMAIL) {
-    throw new Error('Этот никнейм зарезервирован для главного администратора.');
+    throw new Error(t('storeErrReservedNick'));
   }
 
   const nickPath = `nicknames/${nickLower}`;
@@ -297,7 +298,7 @@ async function createProfileDocsAtomically(user: User, nickname: string): Promis
   }
 
   if (nickSnap.exists()) {
-    throw new Error('Этот никнейм уже занят. Выберите другой.');
+    throw new Error(t('storeErrNickTaken'));
   }
 
   const batch = writeBatch(db);
@@ -337,7 +338,7 @@ async function createProfileDocsAtomically(user: User, nickname: string): Promis
     await batch.commit();
   } catch (err) {
     if (isPermissionError(err)) {
-      throw new Error('Этот никнейм уже занят или профиль не прошёл проверку.');
+      throw new Error(t('storeErrNickOrProfile'));
     }
     throw err;
   }
@@ -501,7 +502,7 @@ export async function registerAccount(input: {
   const email = input.email.trim();
   const nickLower = normalizeNickname(nickname);
   if (nickLower === 'thetrueadmin' && email.toLowerCase() !== OWNER_DEVELOPER_EMAIL) {
-    throw new Error('Этот никнейм зарезервирован для главного администратора.');
+    throw new Error(t('storeErrReservedNick'));
   }
 
   let createdUser: User | null = null;
@@ -547,7 +548,7 @@ export async function completeMissingProfile(
   const check = validateNickname(nicknameRaw);
   if (!check.ok) throw new Error(check.error);
   const user = auth.currentUser;
-  if (!user) throw new Error('Требуется вход в аккаунт.');
+  if (!user) throw new Error(t('storeErrLoginReq'));
 
   try {
     await createProfileDocsAtomically(user, nicknameRaw.trim());
@@ -577,7 +578,7 @@ export async function completeMissingProfile(
 }
 
 export async function resendVerificationEmail(): Promise<{ cooldownSeconds: number }> {
-  if (!auth.currentUser) throw new Error('Требуется вход в аккаунт.');
+  if (!auth.currentUser) throw new Error(t('storeErrLoginReq'));
   try {
     auth.languageCode = settings.language || 'ru';
     await sendEmailVerification(auth.currentUser);
@@ -589,7 +590,7 @@ export async function resendVerificationEmail(): Promise<{ cooldownSeconds: numb
 
 export async function checkEmailVerificationStatus(): Promise<{ verified: boolean }> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Требуется вход в аккаунт.');
+  if (!user) throw new Error(t('storeErrLoginReq'));
 
   try {
     await user.reload();
@@ -645,11 +646,11 @@ export async function purchaseTankViaServer(tankId: string): Promise<{
   selectedTankId: string;
 }> {
   if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
-    throw new Error('Требуется авторизация.');
+    throw new Error(t('storeErrAuthReq'));
   }
   const spec = getTankSpec(tankId);
   if (spec.id !== tankId || !(tankId in TANK_CATALOG)) {
-    throw new Error('Неизвестная модель танка.');
+    throw new Error(t('storeErrUnknownTank'));
   }
 
   const userPath = `users/${currentUser.uid}`;
@@ -666,15 +667,15 @@ export async function purchaseTankViaServer(tankId: string): Promise<{
   }
 
   if (!snap.exists()) {
-    throw new Error('Профиль игрока не найден.');
+    throw new Error(t('storeErrProfileMissing'));
   }
 
   const fresh = normalizeProfileData(currentUser.uid, snap.data() as Record<string, unknown>);
   if (fresh.ownedTanks.includes(tankId)) {
-    throw new Error('Этот танк уже находится в вашем ангаре.');
+    throw new Error(t('storeErrAlreadyOwned'));
   }
   if (fresh.money < spec.priceSilver) {
-    throw new Error('Недостаточно серебра для покупки.');
+    throw new Error(t('storeErrNoSilver'));
   }
 
   const nextMoney = fresh.money - spec.priceSilver;
@@ -853,20 +854,20 @@ function normalizeRosterEntries(raw: unknown): AdminListEntry[] {
   }
   return Array.from(dedup.values()).sort((a, b) => {
     if (a.role !== b.role) return a.role === 'owner' ? -1 : 1;
-    return a.nickname.localeCompare(b.nickname, 'ru');
+    return a.nickname.localeCompare(b.nickname, getLanguage());
   });
 }
 
 export async function claimInitialOwner(): Promise<{ role: AccountRole; nickname: string }> {
   const user = auth.currentUser;
   if (!user || !currentProfile) {
-    throw new Error('Требуется вход в аккаунт.');
+    throw new Error(t('storeErrLoginReq'));
   }
   if ((user.email || '').trim().toLowerCase() !== OWNER_DEVELOPER_EMAIL) {
-    throw new Error('Права владельца доступны только подтверждённой почте разработчика.');
+    throw new Error(t('storeErrOwnerEmailOnly'));
   }
   if (!user.emailVerified || !currentProfile.emailVerified) {
-    throw new Error('Сначала подтвердите электронную почту.');
+    throw new Error(t('storeErrVerifyFirst'));
   }
 
   await user.getIdToken(true);
@@ -874,7 +875,7 @@ export async function claimInitialOwner(): Promise<{ role: AccountRole; nickname
   const bootRef = doc(db, 'system', 'adminBootstrap');
   const bootSnap = await getDoc(bootRef);
   if (bootSnap.exists() && bootSnap.data()?.ownerClaimed === true) {
-    throw new Error('Главный администратор уже активирован.');
+    throw new Error(t('storeErrOwnerClaimed'));
   }
 
   const nowMs = Date.now();
@@ -923,10 +924,10 @@ export async function claimInitialOwner(): Promise<{ role: AccountRole; nickname
 
 export async function fetchAdminsList(): Promise<AdminListEntry[]> {
   if (currentStatus !== 'authenticated' || !currentProfile) {
-    throw new Error('Требуется авторизация.');
+    throw new Error(t('storeErrAuthReq'));
   }
   if (currentProfile.role === 'player') {
-    throw new Error('Недостаточно прав для просмотра списка администраторов.');
+    throw new Error(t('storeErrNoAdminRead'));
   }
 
   const rosterPath = 'system/adminRoster';
@@ -954,10 +955,10 @@ export async function fetchAdminsList(): Promise<AdminListEntry[]> {
 
 export async function promoteAdminByNickname(nicknameRaw: string): Promise<{ nickname: string }> {
   if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
-    throw new Error('Требуется авторизация.');
+    throw new Error(t('storeErrAuthReq'));
   }
   if (currentProfile.role !== 'owner') {
-    throw new Error('Назначать администраторов может только владелец (owner).');
+    throw new Error(t('storeErrOwnerOnlyPromote'));
   }
 
   const nickCheck = validateNickname(nicknameRaw);
@@ -966,12 +967,12 @@ export async function promoteAdminByNickname(nicknameRaw: string): Promise<{ nic
 
   const nickSnap = await getDoc(doc(db, 'nicknames', nickLower));
   if (!nickSnap.exists()) {
-    throw new Error(`Игрок с никнеймом "${nicknameRaw.trim()}" не найден.`);
+    throw new Error(t('storeErrPlayerNotFoundNick', { nick: nicknameRaw.trim() }));
   }
   const targetUid = String(nickSnap.data()?.uid || '');
-  if (!targetUid) throw new Error('Некорректная запись игрока.');
+  if (!targetUid) throw new Error(t('storeErrBadPlayerRec'));
   if (targetUid === currentUser.uid) {
-    throw new Error('Владелец не может изменить собственную роль.');
+    throw new Error(t('storeErrOwnerSelfRole'));
   }
 
   const targetUserRef = doc(db, 'users', targetUid);
@@ -985,19 +986,19 @@ export async function promoteAdminByNickname(nicknameRaw: string): Promise<{ nic
   ]);
 
   if (!targetUserSnap.exists()) {
-    throw new Error('Профиль игрока не найден.');
+    throw new Error(t('storeErrProfileMissing'));
   }
   const targetProfile = normalizeProfileData(targetUid, targetUserSnap.data() as Record<string, unknown>);
   if (targetProfile.role === 'owner') {
-    throw new Error('Нельзя изменить права главного администратора.');
+    throw new Error(t('storeErrCannotAlterOwner'));
   }
   if (targetAdminSnap.exists() || targetProfile.role === 'admin') {
-    throw new Error(`Игрок ${targetProfile.nickname} уже является администратором.`);
+    throw new Error(t('storeErrAlreadyAdmin', { nick: targetProfile.nickname }));
   }
 
   const existingEntries = rosterSnap.exists() ? normalizeRosterEntries(rosterSnap.data().entries) : [];
   if (existingEntries.length >= 25) {
-    throw new Error('Достигнут лимит администраторов (25).');
+    throw new Error(t('storeErrAdminLimit'));
   }
 
   const nextEntries = normalizeRosterEntries([
@@ -1043,10 +1044,10 @@ export async function promoteAdminByNickname(nicknameRaw: string): Promise<{ nic
 
 export async function demoteAdminByNickname(nicknameRaw: string): Promise<{ nickname: string }> {
   if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
-    throw new Error('Требуется авторизация.');
+    throw new Error(t('storeErrAuthReq'));
   }
   if (currentProfile.role !== 'owner') {
-    throw new Error('Снимать права администратора может только владелец (owner).');
+    throw new Error(t('storeErrOwnerOnlyDemote'));
   }
 
   const nickCheck = validateNickname(nicknameRaw);
@@ -1055,12 +1056,12 @@ export async function demoteAdminByNickname(nicknameRaw: string): Promise<{ nick
 
   const nickSnap = await getDoc(doc(db, 'nicknames', nickLower));
   if (!nickSnap.exists()) {
-    throw new Error(`Игрок с никнеймом "${nicknameRaw.trim()}" не найден.`);
+    throw new Error(t('storeErrPlayerNotFoundNick', { nick: nicknameRaw.trim() }));
   }
   const targetUid = String(nickSnap.data()?.uid || '');
-  if (!targetUid) throw new Error('Некорректная запись игрока.');
+  if (!targetUid) throw new Error(t('storeErrBadPlayerRec'));
   if (targetUid === currentUser.uid) {
-    throw new Error('Владелец не может снять права с самого себя.');
+    throw new Error(t('storeErrOwnerSelfDemote'));
   }
 
   const targetUserRef = doc(db, 'users', targetUid);
@@ -1074,11 +1075,11 @@ export async function demoteAdminByNickname(nicknameRaw: string): Promise<{ nick
   ]);
 
   if (!targetUserSnap.exists()) {
-    throw new Error('Профиль игрока не найден.');
+    throw new Error(t('storeErrProfileMissing'));
   }
   const targetProfile = normalizeProfileData(targetUid, targetUserSnap.data() as Record<string, unknown>);
   if (!targetAdminSnap.exists() || targetAdminSnap.data()?.role !== 'admin') {
-    throw new Error(`Игрок ${targetProfile.nickname} не является обычным администратором.`);
+    throw new Error(t('storeErrNotRegularAdmin', { nick: targetProfile.nickname }));
   }
 
   const existingEntries = rosterSnap.exists() ? normalizeRosterEntries(rosterSnap.data().entries) : [];
@@ -1126,10 +1127,10 @@ export async function runAdminCommand(payload: {
   banned?: boolean;
 }): Promise<AdminTargetSummary> {
   if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
-    throw new Error('Требуется авторизация.');
+    throw new Error(t('storeErrAuthReq'));
   }
   if (currentProfile.role === 'player') {
-    throw new Error('Доступ к административным командам запрещён.');
+    throw new Error(t('storeErrNoAdminCmd'));
   }
 
   const nickCheck = validateNickname(payload.targetNickname);
@@ -1138,7 +1139,7 @@ export async function runAdminCommand(payload: {
 
   const nickSnap = await getDoc(doc(db, 'nicknames', nickLower));
   if (!nickSnap.exists()) {
-    throw new Error(`Игрок "${payload.targetNickname.trim()}" не найден.`);
+    throw new Error(t('storeErrTargetNotFound', { nick: payload.targetNickname.trim() }));
   }
   const targetUid = String(nickSnap.data()?.uid || '');
   const targetPath = `users/${targetUid}`;
@@ -1155,7 +1156,7 @@ export async function runAdminCommand(payload: {
   }
 
   if (!targetSnap.exists()) {
-    throw new Error('Профиль цели не найден.');
+    throw new Error(t('storeErrTargetProfileMissing'));
   }
 
   const target = normalizeProfileData(targetUid, targetSnap.data() as Record<string, unknown>);
@@ -1175,15 +1176,15 @@ export async function runAdminCommand(payload: {
   }
 
   if (payload.action === 'set_ban' && targetUid === currentUser.uid) {
-    throw new Error('Нельзя заблокировать самого себя.');
+    throw new Error(t('storeErrSelfBan'));
   }
 
   if (currentProfile.role === 'admin' && target.role === 'owner') {
-    throw new Error('Администратор не может воздействовать на главного администратора.');
+    throw new Error(t('storeErrAdminOnOwner'));
   }
 
   if (currentProfile.role === 'owner' && target.role === 'owner' && targetUid !== currentUser.uid) {
-    throw new Error('Нельзя изменять профиль другого владельца.');
+    throw new Error(t('storeErrOtherOwner'));
   }
 
   const updates: Record<string, unknown> = {
@@ -1198,21 +1199,21 @@ export async function runAdminCommand(payload: {
   if (payload.action === 'grant_silver') {
     const amount = Math.floor(Number(payload.amount));
     if (!Number.isFinite(amount) || amount === 0) {
-      throw new Error('Укажите ненулевую сумму серебра.');
+      throw new Error(t('storeErrNonZeroSilver'));
     }
     nextMoney = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, target.money + amount));
     updates.money = nextMoney;
   } else if (payload.action === 'set_level') {
     const level = Math.floor(Number(payload.level));
     if (!Number.isFinite(level) || level < 1 || level > 100) {
-      throw new Error('Уровень должен быть от 1 до 100.');
+      throw new Error(t('storeErrLevelRange'));
     }
     nextLevel = level;
     updates.level = nextLevel;
   } else if (payload.action === 'grant_tank') {
     const tankId = String(payload.tankId || '').trim();
     if (!(tankId in TANK_CATALOG)) {
-      throw new Error('Указан неизвестный ID танка.');
+      throw new Error(t('storeErrUnknownTankId'));
     }
     if (!nextOwnedTanks.includes(tankId)) {
       nextOwnedTanks.push(tankId);

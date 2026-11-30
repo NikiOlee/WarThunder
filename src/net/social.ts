@@ -14,6 +14,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../firebase/client';
+import { getLanguage, t } from '../game/i18n';
 import {
   NET_MAX_PLAYERS,
   NET_TARGET_KILLS,
@@ -165,7 +166,7 @@ export function subscribeSocial(uid: string, cb: (snap: SocialSnapshot) => void)
         lastSeen: p?.lastSeen || 0,
       };
     });
-    friends.sort((a, b) => Number(b.online) - Number(a.online) || a.nickname.localeCompare(b.nickname, 'ru'));
+    friends.sort((a, b) => Number(b.online) - Number(a.online) || a.nickname.localeCompare(b.nickname, getLanguage()));
     cb({
       friends,
       incoming: all.filter((r) => r.status === 'pending' && r.to === uid),
@@ -219,7 +220,7 @@ export function subscribeSocial(uid: string, cb: (snap: SocialSnapshot) => void)
 
 export async function lookupNickname(rawNick: string): Promise<{ uid: string; nickname: string } | null> {
   const lower = normalizeNicknameInput(rawNick);
-  if (lower.length < 3) fail('Никнейм слишком короткий.');
+  if (lower.length < 3) fail(t('netErrNickTooShort'));
   const snap = await getDoc(doc(db, 'nicknames', lower));
   if (!snap.exists()) return null;
   const data = snap.data() as { uid?: string; nickname?: string };
@@ -231,15 +232,15 @@ export async function sendFriendRequest(
   from: { uid: string; nickname: string },
   target: { uid: string; nickname: string },
 ): Promise<void> {
-  if (from.uid === target.uid) fail('Нельзя добавить себя в друзья.');
+  if (from.uid === target.uid) fail(t('netErrSelfFriend'));
   const forward = doc(db, 'friendRequests', requestId(from.uid, target.uid));
   const backward = doc(db, 'friendRequests', requestId(target.uid, from.uid));
   const [a, b] = await Promise.all([getDoc(forward), getDoc(backward)]);
   if (a.exists()) {
     const data = a.data() as FriendRequestEntry;
-    if (data.status === 'accepted') fail('Этот игрок уже у вас в друзьях.');
-    if (data.status === 'pending') fail('Заявка уже отправлена.');
-    fail('Заявка уже была отклонена. Попросите игрока добавить вас.');
+    if (data.status === 'accepted') fail(t('netErrAlreadyFriends'));
+    if (data.status === 'pending') fail(t('netErrRequestAlreadySent'));
+    fail(t('netErrRequestDeclined'));
   }
   if (b.exists()) {
     const data = b.data() as FriendRequestEntry;
@@ -247,7 +248,7 @@ export async function sendFriendRequest(
       await respondFriendRequest(b.id, true);
       return;
     }
-    if (data.status === 'accepted') fail('Этот игрок уже у вас в друзьях.');
+    if (data.status === 'accepted') fail(t('netErrAlreadyFriends'));
   }
   const ts = now();
   const payload: FriendRequestEntry = {
@@ -322,11 +323,11 @@ export async function joinParty(partyId: string, member: PartyMember): Promise<v
   await runTransaction(db, async (tx) => {
     const ref = doc(db, 'parties', partyId);
     const snap = await tx.get(ref);
-    if (!snap.exists()) fail('Отряд больше не существует.');
+    if (!snap.exists()) fail(t('netErrPartyGone'));
     const party = snap.data() as PartyDoc;
     if (party.memberUids.includes(member.uid)) return;
-    if (party.members.length >= party.maxPlayers) fail('Отряд заполнен.');
-    if (party.status !== 'lobby') fail('Отряд уже в бою или в очереди.');
+    if (party.members.length >= party.maxPlayers) fail(t('netErrPartyFull'));
+    if (party.status !== 'lobby') fail(t('netErrPartyBusy'));
     const members = [...party.members, member];
     tx.update(ref, {
       members,
@@ -482,8 +483,9 @@ export async function tryFormMatch(uid: string, mode: NetMode): Promise<string |
   if (!mine) return null;
 
   const maxPlayers = NET_MAX_PLAYERS[mode];
+  const myMapId = me.mapId || 'hills';
   const others = [...groups.values()]
-    .filter((g) => g.key !== myKey)
+    .filter((g) => g.key !== myKey && (g.docs[0]?.mapId || 'hills') === myMapId)
     .sort((a, b) => a.joinedAt - b.joinedAt);
 
   const chosen: QueueGroup[] = [mine];
@@ -590,42 +592,4 @@ export function subscribeMatch(matchId: string, cb: (match: MatchDoc | null) => 
 export async function leaveMatchCleanup(matchId: string, uid: string): Promise<void> {
   await cancelQueue(uid);
   await deleteDoc(doc(db, 'matches', matchId, 'signals', uid)).catch(() => undefined);
-}
-
-/* ------------------------------------------------------------------ */
-/* Match invites (play with friends directly)                          */
-/* ------------------------------------------------------------------ */
-
-export interface MatchInvite {
-  id: string;
-  matchId: string;
-  partyId: string;
-  fromUid: string;
-  fromNick: string;
-  toUid: string;
-  toNick: string;
-  mode: NetMode;
-  createdAt: number;
-}
-
-export async function sendMatchInvite(invite: Omit<MatchInvite, 'id' | 'createdAt'>): Promise<void> {
-  const id = `${invite.matchId}_${invite.toUid}`;
-  await setDoc(doc(db, 'matchInvites', id), { ...invite, id, createdAt: now() });
-}
-
-export function subscribeMatchInvites(uid: string, cb: (invites: MatchInvite[]) => void): Unsubscribe {
-  return onSnapshot(
-    query(collection(db, 'matchInvites'), where('toUid', '==', uid)),
-    (snap) => cb(snap.docs.map((d) => ({ ...(d.data() as MatchInvite), id: d.id }))),
-    () => cb([]),
-  );
-}
-
-export async function deleteMatchInvite(id: string): Promise<void> {
-  await deleteDoc(doc(db, 'matchInvites', id)).catch(() => undefined);
-}
-
-/** Mark a whole party as matched in one batch (leader only). */
-export async function markPartyMatched(partyId: string, matchId: string): Promise<void> {
-  await setPartyStatus(partyId, 'matched', matchId);
 }

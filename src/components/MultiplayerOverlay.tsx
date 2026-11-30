@@ -6,6 +6,8 @@ import {
   type AccountSnapshot,
 } from '../firebase/accountStore';
 import { getSelectedTankId } from '../game/tanks';
+import { getLanguage, getMapText, t } from '../game/i18n';
+import { onSettings } from '../game/settings';
 import { ChatOverlay } from './ChatOverlay';
 import { getNetBattle, type NetBattleSnapshot } from '../net/battleNet';
 import {
@@ -34,7 +36,6 @@ import {
 } from '../net/social';
 import {
   NET_MAX_PLAYERS,
-  NET_MODE_LABEL,
   type NetMode,
   type PartyDoc,
   type PartyInvite,
@@ -44,33 +45,29 @@ import {
 
 type Tab = 'friends' | 'party' | 'battle';
 
-const MAP_OPTIONS = [
-  { id: 'hills', name: 'Холмы' },
-  { id: 'city', name: 'Город' },
-  { id: 'london', name: 'Лондон' },
-];
+const MAP_IDS = ['hills', 'city', 'london'] as const;
 
 const EMPTY_SOCIAL: SocialSnapshot = { friends: [], incoming: [], outgoing: [] };
 
 function mapName(id: string): string {
-  return MAP_OPTIONS.find((m) => m.id === id)?.name || 'Холмы';
+  return getMapText(id).name;
 }
 
 function statusText(battle: NetBattleSnapshot | null): string {
-  if (!battle || battle.status === 'idle') return 'Не в сети';
+  if (!battle || battle.status === 'idle') return t('netStatusOffline');
   switch (battle.status) {
     case 'signaling':
-      return 'Обмен данными подключения…';
+      return t('netStatusSignaling');
     case 'waiting':
-      return 'Ждём остальных игроков…';
+      return t('netStatusWaiting');
     case 'starting':
-      return 'Бой начинается…';
+      return t('netStatusStarting');
     case 'live':
-      return `В бою · ${battle.latencyMs} мс`;
+      return t('netStatusLive', { ms: battle.latencyMs });
     case 'ended':
-      return 'Матч завершён';
+      return t('netStatusEnded');
     case 'failed':
-      return battle.message || 'Ошибка подключения';
+      return battle.message || t('netStatusFailed');
     default:
       return '';
   }
@@ -78,6 +75,8 @@ function statusText(battle: NetBattleSnapshot | null): string {
 
 export function MultiplayerOverlay() {
   const [snap, setSnap] = useState<AccountSnapshot>(() => getAccountSnapshot());
+  const [, setLang] = useState(() => getLanguage());
+  const [tankId, setTankId] = useState(() => getSelectedTankId());
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('friends');
   const [social, setSocial] = useState<SocialSnapshot>(EMPTY_SOCIAL);
@@ -98,13 +97,29 @@ export function MultiplayerOverlay() {
 
   const uid = snap.profile?.uid || '';
   const nickname = snap.profile?.nickname || '';
-  const tankId = getSelectedTankId();
 
   /* ---------------- account + open button ---------------- */
 
   useEffect(() => {
     initAccountStore();
-    return subscribeAccount(setSnap);
+    return subscribeAccount((next) => {
+      setSnap(next);
+      setTankId(getSelectedTankId());
+    });
+  }, []);
+
+  useEffect(() => {
+    return onSettings((k) => {
+      if (k === 'language' || k === '*') setLang(getLanguage());
+    });
+  }, []);
+
+  useEffect(() => {
+    const syncTank = () => setTankId(getSelectedTankId());
+    syncTank();
+    const obs = new MutationObserver(syncTank);
+    obs.observe(document.body, { attributes: true, attributeFilter: ['data-screen'] });
+    return () => obs.disconnect();
   }, []);
 
   useEffect(() => {
@@ -252,13 +267,23 @@ export function MultiplayerOverlay() {
     }
   }, [battle, party, uid]);
 
+  // Keep party member tank selection in sync while in lobby.
+  useEffect(() => {
+    if (!party || !uid || party.status !== 'lobby') return;
+    const me = party.members.find((m) => m.uid === uid);
+    if (!me || me.tankId === tankId) return;
+    const nextMembers = party.members.map((m) => (m.uid === uid ? { ...m, tankId } : m));
+    void updatePartyMembers(party.id, nextMembers).catch(() => undefined);
+  }, [party, uid, tankId]);
+
   // Leaving the battle through the game's own menu must also end the net session,
   // otherwise the engine stays in online mode for the next offline battle.
   useEffect(() => {
     let previous = document.body.dataset.state;
     const obs = new MutationObserver(() => {
       const next = document.body.dataset.state;
-      const leftBattle = next === 'title' && (previous === 'playing' || previous === 'paused');
+      const leftBattle =
+        next === 'title' && (previous === 'playing' || previous === 'paused' || previous === 'matchEnd');
       previous = next;
       if (!leftBattle || getNetBattle().snapshot().status === 'idle') return;
       getNetBattle().leave();
@@ -293,7 +318,7 @@ export function MultiplayerOverlay() {
       await fn();
       if (okText) setNotice({ type: 'ok', text: okText });
     } catch (err) {
-      const text = err instanceof Error ? err.message : 'Не удалось выполнить действие.';
+      const text = err instanceof Error ? err.message : t('netErrActionFailed');
       setNotice({ type: 'err', text });
     } finally {
       setBusy(false);
@@ -305,10 +330,10 @@ export function MultiplayerOverlay() {
     if (!raw) return;
     void run(async () => {
       const target = await lookupNickname(raw);
-      if (!target) throw new Error('Игрок с таким никнеймом не найден.');
+      if (!target) throw new Error(t('netErrPlayerNotFound'));
       await sendFriendRequest({ uid, nickname }, target);
       setNickInput('');
-    }, 'Заявка в друзья отправлена.');
+    }, t('netOkFriendSent'));
   };
 
   const handleCreateParty = () => {
@@ -316,12 +341,12 @@ export function MultiplayerOverlay() {
       const id = await createParty({ uid, nickname, tankId }, mode, mapId);
       setPartyId(id);
       setTab('party');
-    }, 'Отряд создан.');
+    }, t('netOkPartyCreated'));
   };
 
   const handleInvite = (toUid: string, toNick: string) => {
     if (!partyId) {
-      setNotice({ type: 'err', text: 'Сначала создайте отряд.' });
+      setNotice({ type: 'err', text: t('netErrNeedPartyFirst') });
       return;
     }
     void run(
@@ -333,7 +358,7 @@ export function MultiplayerOverlay() {
           toUid,
           toNick,
         }),
-      `Приглашение отправлено: ${toNick}`,
+      t('netOkInviteSent', { nick: toNick }),
     );
   };
 
@@ -344,7 +369,7 @@ export function MultiplayerOverlay() {
       await deletePartyInvite(invite.id);
       setPartyId(invite.partyId);
       setTab('party');
-    }, 'Вы вступили в отряд.');
+    }, t('netOkPartyJoined'));
   };
 
   const toggleReady = () => {
@@ -372,16 +397,16 @@ export function MultiplayerOverlay() {
         await enqueuePlayer({ uid, nickname, mode, partyId: '', tankId, mapId });
         setSearching(true);
         setTab('battle');
-      }, 'Поиск боя запущен.');
+      }, t('netOkSearchStarted'));
       return;
     }
     if (party.leaderUid !== uid) {
-      setNotice({ type: 'err', text: 'Бой ищет лидер отряда.' });
+      setNotice({ type: 'err', text: t('netErrLeaderSearches') });
       return;
     }
     const notReady = party.members.filter((m) => !m.ready && m.uid !== party.leaderUid);
     if (notReady.length > 0) {
-      setNotice({ type: 'err', text: 'Не все участники отряда готовы.' });
+      setNotice({ type: 'err', text: t('netErrNotAllReady') });
       return;
     }
     void run(async () => {
@@ -389,7 +414,7 @@ export function MultiplayerOverlay() {
       await enqueuePlayer({ uid, nickname, mode: party.mode, partyId: party.id, tankId, mapId: party.mapId });
       setSearching(true);
       setTab('battle');
-    }, 'Отряд встал в очередь.');
+    }, t('netOkPartyQueued'));
   };
 
   const cancelSearch = () => {
@@ -402,7 +427,7 @@ export function MultiplayerOverlay() {
       setMatchId(null);
       joinedRef.current = null;
       getNetBattle().leave();
-    }, 'Поиск отменён.');
+    }, t('netOkSearchCancelled'));
   };
 
   const leaveMatch = () => {
@@ -414,7 +439,7 @@ export function MultiplayerOverlay() {
       setMatchId(null);
       joinedRef.current = null;
       setTab('party');
-    }, 'Вы вышли из матча.');
+    }, t('netOkMatchLeft'));
   };
 
   const handleLeaveParty = () => {
@@ -427,7 +452,7 @@ export function MultiplayerOverlay() {
         await cancelQueue(uid);
         setSearching(false);
       }
-    }, 'Вы покинули отряд.');
+    }, t('netOkPartyLeft'));
   };
 
   const isLeader = !!party && party.leaderUid === uid;
@@ -446,13 +471,13 @@ export function MultiplayerOverlay() {
           <div className="net-backdrop" onClick={() => setOpen(false)}>
             <div className="net-modal" onClick={(e) => e.stopPropagation()}>
               <div className="net-head">
-                <h2>СЕТЕВАЯ ИГРА</h2>
+                <h2>{t('netTitleAuth')}</h2>
                 <button type="button" className="net-close" onClick={() => setOpen(false)}>
                   ✕
                 </button>
               </div>
               <div className="net-empty">
-                Войдите в аккаунт, чтобы играть с друзьями и находить матчи онлайн.
+                {t('netNeedAuth')}
               </div>
             </div>
           </div>
@@ -477,7 +502,7 @@ export function MultiplayerOverlay() {
           <div className="net-modal" onClick={(e) => e.stopPropagation()}>
             <div className="net-head">
               <div>
-                <h2>СЕТЬ</h2>
+                <h2>{t('netTitle')}</h2>
                 <div className="net-sub">
                   {nickname} · {statusText(battle)}
                 </div>
@@ -489,15 +514,15 @@ export function MultiplayerOverlay() {
 
             <div className="net-tabs">
               <button type="button" className={tab === 'friends' ? 'active' : ''} onClick={() => setTab('friends')}>
-                ДРУЗЬЯ
+                {t('netTabFriends')}
                 {social.incoming.length > 0 && <span className="net-dot">{social.incoming.length}</span>}
               </button>
               <button type="button" className={tab === 'party' ? 'active' : ''} onClick={() => setTab('party')}>
-                ОТРЯД
+                {t('netTabParty')}
                 {party && <span className="net-count">{party.members.length}</span>}
               </button>
               <button type="button" className={tab === 'battle' ? 'active' : ''} onClick={() => setTab('battle')}>
-                БОЙ
+                {t('netTabBattle')}
                 {searching && <span className="net-pulse" />}
               </button>
             </div>
@@ -509,33 +534,33 @@ export function MultiplayerOverlay() {
                 <div className="net-row">
                   <input
                     className="net-input"
-                    placeholder="Никнейм игрока"
+                    placeholder={t('netNickPlaceholder')}
                     value={nickInput}
                     onChange={(e) => setNickInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleAddFriend()}
                   />
                   <button type="button" className="net-btn" disabled={busy} onClick={handleAddFriend}>
-                    ДОБАВИТЬ
+                    {t('netBtnAdd')}
                   </button>
                 </div>
 
                 {social.incoming.length > 0 && (
                   <div className="net-section">
-                    <div className="net-section-title">ВХОДЯЩИЕ ЗАЯВКИ</div>
+                    <div className="net-section-title">{t('netIncomingTitle')}</div>
                     {social.incoming.map((r) => (
                       <div className="net-item" key={r.id}>
                         <div className="net-item-main">
                           <b>{r.fromNick}</b>
-                          <span className="net-muted">хочет добавить вас в друзья</span>
+                          <span className="net-muted">{t('netWantsFriend')}</span>
                         </div>
                         <div className="net-item-actions">
                           <button
                             type="button"
                             className="net-btn small"
                             disabled={busy}
-                            onClick={() => void run(() => respondFriendRequest(r.id, true), 'Заявка принята.')}
+                            onClick={() => void run(() => respondFriendRequest(r.id, true), t('netOkFriendAccepted'))}
                           >
-                            ПРИНЯТЬ
+                            {t('netBtnAccept')}
                           </button>
                           <button
                             type="button"
@@ -543,7 +568,7 @@ export function MultiplayerOverlay() {
                             disabled={busy}
                             onClick={() => void run(() => respondFriendRequest(r.id, false))}
                           >
-                            ОТКЛОНИТЬ
+                            {t('netBtnDecline')}
                           </button>
                         </div>
                       </div>
@@ -553,23 +578,23 @@ export function MultiplayerOverlay() {
 
                 {invites.length > 0 && (
                   <div className="net-section">
-                    <div className="net-section-title">ПРИГЛАШЕНИЯ В ОТРЯД</div>
+                    <div className="net-section-title">{t('netInvitesTitle')}</div>
                     {invites.map((inv) => (
                       <div className="net-item" key={inv.id}>
                         <div className="net-item-main">
                           <b>{inv.fromNick}</b>
-                          <span className="net-muted">зовёт в отряд</span>
+                          <span className="net-muted">{t('netInvitesYou')}</span>
                         </div>
                         <div className="net-item-actions">
                           <button type="button" className="net-btn small" onClick={() => handleAcceptInvite(inv)}>
-                            ВСТУПИТЬ
+                            {t('netBtnJoin')}
                           </button>
                           <button
                             type="button"
                             className="net-btn small ghost"
                             onClick={() => void run(() => deletePartyInvite(inv.id))}
                           >
-                            ОТКАЗ
+                            {t('netBtnRefuse')}
                           </button>
                         </div>
                       </div>
@@ -578,8 +603,8 @@ export function MultiplayerOverlay() {
                 )}
 
                 <div className="net-section">
-                  <div className="net-section-title">ДРУЗЬЯ · {social.friends.length}</div>
-                  {social.friends.length === 0 && <div className="net-empty small">Пока никого. Добавьте друга по никнейму.</div>}
+                  <div className="net-section-title">{t('netFriendsCount', { n: social.friends.length })}</div>
+                  {social.friends.length === 0 && <div className="net-empty small">{t('netFriendsEmpty')}</div>}
                   {social.friends.map((f) => (
                     <div className="net-item" key={f.uid}>
                       <div className="net-item-main">
@@ -588,7 +613,13 @@ export function MultiplayerOverlay() {
                           {f.nickname}
                         </b>
                         <span className="net-muted">
-                          {f.inMatch ? 'в бою' : f.partyId ? 'в отряде' : f.online ? 'в сети' : 'не в сети'}
+                          {f.inMatch
+                            ? t('netFriendInMatch')
+                            : f.partyId
+                              ? t('netFriendInParty')
+                              : f.online
+                                ? t('netFriendOnline')
+                                : t('netFriendOffline')}
                         </span>
                       </div>
                       <div className="net-item-actions">
@@ -598,15 +629,15 @@ export function MultiplayerOverlay() {
                           disabled={busy || !f.online}
                           onClick={() => handleInvite(f.uid, f.nickname)}
                         >
-                          В ОТРЯД
+                          {t('netBtnToParty')}
                         </button>
                         <button
                           type="button"
                           className="net-btn small ghost"
                           disabled={busy}
-                          onClick={() => void run(() => removeFriend(f.requestId), 'Игрок удалён из друзей.')}
+                          onClick={() => void run(() => removeFriend(f.requestId), t('netOkFriendRemoved'))}
                         >
-                          УДАЛИТЬ
+                          {t('netBtnRemove')}
                         </button>
                       </div>
                     </div>
@@ -615,12 +646,12 @@ export function MultiplayerOverlay() {
 
                 {social.outgoing.length > 0 && (
                   <div className="net-section">
-                    <div className="net-section-title">ОТПРАВЛЕННЫЕ ЗАЯВКИ</div>
+                    <div className="net-section-title">{t('netOutgoingTitle')}</div>
                     {social.outgoing.map((r) => (
                       <div className="net-item" key={r.id}>
                         <div className="net-item-main">
                           <b>{r.toNick}</b>
-                          <span className="net-muted">ожидает ответа</span>
+                          <span className="net-muted">{t('netPendingReply')}</span>
                         </div>
                         <button
                           type="button"
@@ -628,7 +659,7 @@ export function MultiplayerOverlay() {
                           disabled={busy}
                           onClick={() => void run(() => removeFriend(r.id))}
                         >
-                          ОТМЕНИТЬ
+                          {t('netBtnCancel')}
                         </button>
                       </div>
                     ))}
@@ -642,38 +673,37 @@ export function MultiplayerOverlay() {
                 {!party && (
                   <>
                     <div className="net-empty">
-                      Создайте отряд, пригласите друзей и найдите бой вместе. Можно играть и одному — матчмейкинг
-                      подберёт команду.
+                      {t('netPartyIntro')}
                     </div>
                     <div className="net-grid2">
                       <label className="net-field">
-                        <span>РЕЖИМ</span>
+                        <span>{t('netFieldMode')}</span>
                         <select
                           value={mode}
-                          disabled={!!party && (!isLeader || party.status !== 'lobby')}
+                          disabled={busy}
                           onChange={(e) => changePartySettings(e.target.value as NetMode, mapId)}
                         >
-                          <option value="pvp">PvP · игроки против игроков</option>
-                          <option value="coop">Кооп · против ботов</option>
+                          <option value="pvp">{t('netModePvp')}</option>
+                          <option value="coop">{t('netModeCoopShort')}</option>
                         </select>
                       </label>
                       <label className="net-field">
-                        <span>КАРТА</span>
+                        <span>{t('netFieldMap')}</span>
                         <select
                           value={mapId}
-                          disabled={!!party && (!isLeader || party.status !== 'lobby')}
+                          disabled={busy}
                           onChange={(e) => changePartySettings(mode, e.target.value)}
                         >
-                          {MAP_OPTIONS.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
+                          {MAP_IDS.map((id) => (
+                            <option key={id} value={id}>
+                              {mapName(id)}
                             </option>
                           ))}
                         </select>
                       </label>
                     </div>
                     <button type="button" className="net-btn wide" disabled={busy} onClick={handleCreateParty}>
-                      СОЗДАТЬ ОТРЯД
+                      {t('netBtnCreateParty')}
                     </button>
                     <button
                       type="button"
@@ -684,10 +714,10 @@ export function MultiplayerOverlay() {
                           await enqueuePlayer({ uid, nickname, mode, partyId: '', tankId, mapId });
                           setSearching(true);
                           setTab('battle');
-                        }, 'Поиск боя запущен.');
+                        }, t('netOkSearchStarted'));
                       }}
                     >
-                      НАЙТИ БОЙ ОДНОМУ
+                      {t('netBtnSoloSearch')}
                     </button>
                   </>
                 )}
@@ -696,14 +726,14 @@ export function MultiplayerOverlay() {
                   <>
                     <div className="net-party-head">
                       <div>
-                        <div className="net-section-title">ОТРЯД · {party.members.length}/{party.maxPlayers}</div>
+                        <div className="net-section-title">{t('netPartyCount', { cur: party.members.length, max: party.maxPlayers })}</div>
                         <div className="net-muted">
-                          {NET_MODE_LABEL[party.mode]} · {mapName(party.mapId)}
-                          {party.status === 'queued' ? ' · в очереди' : party.status === 'matched' ? ' · матч найден' : ''}
+                          {party.mode === 'pvp' ? t('netModePvp') : t('netModeCoop')} · {mapName(party.mapId)}
+                          {party.status === 'queued' ? t('netPartyQueued') : party.status === 'matched' ? t('netPartyMatched') : ''}
                         </div>
                       </div>
                       <button type="button" className="net-btn small ghost" disabled={busy} onClick={handleLeaveParty}>
-                        {isLeader ? 'РАСПУСТИТЬ' : 'ВЫЙТИ'}
+                        {isLeader ? t('netBtnDisband') : t('netBtnLeave')}
                       </button>
                     </div>
 
@@ -713,14 +743,14 @@ export function MultiplayerOverlay() {
                           <b>
                             {m.uid === party.leaderUid && <span className="net-crown">★</span>}
                             {m.nickname}
-                            {m.uid === uid && <span className="net-muted"> (вы)</span>}
+                            {m.uid === uid && <span className="net-muted">{t('netYouTag')}</span>}
                           </b>
-                          <span className={`net-ready ${m.ready ? 'yes' : 'no'}`}>{m.ready ? 'ГОТОВ' : 'НЕ ГОТОВ'}</span>
+                          <span className={`net-ready ${m.ready ? 'yes' : 'no'}`}>{m.ready ? t('netReadyYes') : t('netReadyNo')}</span>
                         </div>
                         <div className="net-item-actions">
                           {m.uid === uid && m.uid !== party.leaderUid && (
                             <button type="button" className="net-btn small" disabled={busy} onClick={toggleReady}>
-                              {m.ready ? 'НЕ ГОТОВ' : 'ГОТОВ'}
+                              {m.ready ? t('netReadyNo') : t('netReadyYes')}
                             </button>
                           )}
                           {isLeader && m.uid !== uid && (
@@ -730,7 +760,7 @@ export function MultiplayerOverlay() {
                               disabled={busy}
                               onClick={() => kickMember(m)}
                             >
-                              ИСКЛЮЧИТЬ
+                              {t('netBtnKick')}
                             </button>
                           )}
                         </div>
@@ -740,26 +770,26 @@ export function MultiplayerOverlay() {
                     {isLeader && (
                       <div className="net-grid2">
                         <label className="net-field">
-                          <span>РЕЖИМ</span>
+                          <span>{t('netFieldMode')}</span>
                           <select
                             value={party.mode}
-                            disabled={party.status !== 'lobby'}
+                            disabled={busy || party.status !== 'lobby'}
                             onChange={(e) => changePartySettings(e.target.value as NetMode, party.mapId)}
                           >
-                            <option value="pvp">PvP · игроки против игроков</option>
-                            <option value="coop">Кооп · против ботов</option>
+                            <option value="pvp">{t('netModePvp')}</option>
+                            <option value="coop">{t('netModeCoopShort')}</option>
                           </select>
                         </label>
                         <label className="net-field">
-                          <span>КАРТА</span>
+                          <span>{t('netFieldMap')}</span>
                           <select
                             value={party.mapId}
-                            disabled={party.status !== 'lobby'}
+                            disabled={busy || party.status !== 'lobby'}
                             onChange={(e) => changePartySettings(party.mode, e.target.value)}
                           >
-                            {MAP_OPTIONS.map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.name}
+                            {MAP_IDS.map((id) => (
+                              <option key={id} value={id}>
+                                {mapName(id)}
                               </option>
                             ))}
                           </select>
@@ -768,17 +798,17 @@ export function MultiplayerOverlay() {
                     )}
 
                     <div className="net-hint">
-                      Приглашайте друзей во вкладке «Друзья». Максимум игроков: {NET_MAX_PLAYERS[party.mode]}.
+                      {t('netPartyHint', { max: NET_MAX_PLAYERS[party.mode] })}
                     </div>
 
                     {party.status === 'lobby' && (
                       <button type="button" className="net-btn wide" disabled={busy || !canStart} onClick={startSearch}>
-                        {isLeader ? (canStart ? 'НАЙТИ БОЙ' : 'ЖДЁМ ГОТОВНОСТИ') : 'ЖДЁМ ЛИДЕРА'}
+                        {isLeader ? (canStart ? t('netBtnFindBattle') : t('netBtnWaitReady')) : t('netBtnWaitLeader')}
                       </button>
                     )}
                     {(party.status === 'queued' || party.status === 'matched' || searching) && (
                       <button type="button" className="net-btn wide danger" disabled={busy} onClick={cancelSearch}>
-                        ОТМЕНИТЬ ПОИСК
+                        {t('netBtnCancelSearch')}
                       </button>
                     )}
                   </>
@@ -791,30 +821,30 @@ export function MultiplayerOverlay() {
                 {!battle || battle.status === 'idle' ? (
                   <>
                     <div className="net-empty">
-                      Выберите режим и карту, затем найдите бой. Для игры с друзьями создайте отряд.
+                      {t('netBattleIntro')}
                     </div>
                     <div className="net-grid2">
                       <label className="net-field">
-                        <span>РЕЖИМ</span>
+                        <span>{t('netFieldMode')}</span>
                         <select
                           value={mode}
-                          disabled={!!party && (!isLeader || party.status !== 'lobby')}
+                          disabled={busy || (!!party && (!isLeader || party.status !== 'lobby'))}
                           onChange={(e) => changePartySettings(e.target.value as NetMode, mapId)}
                         >
-                          <option value="pvp">PvP · игроки против игроков</option>
-                          <option value="coop">Кооп · против ботов</option>
+                          <option value="pvp">{t('netModePvp')}</option>
+                          <option value="coop">{t('netModeCoopShort')}</option>
                         </select>
                       </label>
                       <label className="net-field">
-                        <span>КАРТА</span>
+                        <span>{t('netFieldMap')}</span>
                         <select
                           value={mapId}
-                          disabled={!!party && (!isLeader || party.status !== 'lobby')}
+                          disabled={busy || (!!party && (!isLeader || party.status !== 'lobby'))}
                           onChange={(e) => changePartySettings(mode, e.target.value)}
                         >
-                          {MAP_OPTIONS.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
+                          {MAP_IDS.map((id) => (
+                            <option key={id} value={id}>
+                              {mapName(id)}
                             </option>
                           ))}
                         </select>
@@ -826,15 +856,15 @@ export function MultiplayerOverlay() {
                       disabled={busy}
                       onClick={() => {
                         if (party && party.leaderUid === uid) startSearch();
-                        else if (party) setNotice({ type: 'err', text: 'Бой ищет лидер отряда.' });
+                        else if (party) setNotice({ type: 'err', text: t('netErrLeaderSearches') });
                         else
                           void run(async () => {
                             await enqueuePlayer({ uid, nickname, mode, partyId: '', tankId, mapId });
                             setSearching(true);
-                          }, 'Поиск боя запущен.');
+                          }, t('netOkSearchStarted'));
                       }}
                     >
-                      НАЙТИ БОЙ
+                      {t('netBtnFindBattle')}
                     </button>
                   </>
                 ) : (
@@ -842,13 +872,13 @@ export function MultiplayerOverlay() {
                     <div className="net-battle-status">
                       <div className="net-battle-line">{statusText(battle)}</div>
                       <div className="net-muted">
-                        {battle.isHost ? 'Вы хост матча' : 'Хост: другой игрок'} ·{' '}
-                        {battle.players.length} игрок(ов) · {battle.connected.length} подключено
+                        {battle.isHost ? t('netHostYou') : t('netHostOther')} ·{' '}
+                        {t('netBattlePlayersMeta', { total: battle.players.length, conn: battle.connected.length })}
                       </div>
                     </div>
 
                     <div className="net-section">
-                      <div className="net-section-title">СОСТАВ МАТЧА</div>
+                      <div className="net-section-title">{t('netMatchRoster')}</div>
                       {battle.players.map((p) => (
                         <div className="net-item" key={p.uid}>
                           <div className="net-item-main">
@@ -859,11 +889,11 @@ export function MultiplayerOverlay() {
                             <span className={`net-team ${p.team === 'A' ? 'a' : 'b'}`}>
                               {battle.localTeam
                                 ? p.team === battle.localTeam
-                                  ? 'ВАША КОМАНДА'
-                                  : 'ПРОТИВНИК'
+                                  ? t('netTeamAlly')
+                                  : t('netTeamEnemy')
                                 : p.team === 'A'
-                                  ? 'КОМАНДА A'
-                                  : 'КОМАНДА B'}
+                                  ? t('netTeamA')
+                                  : t('netTeamB')}
                             </span>
                           </div>
                           <span className={`net-status-dot ${battle.connected.includes(p.uid) || p.uid === uid ? 'on' : 'off'}`} />
@@ -874,7 +904,7 @@ export function MultiplayerOverlay() {
                     {battle.status === 'failed' && <div className="net-notice err">{battle.message}</div>}
 
                     <button type="button" className="net-btn wide danger" disabled={busy} onClick={leaveMatch}>
-                      ВЫЙТИ ИЗ МАТЧА
+                      {t('netBtnLeaveMatch')}
                     </button>
                   </>
                 )}
@@ -882,8 +912,8 @@ export function MultiplayerOverlay() {
             )}
 
             <div className="net-foot">
-              <span>Серебро в сетевых боях не начисляется · только статистика и опыт</span>
-              {queue?.status === 'waiting' && <span className="net-muted">В очереди…</span>}
+              <span>{t('netFootNote')}</span>
+              {queue?.status === 'waiting' && <span className="net-muted">{t('netFootQueue')}</span>}
             </div>
           </div>
         </div>
@@ -909,7 +939,7 @@ function NetBadge({ battle, onOpen }: { battle: NetBattleSnapshot | null; onOpen
       <span>{statusText(battle)}</span>
       {battle.status === 'failed' && (
         <button type="button" className="net-badge-btn" onClick={onOpen}>
-          ОТКРЫТЬ
+          {t('netBadgeOpen')}
         </button>
       )}
     </div>

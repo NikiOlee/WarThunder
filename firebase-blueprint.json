@@ -108,7 +108,7 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "timestamp": { "type": "number" },
+        "timestamp": { "type": "integer" },
         "modeId": { "type": "string", "maxLength": 40 },
         "modeName": { "type": "string", "maxLength": 80 },
         "mapId": { "type": "string", "maxLength": 40 },
@@ -173,6 +173,135 @@
         "entries": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       }
+    },
+    "PresenceDoc": {
+      "title": "PresenceDoc",
+      "description": "Non-PII online presence status for friends and party display.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "nickname": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "online": { "type": "boolean" },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "matchId": { "type": "string", "maxLength": 128 },
+        "lastSeen": { "type": "integer" }
+      },
+      "required": ["uid", "nickname", "online", "partyId", "matchId", "lastSeen"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friend request or accepted friendship keyed deterministically by {from}_{to}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 260 },
+        "from": { "type": "string", "maxLength": 128 },
+        "fromNick": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "to": { "type": "string", "maxLength": 128 },
+        "toNick": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "from", "fromNick", "to", "toNick", "status", "createdAt", "updatedAt"]
+    },
+    "PartyDoc": {
+      "title": "PartyDoc",
+      "description": "Player squad lobby before matchmaking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "leaderUid": { "type": "string", "maxLength": 128 },
+        "members": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "mode": { "type": "string", "enum": ["pvp", "coop"] },
+        "mapId": { "type": "string", "maxLength": 40 },
+        "maxPlayers": { "type": "integer" },
+        "status": { "type": "string", "enum": ["lobby", "queued", "matched"] },
+        "matchId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "leaderUid", "members", "memberUids", "mode", "mapId", "maxPlayers", "status", "matchId", "createdAt", "updatedAt"]
+    },
+    "PartyInvite": {
+      "title": "PartyInvite",
+      "description": "Direct friend invitation to join a squad party keyed by {partyId}_{toUid}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 260 },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "fromUid": { "type": "string", "maxLength": 128 },
+        "fromNick": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "toUid": { "type": "string", "maxLength": 128 },
+        "toNick": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "partyId", "fromUid", "fromNick", "toUid", "toNick", "createdAt"]
+    },
+    "QueueDoc": {
+      "title": "QueueDoc",
+      "description": "Public matchmaking queue ticket keyed by player UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "nickname": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "mode": { "type": "string", "enum": ["pvp", "coop"] },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "tankId": { "type": "string", "maxLength": 40 },
+        "mapId": { "type": "string", "maxLength": 40 },
+        "joinedAt": { "type": "integer" },
+        "status": { "type": "string", "enum": ["waiting", "matched", "cancelled"] },
+        "matchId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["uid", "nickname", "mode", "partyId", "tankId", "mapId", "joinedAt", "status", "matchId", "updatedAt"]
+    },
+    "MatchDoc": {
+      "title": "MatchDoc",
+      "description": "Active online match metadata, teams, and WebRTC host information.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "hostUid": { "type": "string", "maxLength": 128 },
+        "mode": { "type": "string", "enum": ["pvp", "coop"] },
+        "mapId": { "type": "string", "maxLength": 40 },
+        "players": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "teamA": { "type": "array" },
+        "status": { "type": "string", "enum": ["forming", "live", "ended"] },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" },
+        "seed": { "type": "integer" },
+        "targetKills": { "type": "integer" }
+      },
+      "required": ["id", "hostUid", "mode", "mapId", "players", "memberUids", "teamA", "status", "createdAt", "updatedAt", "seed", "targetKills"]
+    },
+    "SignalDoc": {
+      "title": "SignalDoc",
+      "description": "Ephemeral WebRTC SDP offer/answer and ICE candidate signaling record keyed by client UID.",
+      "type": "object",
+      "properties": {
+        "from": { "type": "string", "maxLength": 128 },
+        "to": { "type": "string", "maxLength": 128 },
+        "offer": { "type": "object" },
+        "answer": { "type": "object" },
+        "toCandidates": { "type": "array" },
+        "fromCandidates": { "type": "array" }
+      },
+      "required": ["from", "to"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Party or match text chat message verified against sender user profile and anti-spoofing rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "nickname": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "role": { "type": "string", "enum": ["owner", "admin", "player"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "nickname", "role", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -195,6 +324,50 @@
     "/system/{docId}": {
       "schema": { "$ref": "#/entities/SystemDocument" },
       "description": "System bootstrap lock and admin roster document."
+    },
+    "/presence/{userId}": {
+      "schema": { "$ref": "#/entities/PresenceDoc" },
+      "description": "Online presence status for friends and party discovery."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend request invitations and accepted friendships keyed by {from}_{to}."
+    },
+    "/parties/{partyId}": {
+      "schema": { "$ref": "#/entities/PartyDoc" },
+      "description": "Multiplayer squad lobbies."
+    },
+    "/parties/{partyId}/chat/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Squad lobby chat restricted to current party members."
+    },
+    "/partyInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/PartyInvite" },
+      "description": "Direct friend party invitations keyed by {partyId}_{toUid}."
+    },
+    "/matchmaking/{userId}": {
+      "schema": { "$ref": "#/entities/QueueDoc" },
+      "description": "Public matchmaking queue tickets."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchDoc" },
+      "description": "Match metadata, roster, and Team A membership."
+    },
+    "/matches/{matchId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/SignalDoc" },
+      "description": "Ephemeral WebRTC SDP and ICE signaling documents."
+    },
+    "/matches/{matchId}/chatAll/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "All-players in-match chat channel."
+    },
+    "/matches/{matchId}/chatA/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Team A private in-match chat channel."
+    },
+    "/matches/{matchId}/chatB/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Team B private in-match chat channel."
     }
   }
 }

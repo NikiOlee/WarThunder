@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { t } from '../game/i18n';
 
 interface Props {
   children: ReactNode;
@@ -15,7 +16,7 @@ export class ErrorBoundary extends Component<Props, State> {
   static getDerivedStateFromError(error: Error): State {
     return {
       hasError: true,
-      message: error.message || 'Непредвиденная ошибка интерфейса.',
+      message: error.message || t('errUiFallback'),
     };
   }
 
@@ -29,14 +30,14 @@ export class ErrorBoundary extends Component<Props, State> {
         <div className="auth-gate" role="alert">
           <div className="panel auth-panel">
             <h1>IRON &amp; SKY</h1>
-            <div className="tag">ОШИБКА ПРИЛОЖЕНИЯ</div>
+            <div className="tag">{t('errAppTag')}</div>
             <div className="auth-alert auth-alert-err">{this.state.message}</div>
             <button
               type="button"
               className="btn"
               onClick={() => window.location.reload()}
             >
-              ПЕРЕЗАГРУЗИТЬ
+              {t('errReloadBtn')}
             </button>
           </div>
         </div>

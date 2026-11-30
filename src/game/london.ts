@@ -18,6 +18,26 @@ const LIMIT = 480;
 const MAIN_ROAD_HALF = 11.5;
 const SIDE_ROAD_HALF = 7.5;
 const SQRT2_INV = 1 / Math.SQRT2;
+const LONDON_SPAWN_X_OFFSETS = [0, -20, 20, -40, 40, 0] as const;
+
+export function getLondonSpawnSlot(
+  team: 'A' | 'B',
+  index = 0,
+): { x: number; z: number; heading: number } {
+  const slot = ((Math.trunc(index) % 6) + 6) % 6;
+  const x = LONDON_SPAWN_X_OFFSETS[slot];
+  const zBase = team === 'A' ? -240 : 240;
+  const z = slot === 5 ? (team === 'A' ? -264 : 264) : zBase;
+  return { x, z, heading: team === 'A' ? 0 : Math.PI };
+}
+
+export function isLondonSpawnClear(x: number, z: number, pad = 0): boolean {
+  const ax = Math.abs(x);
+  const az = Math.abs(z);
+  if (ax < 54 + pad && Math.abs(az - 240) < 16 + pad) return false;
+  if (ax < 18 + pad && Math.abs(az - 252) < 26 + pad) return false;
+  return true;
+}
 
 export interface LondonWorld extends GameWorld {
   setBlitzAtmosphere: (crimson: number) => void;
@@ -413,7 +433,7 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
   for (let i = 0; i < 28; i++) {
     const cx = (rand() - 0.5) * 820;
     const cz = (rand() - 0.5) * 820;
-    if (Math.hypot(cx, cz + 240) < 38 || Math.hypot(cx, cz) < 52) continue;
+    if (!isLondonSpawnClear(cx, cz, 12) || Math.hypot(cx, cz) < 52) continue;
     craters.push({ x: cx, z: cz, r: 4.5 + rand() * 6.0, d: 0.4 + rand() * 0.7 });
   }
 
@@ -958,7 +978,7 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
           const ri = roadInfo(cx, cz);
           const safeMargin = (ri.isMain ? MAIN_ROAD_HALF : SIDE_ROAD_HALF) + Math.max(w, d) * 0.55 + 4;
           if (ri.dist < safeMargin) continue;
-          if (Math.hypot(cx, cz + 240) < 34) continue;
+          if (!isLondonSpawnClear(cx, cz, Math.max(w, d) * 0.55 + 6)) continue;
           addRuinedTownhouse(cx, cz, w, d, 2 + Math.floor(rand() * 3));
         }
       }
@@ -1249,7 +1269,7 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
         if (rand() < 0.42) continue;
         const x = ix * 120 + (rand() < 0.5 ? -9.5 : 9.5);
         const z = iz * 120 + (rand() < 0.5 ? -15 : 15);
-        if (Math.hypot(x, z) < 38) continue;
+        if (!isLondonSpawnClear(x, z, 6) || Math.hypot(x, z) < 38) continue;
         const y = heightAt(x, z);
         q.setFromAxisAngle(up, Math.floor(rand() * 4) * (Math.PI / 2));
         m.compose(p.set(x, y, z), q, s);
@@ -1319,7 +1339,7 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
       const side = (rand() < 0.5 ? -1 : 1) * (half + 0.5);
       const x = horiz ? along : line + side;
       const z = horiz ? line + side : along;
-      if (Math.hypot(x, z + 240) < 22 || Math.hypot(x, z) < 35) continue;
+      if (!isLondonSpawnClear(x, z, 6) || Math.hypot(x, z) < 35) continue;
       const y = heightAt(x, z);
       q.setFromAxisAngle(up, rand() * 6.28);
       m.compose(p.set(x, y, z), q, s);
@@ -1384,7 +1404,7 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
       const side = (rand() < 0.5 ? -1 : 1) * (half + 1.8);
       const x = horiz ? along : line + side;
       const z = horiz ? line + side : along;
-      if (Math.hypot(x, z + 240) < 20) continue;
+      if (!isLondonSpawnClear(x, z, 6) || Math.hypot(x, z) < 30) continue;
       const y = heightAt(x, z);
       q.setFromAxisAngle(up, horiz ? 0 : Math.PI / 2);
       m.compose(p.set(x, y, z), q, s);
@@ -1447,7 +1467,7 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
       const side = (rand() < 0.5 ? -1 : 1) * (half + 3.2 + rand() * 3.5);
       const x = horiz ? along : line + side;
       const z = horiz ? line + side : along;
-      if (Math.hypot(x, z + 240) < 20 || Math.hypot(x, z) < 35) continue;
+      if (!isLondonSpawnClear(x, z, 6) || Math.hypot(x, z) < 35) continue;
       const y = heightAt(x, z);
       const sc = 0.85 + rand() * 0.7;
       q.setFromAxisAngle(up, rand() * 6.28);
@@ -2269,9 +2289,9 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
     background: 0x631b13,
     exposure: 1.08,
     grade: { sat: 1.05, tint: [1.06, 0.96, 0.92] },
-    spawnPlayer: { x: 0, z: -240, heading: 0 },
-    spawnA: () => ({ x: 0, z: -240, heading: 0 }),
-    spawnB: () => ({ x: 0, z: 240, heading: Math.PI }),
+    spawnPlayer: getLondonSpawnSlot('A', 0),
+    spawnA: (idx = 0) => getLondonSpawnSlot('A', idx),
+    spawnB: (idx = 0) => getLondonSpawnSlot('B', idx),
     objectives: [
       { x: 0, z: -120 },
       { x: 0, z: 0 },

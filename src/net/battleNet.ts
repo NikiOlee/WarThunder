@@ -10,6 +10,7 @@ import type {
   TankNetState,
 } from './types';
 import type { NetHooks } from '../game/netplay';
+import { t } from '../game/i18n';
 
 interface EngineNetApi {
   startMatch(cfg: {
@@ -140,10 +141,10 @@ export class NetBattleController {
     this.leave(true);
     this.matchId = matchId;
     this.localUid = localUid;
-    this.setStatus('signaling', 'Подключение к матчу…');
+    this.setStatus('signaling', t('netErrConnectingMatch'));
     this.unsubMatch = subscribeMatch(matchId, (match) => {
       if (!match) {
-        this.setStatus('failed', 'Матч больше не существует.');
+        this.setStatus('failed', t('netErrMatchGone'));
         return;
       }
       const first = !this.match;
@@ -168,13 +169,13 @@ export class NetBattleController {
       for (const p of others) {
         const peer = new HostPeer(match.id, this.localUid, p.uid, this.peerCallbacks(p.uid));
         this.peers.set(p.uid, peer);
-        void peer.connect().catch(() => this.dropPeer(p.uid, 'Не удалось отправить offer'));
+        void peer.connect().catch(() => this.dropPeer(p.uid, t('netErrOfferFailed')));
       }
     } else {
       const host = match.hostUid;
       const peer = new ClientPeer(match.id, this.localUid, host, this.peerCallbacks(host));
       this.peers.set(host, peer);
-      void peer.connect().catch(() => this.dropPeer(host, 'Не удалось подключиться к хосту'));
+      void peer.connect().catch(() => this.dropPeer(host, t('netErrHostConnectFailed')));
     }
   }
 
@@ -194,7 +195,7 @@ export class NetBattleController {
     this.emit();
     peer?.send({ t: 'hello', uid: this.localUid, nickname: '', tankId: '' });
     if (this.isHost) this.maybeHostStart();
-    else this.setStatus('waiting', 'Соединение установлено, ждём старта…');
+    else this.setStatus('waiting', t('netErrPeerConnectedWaiting'));
   }
 
   private onPeerClose(uid: string): void {
@@ -206,6 +207,8 @@ export class NetBattleController {
       this.maybeHostStart();
     } else if (this.isHost && this.started) {
       engine()?.removePlayer(uid);
+    } else if (!this.isHost && this.started && !this.ended) {
+      this.setStatus('failed', t('netErrHostLost'));
     }
   }
 
@@ -216,7 +219,7 @@ export class NetBattleController {
     this.connected.delete(uid);
     if (this.isHost && !this.started) {
       this.activePlayers = this.activePlayers.filter((p) => p.uid !== uid);
-      this.message = `Игрок отключился: ${reason}`;
+      this.message = t('netErrPlayerDisconnected', { reason });
       this.emit();
       this.maybeHostStart();
     } else if (!this.isHost) {
@@ -252,7 +255,7 @@ export class NetBattleController {
       players,
     };
     this.broadcast(startMsg);
-    this.setStatus('starting', 'Бой начинается…');
+    this.setStatus('starting', t('netStatusStarting'));
     void setMatchStatus(this.match.id, 'live');
     this.startTimer = setTimeout(() => {
       this.beginEngine(players, mapId);
@@ -263,7 +266,7 @@ export class NetBattleController {
   private beginEngine(players: NetPlayerInfo[], mapId: string): void {
     const api = engine();
     if (!api) {
-      this.setStatus('failed', 'Движок игры не готов.');
+      this.setStatus('failed', t('netErrEngineNotReady'));
       return;
     }
     api.startMatch({
@@ -334,7 +337,7 @@ export class NetBattleController {
         if (this.isHost || this.started) break;
         this.started = true;
         this.activePlayers = msg.players;
-        this.setStatus('starting', 'Бой начинается…');
+        this.setStatus('starting', t('netStatusStarting'));
         this.startTimer = setTimeout(() => {
           this.beginEngine(msg.players, msg.mapId);
           this.startClientLoop();
@@ -371,7 +374,7 @@ export class NetBattleController {
           this.ended = true;
           this.winner = msg.winner;
           api.endMatch(msg.winner);
-          this.setStatus('ended', 'Матч завершён.');
+          this.setStatus('ended', t('netStatusEnded'));
         }
         break;
       }
@@ -393,7 +396,7 @@ export class NetBattleController {
           this.winner = msg.winner;
           api?.setTeamScores(msg.scores[0], msg.scores[1]);
           api?.endMatch(msg.winner);
-          this.setStatus('ended', 'Матч завершён.');
+          this.setStatus('ended', t('netStatusEnded'));
         }
         break;
       case 'ping':
@@ -480,7 +483,7 @@ export class NetBattleController {
     const scores = engine()?.getScores() || [0, 0];
     this.broadcast({ t: 'match-end', winner, scores: [scores[0], scores[1]] });
     if (this.matchId) void setMatchStatus(this.matchId, 'ended');
-    this.setStatus('ended', 'Матч завершён.');
+    this.setStatus('ended', t('netStatusEnded'));
   }
 
   private sendTo(uid: string, msg: NetMessage): void {

@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { DEFAULTS, setSetting, settings } from '../game/settings';
 import {
   computeLevelFromXp,
   computeMatchReward,
@@ -46,7 +47,7 @@ describe('Account validation, progression & error mapping', () => {
     assert.equal(validatePassword('12345').ok, false);
   });
 
-  it('computes player level and match rewards accurately', () => {
+  it('computes player level and match rewards accurately (including XP-only online modes)', () => {
     assert.equal(computeLevelFromXp(0), 1);
     assert.equal(computeLevelFromXp(249), 1);
     assert.equal(computeLevelFromXp(250), 2);
@@ -59,12 +60,52 @@ describe('Account validation, progression & error mapping', () => {
     const train = computeMatchReward({ modeId: 'training', won: true, playerKills: 30 });
     assert.equal(train.silverEarned, 0);
     assert.equal(train.xpEarned, 0);
+
+    const netPvpWin = computeMatchReward({ modeId: 'netpvp', won: true, playerKills: 6 });
+    assert.equal(netPvpWin.silverEarned, 0);
+    assert.equal(netPvpWin.xpEarned, 6 * 30 + 120);
+
+    const netCoopLoss = computeMatchReward({ modeId: 'netcoop', won: false, playerKills: 5 });
+    assert.equal(netCoopLoss.silverEarned, 0);
+    assert.equal(netCoopLoss.xpEarned, 5 * 30 + 25);
   });
 
-  it('maps Firebase error codes to clear localized Russian messages', () => {
-    assert.match(mapFirebaseErrorMessage({ code: 'auth/invalid-credential' }), /Неверная электронная почта или пароль/);
-    assert.match(mapFirebaseErrorMessage({ code: 'auth/email-already-in-use' }), /уже зарегистрирована/);
-    assert.match(mapFirebaseErrorMessage({ code: 'auth/operation-not-allowed' }), /Firebase Console/);
-    assert.match(mapFirebaseErrorMessage({ code: 'permission-denied' }), /правил безопасности/);
+  it('maps Firebase error codes to localized messages across ru, sr, and en', () => {
+    const prevLang = settings.language;
+    const prevChosen = settings.languageChosen;
+    try {
+      setSetting('language', 'ru');
+      assert.match(mapFirebaseErrorMessage({ code: 'auth/invalid-credential' }), /Неверная электронная почта или пароль/);
+      assert.match(mapFirebaseErrorMessage({ code: 'auth/email-already-in-use' }), /уже зарегистрирована/);
+      assert.match(mapFirebaseErrorMessage({ code: 'auth/operation-not-allowed' }), /Firebase Console/);
+      assert.match(mapFirebaseErrorMessage({ code: 'permission-denied' }), /правил безопасности/);
+
+      setSetting('language', 'sr');
+      assert.match(mapFirebaseErrorMessage({ code: 'auth/invalid-credential' }), /Neispravna elektronska pošta ili lozinka/);
+      assert.match(
+        validateRegistrationInput({
+          nickname: 'Player_01',
+          email: 'player@example.com',
+          password: 'password123',
+          confirmPassword: 'password456',
+        }).error || '',
+        /Lozinke se ne podudaraju/,
+      );
+
+      setSetting('language', 'en');
+      assert.match(mapFirebaseErrorMessage({ code: 'auth/invalid-credential' }), /Invalid email or password/);
+      assert.match(
+        validateRegistrationInput({
+          nickname: 'Player_01',
+          email: 'player@example.com',
+          password: 'password123',
+          confirmPassword: 'password456',
+        }).error || '',
+        /Passwords do not match/,
+      );
+    } finally {
+      setSetting('language', prevLang ?? DEFAULTS.language);
+      setSetting('languageChosen', prevChosen ?? DEFAULTS.languageChosen);
+    }
   });
 });

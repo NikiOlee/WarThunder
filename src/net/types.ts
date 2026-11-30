@@ -17,11 +17,6 @@ export const NET_TARGET_KILLS: Record<NetMode, number> = {
   coop: 30,
 };
 
-export const NET_MODE_LABEL: Record<NetMode, string> = {
-  pvp: 'PvP · игроки против игроков',
-  coop: 'Кооп · вместе против ботов',
-};
-
 export interface NetPlayerInfo {
   uid: string;
   nickname: string;

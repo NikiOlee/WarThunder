@@ -614,6 +614,7 @@ interface Projectile {
   snapped?: boolean;
   hadTankImpact?: boolean;
   suppressMissVoice?: boolean;
+  visualOnly?: boolean;
   reflected?: boolean;
   reflectCarry?: {
     target: Tank;
@@ -1191,6 +1192,26 @@ export class BallisticsSystem {
       }
     };
 
+    if (p.visualOnly) {
+      if (isMg) {
+        flash(0.75);
+        sparks(4, 11);
+        audio.play('mgHit', pt, 0.75);
+      } else if (r.result === 'ricochet') {
+        flash(1.6);
+        sparks(10, 20);
+        audio.play('ricochet', pt);
+      } else if (r.result === 'nopen') {
+        flash(2.2);
+        smoke(6);
+        audio.play('nopen', pt);
+      } else {
+        this._impact(p, { point: pt, normal: hit.normal, kind: 'tank', obstacle: null }, true);
+        audio.play(r.result === 'fuel' ? 'fuelExplosion' : 'hitpen', pt);
+      }
+      return r.result;
+    }
+
     if (isMg) {
       flash(0.75);
       sparks(4, 11);
@@ -1358,6 +1379,7 @@ export class BallisticsSystem {
     fixedDamage,
     ignoreAps,
     suppressMissVoice = false,
+    visualOnly = false,
     owner = null,
   }: {
     pos: THREE.Vector3;
@@ -1373,6 +1395,7 @@ export class BallisticsSystem {
     fixedDamage?: number;
     ignoreAps?: boolean;
     suppressMissVoice?: boolean;
+    visualOnly?: boolean;
     owner?: Tank | null;
   }): void {
     const isMg = type === 'MG';
@@ -1429,6 +1452,7 @@ export class BallisticsSystem {
       dist: 0,
       acc: 0,
       suppressMissVoice,
+      visualOnly,
       group,
       trail,
       trailPos: tp,
@@ -1465,6 +1489,7 @@ export class BallisticsSystem {
     targetPoint,
     splashRadius = 10,
     damage = 500,
+    visualOnly = false,
     owner = null,
   }: {
     pos: THREE.Vector3;
@@ -1473,6 +1498,7 @@ export class BallisticsSystem {
     targetPoint: THREE.Vector3;
     splashRadius?: number;
     damage?: number;
+    visualOnly?: boolean;
     owner?: Tank | null;
   }): void {
     const dest = target && target.alive
@@ -1522,6 +1548,7 @@ export class BallisticsSystem {
       age: 0,
       dist: 0,
       acc: 0,
+      visualOnly,
       group,
       trail,
       trailPos: tp,
@@ -1603,6 +1630,8 @@ export class BallisticsSystem {
     this.light.position.set(pt.x, pt.y + 2.5, pt.z);
     this.lightT = 1.8;
 
+    if (p.visualOnly) return;
+
     let hitAnyTank = !!directHitTank;
     // Enemy-only AoE splash (allied tanks strictly receive 0 damage)
     for (const t of this.targets) {
@@ -1675,6 +1704,7 @@ export class BallisticsSystem {
     damage = 150,
     splashDamage = 40,
     splashRadius = 5,
+    visualOnly = false,
     owner = null,
   }: {
     pos: THREE.Vector3;
@@ -1683,6 +1713,7 @@ export class BallisticsSystem {
     damage?: number;
     splashDamage?: number;
     splashRadius?: number;
+    visualOnly?: boolean;
     owner?: Tank | null;
   }): void {
     const group = new THREE.Group();
@@ -1750,6 +1781,7 @@ export class BallisticsSystem {
       age: 0,
       dist: 0,
       acc: 0,
+      visualOnly,
       group,
       trail,
       trailPos: tp,
@@ -1827,6 +1859,8 @@ export class BallisticsSystem {
     audio.play('ampHit', pt, 1.1, !!(owner && owner.isPlayer));
     this.light.position.set(pt.x, pt.y + 2.0, pt.z);
     this.lightT = 1.5;
+
+    if (p.visualOnly) return;
 
     let primaryTank = directHitTank;
     if (!primaryTank) {
@@ -2106,7 +2140,7 @@ export class BallisticsSystem {
     this.light.position.copy(pt).addScaledVector(n, 2.5);
     this.lightT = 1;
 
-    if (!silent && (hit.kind === 'ground' || hit.kind === 'obstacle')) {
+    if (!silent && !p.visualOnly && (hit.kind === 'ground' || hit.kind === 'obstacle')) {
       const info: ImpactEvent = {
         point: pt.clone(),
         normal: n.clone(),
@@ -2237,14 +2271,14 @@ export class BallisticsSystem {
           drag: 1.8,
         });
 
-        if (this._checkAfghanitIntercept(p.prev, p.pos, p.owner)) {
+        if (!p.visualOnly && this._checkAfghanitIntercept(p.prev, p.pos, p.owner)) {
           this._remove(i);
           continue;
         }
 
         const th = this._targetHit(p, p.prev, p.pos);
         if (th && th.kind === 'tank') {
-          if (isTrophyReflectActive(th.tank.abilityState, th.tank.spec.ability)) {
+          if (!p.visualOnly && isTrophyReflectActive(th.tank.abilityState, th.tank.spec.ability)) {
             this._emitTrophyReflectFx(th.point);
             audio.play('trophyReflect', th.point, 1.0, th.tank.isPlayer);
             for (const fn of this.shieldListeners) {
@@ -2347,14 +2381,14 @@ export class BallisticsSystem {
           a: 0.75,
         });
 
-        if (this._checkAfghanitIntercept(p.prev, p.pos, p.owner)) {
+        if (!p.visualOnly && this._checkAfghanitIntercept(p.prev, p.pos, p.owner)) {
           this._remove(i);
           continue;
         }
 
         const th = this._targetHit(p, p.prev, p.pos);
         if (th && th.kind === 'tank') {
-          if (isTrophyReflectActive(th.tank.abilityState, th.tank.spec.ability)) {
+          if (!p.visualOnly && isTrophyReflectActive(th.tank.abilityState, th.tank.spec.ability)) {
             this._emitTrophyReflectFx(th.point);
             audio.play('trophyReflect', th.point, 1.0, th.tank.isPlayer);
             for (const fn of this.shieldListeners) {
@@ -2375,7 +2409,7 @@ export class BallisticsSystem {
             amp.target.root.position.z - p.pos.z,
           );
           if (distToTarget <= 2.6) {
-            if (isTrophyReflectActive(amp.target.abilityState, amp.target.spec.ability)) {
+            if (!p.visualOnly && isTrophyReflectActive(amp.target.abilityState, amp.target.spec.ability)) {
               const pt = p.pos.clone();
               this._emitTrophyReflectFx(pt);
               audio.play('trophyReflect', pt, 1.0, amp.target.isPlayer);
@@ -2447,7 +2481,7 @@ export class BallisticsSystem {
         const worldDistSq = worldHit ? p.prev.distanceToSquared(worldHit.point) : Infinity;
 
         // 1. Т-14 «Армата» Active Afghanit Shield intercepts ALL enemy non-MG rounds/missiles (including DM63 & reflected bolts)
-        if (p.shell.type !== 'MG' && this._checkAfghanitIntercept(p.prev, p.pos, p.owner, worldDistSq)) {
+        if (!p.visualOnly && p.shell.type !== 'MG' && this._checkAfghanitIntercept(p.prev, p.pos, p.owner, worldDistSq)) {
           apsIntercepted = true;
           break;
         }
@@ -2485,7 +2519,7 @@ export class BallisticsSystem {
         }
 
         // 3. Merkava Mk.4 Passive Trophy APS
-        if (p.shell.type !== 'MG' && !p.shell.ignoreAps) {
+        if (!p.visualOnly && p.shell.type !== 'MG' && !p.shell.ignoreAps) {
           for (const t of this.targets) {
             if (!t.spec.aps || !t.apsState) continue;
             const res = canInterceptProjectile({
@@ -2531,7 +2565,7 @@ export class BallisticsSystem {
         const th = this._targetHit(p, p.prev, p.pos);
         if (th && (!hit || th.t < hit.t)) hit = th;
 
-        if (hit && hit.kind === 'tank' && p.shell.type !== 'MG' && !p.reflected && isTrophyReflectActive(hit.tank.abilityState, hit.tank.spec.ability)) {
+        if (!p.visualOnly && hit && hit.kind === 'tank' && p.shell.type !== 'MG' && !p.reflected && isTrophyReflectActive(hit.tank.abilityState, hit.tank.spec.ability)) {
           this._emitTrophyReflectFx(hit.point);
           audio.play('trophyReflect', hit.point, 1.0, hit.tank.isPlayer);
           for (const fn of this.shieldListeners) {
@@ -2571,7 +2605,7 @@ export class BallisticsSystem {
       }
       if (hit) {
         this._impact(p, hit);
-        if (p.shell.type !== 'MG' && (hit.kind === 'ground' || hit.kind === 'obstacle')) {
+        if (!p.visualOnly && p.shell.type !== 'MG' && (hit.kind === 'ground' || hit.kind === 'obstacle')) {
           const missEv: MissEvent = {
             owner: p.owner,
             point: hit.point.clone(),
@@ -2601,21 +2635,23 @@ export class BallisticsSystem {
             a: 0.35,
             drag: 1.5,
           });
-          const missEv: MissEvent = {
-            owner: p.owner,
-            point: p.pos.clone(),
-            kind: 'range',
-            isMg: false,
-            hadTankImpact: !!p.hadTankImpact,
-            suppressMissVoice: !!p.suppressMissVoice,
-          };
-          for (const fn of this.missListeners) fn(missEv);
+          if (!p.visualOnly) {
+            const missEv: MissEvent = {
+              owner: p.owner,
+              point: p.pos.clone(),
+              kind: 'range',
+              isMg: false,
+              hadTankImpact: !!p.hadTankImpact,
+              suppressMissVoice: !!p.suppressMissVoice,
+            };
+            for (const fn of this.missListeners) fn(missEv);
+          }
         }
         this._remove(i);
         continue;
       }
       if (p.age > MAX_AGE || Math.abs(p.pos.x) > lim || Math.abs(p.pos.z) > lim || p.pos.y < -80) {
-        if (p.shell.type !== 'MG') {
+        if (!p.visualOnly && p.shell.type !== 'MG') {
           const missEv: MissEvent = {
             owner: p.owner,
             point: p.pos.clone(),

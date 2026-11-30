@@ -1,5 +1,6 @@
 import type { GameWorld } from './world';
 import type { Tank } from './tank';
+import { t } from './i18n';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -136,7 +137,7 @@ export class Minimap {
       const t = tanks[i];
       if (!t.alive || t.isPlayer || t.isBoss) continue;
       const p = worldToMinimap(t.root.position.x, t.root.position.z, this.limit, S);
-      g.fillStyle = t.team === 'A' ? '#8fe36a' : '#ff6a4a';
+      g.fillStyle = t.team === player.team ? '#8fe36a' : '#ff6a4a';
       g.strokeStyle = '#0b0e09';
       g.lineWidth = 1.2;
       g.beginPath();
@@ -147,9 +148,9 @@ export class Minimap {
 
     // Boss Maus marker: prominent crimson/amber diamond + label
     for (let i = 0; i < tanks.length; i++) {
-      const t = tanks[i];
-      if (!t.alive || !t.isBoss) continue;
-      const p = worldToMinimap(t.root.position.x, t.root.position.z, this.limit, S);
+      const unit = tanks[i];
+      if (!unit.alive || !unit.isBoss) continue;
+      const p = worldToMinimap(unit.root.position.x, unit.root.position.z, this.limit, S);
       g.save();
       g.translate(p.x, p.y);
       g.fillStyle = '#ff3b2f';
@@ -166,7 +167,7 @@ export class Minimap {
       g.font = 'bold 9px Consolas, monospace';
       g.textAlign = 'center';
       g.fillStyle = '#ffd27a';
-      g.fillText('МАУС', 0, -9);
+      g.fillText(t('hudBossName'), 0, -9);
       g.restore();
     }
 

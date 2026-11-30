@@ -1591,10 +1591,10 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
 
   const crashFireTex = softSprite(255, 118, 28);
   const crashSmokeTex = softSprite(28, 24, 24);
-  for (let i = 0; i < AIR_RAID_CONFIG.totalAircraft; i++) {
+  function appendRaidBomberActor(i: number): void {
     const variant = i % 2 === 0 ? 'he111' : 'ju88';
     const built = createLuftwaffeBomberMesh(variant, crossMat, camoTopMat, bellyMat, glassMat, propMat);
-    built.group.scale.setScalar(i < 2 ? 1.25 : 1.15);
+    built.group.scale.setScalar((i % AIR_RAID_CONFIG.totalAircraft) < 2 ? 1.25 : 1.15);
     built.group.visible = false;
     built.group.rotation.order = 'YXZ';
     root.add(built.group);
@@ -1633,6 +1633,9 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
       fireGlow,
       smokeTrail,
     });
+  }
+  for (let i = 0; i < AIR_RAID_CONFIG.totalAircraft; i++) {
+    appendRaidBomberActor(i);
   }
 
   // Ground AA Batteries (ПВО): 6 sandbagged gun emplacements + pooled tracer streaks + sky flak bursts
@@ -1763,6 +1766,9 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
     active: boolean,
     retreating: boolean,
   ): void {
+    while (raidBombers.length < aircraft.length) {
+      appendRaidBomberActor(raidBombers.length);
+    }
     if (retreating) {
       retreatOffset += dt * 80;
     } else {
@@ -1930,7 +1936,7 @@ export function createLondonWorld(scene: THREE.Scene): LondonWorld {
   }
 
   // Pooled Bomb / Rocket / Crash Zone + Yellow/Red-Orange Ground Warning Circle Visuals (zero runtime allocations)
-  const MAX_VISUAL_BOMBS = 14;
+  const MAX_VISUAL_BOMBS = 36;
   interface BombVisualSlot {
     ringOuter: THREE.Mesh;
     fillDisc: THREE.Mesh;

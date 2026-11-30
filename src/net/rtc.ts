@@ -99,7 +99,8 @@ class ChannelSet {
       msg.t === 'hit' ||
       msg.t === 'assist' ||
       msg.t === 'respawn' ||
-      msg.t === 'impact';
+      msg.t === 'impact' ||
+      msg.t === 'raid-ev';
     const ch = reliable ? this.events : this.state;
     if (!ch || ch.readyState !== 'open') return false;
     try {

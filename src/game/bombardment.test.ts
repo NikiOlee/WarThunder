@@ -11,6 +11,7 @@ import {
   MAX_BOMB_RADIUS_M,
   TANK_HIT_MARGIN_M,
   createAirRaidConfig,
+  createAirRaidConfigForPlayers,
   createAirRaidState,
   createBombStrike,
   isBombardmentMode,
@@ -425,4 +426,99 @@ test('AA defense shoots down all 5 area bombers first and the 2 primary bombers 
   }
   assert.equal(selectNextAaTarget(raid.aircraft, rng), null);
 });
+
+test('Multi-player London air raid spawns 7 * N planes targeting all players and downs area bombers first', () => {
+  let seed = 101;
+  const rng = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (const playerCount of [1, 2, 3, 4]) {
+    const cfg = createAirRaidConfigForPlayers(playerCount);
+    assert.equal(cfg.totalAircraft, 7 * playerCount);
+    assert.equal(cfg.areaAircraftCount, 5 * playerCount);
+    assert.equal(cfg.aaKillTimesSec.length, 7 * playerCount);
+  }
+
+  const players = [
+    { x: -160, z: -120, heading: 0, speed: 0, alive: true },
+    { x: 160, z: 120, heading: Math.PI, speed: 0, alive: true },
+    { x: -150, z: 140, heading: 0, speed: 0, alive: true },
+  ];
+  const cfg3 = createAirRaidConfigForPlayers(players.length);
+  const raid = createAirRaidState();
+  const strikes: BombStrike[] = [];
+
+  for (let i = 0; i < 27; i++) {
+    stepAirRaid(raid, strikes, {
+      dt: 0.1,
+      playerX: players[0].x,
+      playerZ: players[0].z,
+      playerHeading: players[0].heading,
+      playerSpeed: players[0].speed,
+      playerAlive: players[0].alive,
+      targets: players,
+      worldLimit: 480,
+      heightAt: () => 0,
+      config: cfg3,
+      rng,
+    });
+  }
+
+  assert.equal(raid.aircraft.length, 21);
+  assert.equal(raid.aircraft.filter((p) => p.role === 'exact').length, 3);
+  assert.equal(raid.aircraft.filter((p) => p.role === 'predictive').length, 3);
+  assert.equal(raid.aircraft.filter((p) => p.role === 'area').length, 15);
+
+  const exactTargets = raid.aircraft.filter((p) => p.role === 'exact').map((p) => [p.targetX, p.targetZ]);
+  assert.deepEqual(exactTargets, [
+    [-160, -120],
+    [160, 120],
+    [-150, 140],
+  ]);
+
+  // If player 1 dies, player 1's exact hunter redirects to an alive player
+  players[1].alive = false;
+  stepAirRaid(raid, strikes, {
+    dt: 0.1,
+    playerX: players[0].x,
+    playerZ: players[0].z,
+    playerHeading: players[0].heading,
+    playerSpeed: players[0].speed,
+    playerAlive: players[0].alive,
+    targets: players,
+    worldLimit: 480,
+    heightAt: () => 0,
+    config: cfg3,
+    rng,
+  });
+  const hunter1 = raid.aircraft.find((p) => p.role === 'exact' && p.targetIndex === 1)!;
+  assert.ok(hunter1);
+  assert.notDeepEqual([hunter1.targetX, hunter1.targetZ], [160, 120]);
+
+  // Simulate full 300s phase: all 15 area bombers shot down before the 6 primary hunters
+  const downedOrder: string[] = [];
+  for (let tick = 0; tick < 3050; tick++) {
+    const ev = stepAirRaid(raid, strikes, {
+      dt: 0.1,
+      playerX: players[0].x,
+      playerZ: players[0].z,
+      playerHeading: players[0].heading,
+      playerSpeed: players[0].speed,
+      playerAlive: players[0].alive,
+      targets: players,
+      worldLimit: 480,
+      heightAt: () => 0,
+      config: cfg3,
+      rng,
+    });
+    for (const s of ev.shotDownAircraft) downedOrder.push(s.role);
+    stepBombStrikes(strikes, 0.1, players[0].x, players[0].z, true);
+  }
+  assert.equal(downedOrder.length, 21);
+  assert.ok(downedOrder.slice(0, 15).every((r) => r === 'area'));
+  assert.ok(downedOrder.slice(15).every((r) => r === 'exact' || r === 'predictive'));
+});
+
 

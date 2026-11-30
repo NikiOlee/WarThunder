@@ -798,7 +798,9 @@ export function MultiplayerOverlay() {
                     )}
 
                     <div className="net-hint">
-                      {t('netPartyHint', { max: NET_MAX_PLAYERS[party.mode] })}
+                      {party.mapId === 'london'
+                        ? t(party.mode === 'coop' ? 'netLondonCoopHint' : 'netLondonPvpHint')
+                        : t('netPartyHint', { max: NET_MAX_PLAYERS[party.mode] })}
                     </div>
 
                     {party.status === 'lobby' && (
@@ -850,6 +852,11 @@ export function MultiplayerOverlay() {
                         </select>
                       </label>
                     </div>
+                    {mapId === 'london' && (
+                      <div className="net-hint">
+                        {t(mode === 'coop' ? 'netLondonCoopHint' : 'netLondonPvpHint')}
+                      </div>
+                    )}
                     <button
                       type="button"
                       className="net-btn wide"

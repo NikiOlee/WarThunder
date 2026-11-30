@@ -1,11 +1,13 @@
 import { ClientPeer, HostPeer } from './rtc';
 import { leaveMatchCleanup, setMatchStatus, subscribeMatch } from './social';
 import type {
+  AirRaidNetSnapshot,
   MatchDoc,
   NetMessage,
   NetMode,
   NetPlayerInfo,
   NetTeam,
+  RaidNetEvent,
   ShotNetData,
   TankNetState,
 } from './types';
@@ -52,6 +54,9 @@ interface EngineNetApi {
     alive: boolean;
   }>;
   getScores(): [number, number];
+  getAirRaidSnapshot?(): AirRaidNetSnapshot | null;
+  applyAirRaidSnapshot?(raid: AirRaidNetSnapshot): void;
+  showRaidEvent?(ev: RaidNetEvent): void;
   isActive(): boolean;
   isHost(): boolean;
 }
@@ -298,6 +303,7 @@ export class NetBattleController {
       if (st) players.push(st);
     }
     const [a, b] = api.getScores();
+    const raid = api.getAirRaidSnapshot?.() ?? undefined;
     this.broadcast({
       t: 'snapshot',
       seq: ++this.seq,
@@ -307,6 +313,7 @@ export class NetBattleController {
       scores: [a, b],
       ended: this.ended,
       winner: this.winner,
+      ...(raid ? { raid } : {}),
     });
   }
 
@@ -370,6 +377,7 @@ export class NetBattleController {
         }
         for (const b of msg.bots) api.applyBotState(b.index, b);
         api.setTeamScores(msg.scores[0], msg.scores[1]);
+        if (msg.raid) api.applyAirRaidSnapshot?.(msg.raid);
         if (msg.ended && msg.winner && !this.ended) {
           this.ended = true;
           this.winner = msg.winner;
@@ -378,6 +386,9 @@ export class NetBattleController {
         }
         break;
       }
+      case 'raid-ev':
+        if (!this.isHost) api?.showRaidEvent?.(msg.ev);
+        break;
       case 'hit': {
         if (this.isHost || !api) break;
         if (msg.uid === this.localUid) api.showHit(true, msg.result, msg.damage, msg.destroyed);
@@ -472,6 +483,10 @@ export class NetBattleController {
     if (this.isHost) this.sendTo(uid, { t: 'assist', uid });
   }
 
+  handleNetRaidEvent(ev: RaidNetEvent): void {
+    if (this.isHost) this.broadcast({ t: 'raid-ev', ev });
+  }
+
   handleLocalRespawn(): void {
     if (this.localState) this.handleLocalState({ ...this.localState, respawn: true });
   }
@@ -548,5 +563,6 @@ export function createNetHooks(): NetHooks {
     onMatchEnd: (winner) => controller.handleMatchEnd(winner),
     onNetHit: (e) => controller.handleNetHit(e),
     onNetAssist: (uid) => controller.handleNetAssist(uid),
+    onNetRaidEvent: (ev) => controller.handleNetRaidEvent(ev),
   };
 }

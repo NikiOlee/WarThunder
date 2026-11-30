@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Tank } from './tank';
 import type { GameWorld } from './world';
-import type { NetTeam, ShotNetData, TankNetState } from '../net/types';
+import type { NetTeam, RaidNetEvent, ShotNetData, TankNetState } from '../net/types';
 
 export interface NetHooks {
   /** Called every rendered frame with the local player's authoritative state. */
@@ -24,6 +24,8 @@ export interface NetHooks {
     damage: number;
     destroyed: boolean;
   }): void;
+  /** Host only: air raid phase event (start, AA shootdown, detonation) for London online. */
+  onNetRaidEvent?(ev: RaidNetEvent): void;
 }
 
 export interface RemoteTankSpawn {

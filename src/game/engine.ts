@@ -5,16 +5,20 @@ import { createLondonWorld, type LondonWorld } from './london';
 import {
   AIR_RAID_CONFIG,
   BOMBARDMENT_DURATION_SEC,
+  createAirRaidConfigForPlayers,
   createAirRaidState,
   isBombardmentMode,
   isLondonMap,
+  isTankCaughtInBomb,
   resolveMapAndModeOnMapChange,
   resolveMapAndModeOnModeChange,
   stepAirRaid,
   stepBombStrikes,
   stepCutscene,
   type AirRaidState,
+  type AirRaidTarget,
   type BombStrike,
+  type RaidAircraft,
 } from './bombardment';
 import { Tank } from './tank';
 import { BallisticsSystem, G, DRAG_K, SUBSTEP } from './ballistics';
@@ -45,7 +49,15 @@ import {
   shotFromNetData,
   type NetHooks,
 } from './netplay';
-import type { NetMode, NetStartConfig, NetTeam, ShotNetData, TankNetState } from '../net/types';
+import type {
+  AirRaidNetSnapshot,
+  NetMode,
+  NetStartConfig,
+  NetTeam,
+  RaidNetEvent,
+  ShotNetData,
+  TankNetState,
+} from '../net/types';
 import { addSilver, computeKillReward, getSilver } from './economy';
 import {
   DEFAULT_MODE_ID,
@@ -286,7 +298,57 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   let netRespawnRequested = false;
   let netPrevOfflineMode: string = DEFAULT_MODE_ID;
   let netLocalSlot = 0;
+  let netPlayerOrder: string[] = [];
   const remoteRigs = new Map<string, RemoteTankRig>();
+
+  function isLondonCoopOnline(): boolean {
+    return netActive && netMode === 'coop' && isLondonMap(currentMap);
+  }
+
+  function isAirRaidModeActive(): boolean {
+    return isLondonWorld(world) && (isBombardmentMode(currentModeId) || netActive);
+  }
+
+  function isSurvivalModeActive(modeDef: GameModeDef): boolean {
+    return !!(modeDef.survivalSeconds && modeDef.survivalSeconds > 0) || isLondonCoopOnline();
+  }
+
+  function getSurvivalDurationSec(modeDef: GameModeDef): number {
+    return isLondonCoopOnline() ? AIR_RAID_CONFIG.phaseDurationSec : (modeDef.survivalSeconds ?? 0);
+  }
+
+  function canRespawnInMode(modeDef: GameModeDef): boolean {
+    return isLondonCoopOnline() ? false : modeDef.respawns;
+  }
+
+  function canSpectateInMode(modeDef: GameModeDef): boolean {
+    return isLondonCoopOnline() ? true : modeDef.spectatorOnDeath;
+  }
+
+  function getAirRaidOrderedTanks(): Tank[] {
+    if (!netActive) return [tank];
+    const ordered: Tank[] = [];
+    const seen = new Set<Tank>();
+    for (let i = 0; i < netPlayerOrder.length; i++) {
+      const uid = netPlayerOrder[i];
+      const tk = uid === netLocalUid ? tank : remoteRigs.get(uid)?.tank;
+      if (tk && !seen.has(tk)) {
+        seen.add(tk);
+        ordered.push(tk);
+      }
+    }
+    if (!seen.has(tank)) {
+      seen.add(tank);
+      ordered.push(tank);
+    }
+    for (const rig of remoteRigs.values()) {
+      if (!seen.has(rig.tank)) {
+        seen.add(rig.tank);
+        ordered.push(rig.tank);
+      }
+    }
+    return ordered;
+  }
 
   function rebuildTankLists() {
     allTanksList.length = 0;
@@ -327,9 +389,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     let wantAllies = Math.max(0, modeDef.teamSize - 1);
     let wantEnemies = modeDef.boss ? 0 : Math.max(0, modeDef.enemyCount ?? modeDef.teamSize);
     if (netActive) {
-      // Online matches fill teams with real players; only coop uses AI enemies.
+      // Online matches fill teams with real players; only non-London coop uses AI bots.
       wantAllies = 0;
-      wantEnemies = netMode === 'coop' ? 3 : 0;
+      wantEnemies = netMode === 'coop' && !isLondonMap(currentMap) ? 3 : 0;
     }
 
     const removeExtra = (team: 'A' | 'B', keep: number) => {
@@ -827,12 +889,17 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   function updateModeScoreHud() {
     const activeMode = getModeDef(currentModeId);
     const isBomb = isBombardmentMode(activeMode.id);
-    const aliveStr = isBomb ? t('aliveSolo') : countAlive(teamATanks) + ' v ' + countAlive(teamBTanks);
+    const isCoopLondon = isLondonCoopOnline();
+    const aliveStr = isBomb
+      ? t('aliveSolo')
+      : isCoopLondon
+        ? String(countAlive(teamATanks))
+        : countAlive(teamATanks) + ' v ' + countAlive(teamBTanks);
     $('alive').textContent = aliveStr;
     hudCache.alive = aliveStr;
-    const isSurvival = !!(activeMode.survivalSeconds && activeMode.survivalSeconds > 0);
-    document.body.classList.toggle('bombardment-active', isBomb);
-    $('modeScore').classList.toggle('bombardment-mode', isBomb);
+    const isSurvival = isSurvivalModeActive(activeMode);
+    document.body.classList.toggle('bombardment-active', isBomb || isCoopLondon);
+    $('modeScore').classList.toggle('bombardment-mode', isBomb || isCoopLondon);
     $('modeScoreTeams').classList.toggle('hidden', isSurvival);
     $('modeScoreSurvival').classList.toggle('hidden', !isSurvival);
 
@@ -910,7 +977,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       tank.matchKills = 0;
       tank.matchDeaths = 0;
       tank.matchAssists = 0;
-      survivalRemaining = activeMode.survivalSeconds ?? 0;
+      survivalRemaining = getSurvivalDurationSec(activeMode);
       survivalElapsed = 0;
     }
     $('mv').textContent = String(tank.stats.muzzleVelocity);
@@ -972,7 +1039,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     bombStrikes.length = 0;
     airRaidState = createAirRaidState();
     bombersRetreating = false;
-    if (isFirstRound && isLondonMap(currentMap) && isBombardmentMode(currentModeId)) {
+    if (isFirstRound && !netActive && isLondonMap(currentMap) && isBombardmentMode(currentModeId)) {
       cutsceneActive = true;
       cutsceneElapsed = 0;
       cutsceneBomberSfxPlayed = false;
@@ -2798,7 +2865,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       hudCache.kills = killsTxt;
       el.kills.textContent = killsTxt;
     }
-    const aliveTxt = isBombardmentMode(currentModeId) ? t('aliveSolo') : countAlive(teamATanks) + ' v ' + countAlive(teamBTanks);
+    const aliveTxt = isBombardmentMode(currentModeId)
+      ? t('aliveSolo')
+      : isLondonCoopOnline()
+        ? String(countAlive(teamATanks))
+        : countAlive(teamATanks) + ' v ' + countAlive(teamBTanks);
     if (aliveTxt !== hudCache.alive) {
       hudCache.alive = aliveTxt;
       el.alive.textContent = aliveTxt;
@@ -3100,7 +3171,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     $('sbModeName').textContent = getModeText(activeMode.id).name.toUpperCase();
     if (isBombardmentMode(activeMode.id)) {
       $('sbTeamScore').textContent = t('sbSoloSurvival', { time: formatCountdown(survivalRemaining) });
-    } else if (activeMode.survivalSeconds && activeMode.survivalSeconds > 0) {
+    } else if (isSurvivalModeActive(activeMode)) {
       $('sbTeamScore').textContent = t('sbSurvivalScore', { time: formatCountdown(survivalRemaining), kills });
     } else if (activeMode.roundsToWin > 0) {
       $('sbTeamScore').textContent = t('sbRoundsScore', { round: roundNum, a: myRounds, b: oppRounds, win: activeMode.roundsToWin });
@@ -3229,7 +3300,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
     const activeMode = getModeDef(currentModeId);
     const isRounds = activeMode.roundsToWin > 0;
-    const isSurvival = !!(activeMode.survivalSeconds && activeMode.survivalSeconds > 0);
+    const survivalTotalSec = getSurvivalDurationSec(activeMode);
+    const isSurvival = survivalTotalSec > 0;
     const myTeamScore = isRounds ? (tank.team === 'B' ? teamBRounds : teamARounds) : (tank.team === 'B' ? teamBKills : teamAKills);
     const oppTeamScore = isRounds ? (tank.team === 'B' ? teamARounds : teamBRounds) : (tank.team === 'B' ? teamAKills : teamBKills);
     const won = winner === tank.team;
@@ -3239,9 +3311,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     let scoreLabel = isRounds ? t('meScoreRounds') : t('meScoreTeams');
     let historyScore = `${myTeamScore} : ${oppTeamScore}`;
 
-    if (isSurvival && activeMode.survivalSeconds) {
-      const totalStr = formatCountdown(activeMode.survivalSeconds);
-      const survivedStr = won ? totalStr : formatCountdown(Math.min(activeMode.survivalSeconds, survivalElapsed));
+    if (isSurvival && survivalTotalSec > 0) {
+      const totalStr = formatCountdown(survivalTotalSec);
+      const survivedStr = won ? totalStr : formatCountdown(Math.min(survivalTotalSec, survivalElapsed));
       scoreLabel = t('meScoreSurvival');
       scoreText = won ? `${totalStr} / ${totalStr}` : `${survivedStr} / ${totalStr}`;
       subLabel = won
@@ -3403,7 +3475,14 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       updateModeScoreHud();
       if (scoreboardOpen) renderScoreboard();
 
-      if (activeMode.survivalSeconds && activeMode.survivalSeconds > 0 && target === tank) {
+      if (!netActive && activeMode.survivalSeconds && activeMode.survivalSeconds > 0 && target === tank) {
+        const line = owner ? `${owner.name}  >  ${target.name}${suffix}` : `${target.name}${suffix}`;
+        feed(line, 'ally');
+        finishMatch('B', 0);
+        return;
+      }
+
+      if (isLondonCoopOnline() && netIsHost && target.team === 'A' && countAlive(teamATanks) === 0) {
         const line = owner ? `${owner.name}  >  ${target.name}${suffix}` : `${target.name}${suffix}`;
         feed(line, 'ally');
         finishMatch('B', 0);
@@ -4422,100 +4501,178 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     resolveBossRam();
     resolveEnvironmentImpacts();
 
-    if (isBombardmentMode(activeMode.id) && isLondonWorld(world)) {
-      if (!matchEnded && tank.alive) {
-        const raidEv = stepAirRaid(airRaidState, bombStrikes, {
-          dt,
-          playerX: tank.root.position.x,
-          playerZ: tank.root.position.z,
-          playerHeading: tank.heading,
-          playerSpeed: tank.speed,
-          playerAlive: tank.alive,
-          worldLimit: world.limit,
-          heightAt: world.heightAt,
-          isSpotOpen: world.isSpotOpenForBomb,
-          config: AIR_RAID_CONFIG,
-        });
+    if (isAirRaidModeActive() && isLondonWorld(world)) {
+      if (!netActive || netIsHost) {
+        const orderedTanks = getAirRaidOrderedTanks();
+        const raidTargets: AirRaidTarget[] = orderedTanks.map((tk) => ({
+          x: tk.root.position.x,
+          z: tk.root.position.z,
+          heading: tk.heading,
+          speed: tk.speed,
+          alive: tk.alive,
+        }));
+        const anyTargetAlive = raidTargets.some((tg) => tg.alive);
+        if (!matchEnded && (netActive ? anyTargetAlive : tank.alive)) {
+          const raidCfg = createAirRaidConfigForPlayers(orderedTanks.length);
+          const raidEv = stepAirRaid(airRaidState, bombStrikes, {
+            dt,
+            playerX: tank.root.position.x,
+            playerZ: tank.root.position.z,
+            playerHeading: tank.heading,
+            playerSpeed: tank.speed,
+            playerAlive: tank.alive,
+            targets: raidTargets,
+            worldLimit: world.limit,
+            heightAt: world.heightAt,
+            isSpotOpen: world.isSpotOpenForBomb,
+            config: raidCfg,
+          });
 
-        if (raidEv.raidJustStarted) {
-          audio.play('bomberFlyover', null, 0.65, true);
-        }
-
-        for (let i = 0; i < raidEv.shotDownAircraft.length; i++) {
-          const downed = raidEv.shotDownAircraft[i];
-          const leftInSky = airRaidState.aircraft.filter(
-            (a) => a.state === 'approaching' || a.state === 'egress',
-          ).length;
-          audio.play('airBomb', new THREE.Vector3(downed.x, downed.y, downed.z), 0.55);
-          showMsg(
-            downed.role === 'area'
-              ? t('msgAaShotDownArea', { left: leftInSky })
-              : t('msgAaShotDownPrimary', { left: leftInSky }),
-            '#ffd27a',
-          );
-        }
-
-        for (let i = 0; i < raidEv.crashExplosions.length; i++) {
-          const cr = raidEv.crashExplosions[i];
-          emitAirBombExplosion(cr.x, cr.groundY, cr.z, cr.radius);
-          audio.play('airBomb', new THREE.Vector3(cr.x, cr.groundY + 1, cr.z), 1.0);
-          const distToPlayer = Math.hypot(cr.x - tank.root.position.x, cr.z - tank.root.position.z);
-          if (distToPlayer < 130) {
-            shake = Math.max(shake, clamp(1 - distToPlayer / 130, 0.25, 1.15));
+          if (raidEv.raidJustStarted) {
+            audio.play('bomberFlyover', null, 0.65, true);
+            if (netActive) netHooks.onNetRaidEvent?.({ kind: 'start' });
           }
-          if (cr.hitPlayer && tank.alive) {
-            tank.hp = Math.max(0, tank.hp - cr.damage);
-            if (tank.hp <= 0) {
-              tank.destroy(true);
-              shake = Math.max(shake, 1.5);
-              showMsg(t('msgBomberCrashHit'), '#ff4c2a');
-              world.syncRaidAircraft(airRaidState.aircraft, simTime, dt, true, false);
-              world.syncBombVisuals(bombStrikes, simTime, airRaidState.aircraft);
-              handleTankDestroyed(tank, null, t('suffixPlaneCrash'));
-              render();
-              scheduleNext();
-              return;
+
+          for (let i = 0; i < raidEv.shotDownAircraft.length; i++) {
+            const downed = raidEv.shotDownAircraft[i];
+            const leftInSky = airRaidState.aircraft.filter(
+              (a) => a.state === 'approaching' || a.state === 'egress',
+            ).length;
+            audio.play('airBomb', new THREE.Vector3(downed.x, downed.y, downed.z), 0.55);
+            showMsg(
+              downed.role === 'area'
+                ? t('msgAaShotDownArea', { left: leftInSky })
+                : t('msgAaShotDownPrimary', { left: leftInSky }),
+              '#ffd27a',
+            );
+            if (netActive) {
+              netHooks.onNetRaidEvent?.({
+                kind: 'aa-down',
+                role: downed.role,
+                left: leftInSky,
+                x: downed.x,
+                y: downed.y,
+                z: downed.z,
+              });
             }
-            shake = Math.max(shake, 1.05);
-            showMsg(t('msgBomberCrashHit'), '#ff6a4a');
-            audio.playVoice('weWereHit');
+          }
+
+          const applyAirExplosionHits = (
+            ex: number,
+            egy: number,
+            ez: number,
+            rad: number,
+            dmg: number,
+            isCrash: boolean,
+          ) => {
+            const hitUids: string[] = [];
+            const killedUids: string[] = [];
+            const killedTanks: Tank[] = [];
+            for (let ti = 0; ti < orderedTanks.length; ti++) {
+              const tk = orderedTanks[ti];
+              if (!tk.alive) continue;
+              if (!isTankCaughtInBomb(tk.root.position.x, tk.root.position.z, ex, ez, rad, raidCfg.tankHitMarginM)) {
+                continue;
+              }
+              tk.hp = Math.max(0, tk.hp - dmg);
+              const uid = netUidOfTank(tk);
+              if (uid) hitUids.push(uid);
+              const died = tk.hp <= 0;
+              if (died) {
+                tk.destroy(tk === tank);
+                if (uid) killedUids.push(uid);
+                killedTanks.push(tk);
+              }
+              if (tk === tank) {
+                if (died) {
+                  shake = Math.max(shake, isCrash ? 1.5 : 1.35);
+                  showMsg(t(isCrash ? 'msgBomberCrashHit' : 'msgBombardmentHit'), '#ff4c2a');
+                } else {
+                  shake = Math.max(shake, isCrash ? 1.05 : 0.85);
+                  showMsg(t(isCrash ? 'msgBomberCrashHit' : 'msgBombardmentHit'), '#ff6a4a');
+                  audio.playVoice('weWereHit');
+                }
+              }
+            }
+            if (netActive) {
+              netHooks.onNetRaidEvent?.({
+                kind: 'explode',
+                x: ex,
+                groundY: egy,
+                z: ez,
+                radius: rad,
+                crash: isCrash,
+                hitUids,
+                killedUids,
+              });
+            }
+            const suffix = t(isCrash ? 'suffixPlaneCrash' : 'suffixAirBomb');
+            for (let ki = 0; ki < killedTanks.length; ki++) {
+              handleTankDestroyed(killedTanks[ki], null, suffix);
+            }
+          };
+
+          for (let i = 0; i < raidEv.crashExplosions.length; i++) {
+            const cr = raidEv.crashExplosions[i];
+            emitAirBombExplosion(cr.x, cr.groundY, cr.z, cr.radius);
+            audio.play('airBomb', new THREE.Vector3(cr.x, cr.groundY + 1, cr.z), 1.0);
+            const distToPlayer = Math.hypot(cr.x - tank.root.position.x, cr.z - tank.root.position.z);
+            if (distToPlayer < 130) {
+              shake = Math.max(shake, clamp(1 - distToPlayer / 130, 0.25, 1.15));
+            }
+            applyAirExplosionHits(cr.x, cr.groundY, cr.z, cr.radius, cr.damage, true);
+          }
+
+          for (let i = 0; i < bombStrikes.length; i++) {
+            const s = bombStrikes[i];
+            if (!s.whistlePlayed && s.fuseRemaining <= 1.25) {
+              s.whistlePlayed = true;
+              audio.play('bombWhistle', new THREE.Vector3(s.x, s.groundY + 12, s.z), 0.72);
+            }
+          }
+
+          const detonations = stepBombStrikes(bombStrikes, dt, tank.root.position.x, tank.root.position.z, tank.alive);
+          for (let i = 0; i < detonations.length; i++) {
+            const ev = detonations[i];
+            const s = ev.strike;
+            emitAirBombExplosion(s.x, s.groundY, s.z, s.radius);
+            audio.play('airBomb', new THREE.Vector3(s.x, s.groundY + 1, s.z), 0.95);
+            const distToPlayer = Math.hypot(s.x - tank.root.position.x, s.z - tank.root.position.z);
+            if (distToPlayer < 90) {
+              shake = Math.max(shake, clamp(1 - distToPlayer / 90, 0.15, 0.85));
+            }
+            applyAirExplosionHits(s.x, s.groundY, s.z, s.radius, ev.damage, false);
+          }
+
+          if (matchEnded) {
+            world.syncRaidAircraft(airRaidState.aircraft, simTime, dt, true, bombersRetreating);
+            world.syncBombVisuals(bombStrikes, simTime, airRaidState.aircraft);
+            render();
+            scheduleNext();
+            return;
           }
         }
-
+      } else {
+        for (let i = 0; i < airRaidState.aircraft.length; i++) {
+          const p = airRaidState.aircraft[i];
+          if (p.state === 'approaching' || p.state === 'egress') {
+            p.x += Math.sin(p.heading) * p.speed * dt;
+            p.z += Math.cos(p.heading) * p.speed * dt;
+          } else if (p.state === 'crashing') {
+            p.x += p.crashVx * dt;
+            p.z += p.crashVz * dt;
+            p.y = Math.max(p.crashTargetGroundY, p.y + p.crashVy * dt);
+            p.crashVy -= AIR_RAID_CONFIG.crashGravityMps2 * dt;
+            p.pitch = Math.min(0.65, p.pitch + dt * 0.45);
+            p.roll += p.crashRollRate * dt;
+          }
+        }
         for (let i = 0; i < bombStrikes.length; i++) {
           const s = bombStrikes[i];
+          s.fuseRemaining = Math.max(0, s.fuseRemaining - dt);
           if (!s.whistlePlayed && s.fuseRemaining <= 1.25) {
             s.whistlePlayed = true;
             audio.play('bombWhistle', new THREE.Vector3(s.x, s.groundY + 12, s.z), 0.72);
-          }
-        }
-
-        const detonations = stepBombStrikes(bombStrikes, dt, tank.root.position.x, tank.root.position.z, tank.alive);
-        for (let i = 0; i < detonations.length; i++) {
-          const ev = detonations[i];
-          const s = ev.strike;
-          emitAirBombExplosion(s.x, s.groundY, s.z, s.radius);
-          audio.play('airBomb', new THREE.Vector3(s.x, s.groundY + 1, s.z), 0.95);
-          const distToPlayer = Math.hypot(s.x - tank.root.position.x, s.z - tank.root.position.z);
-          if (distToPlayer < 90) {
-            shake = Math.max(shake, clamp(1 - distToPlayer / 90, 0.15, 0.85));
-          }
-          if (ev.hitPlayer && tank.alive) {
-            tank.hp = Math.max(0, tank.hp - ev.damage);
-            if (tank.hp <= 0) {
-              tank.destroy(true);
-              shake = Math.max(shake, 1.35);
-              showMsg(t('msgBombardmentHit'), '#ff4c2a');
-              world.syncRaidAircraft(airRaidState.aircraft, simTime, dt, true, false);
-              world.syncBombVisuals(bombStrikes, simTime, airRaidState.aircraft);
-              handleTankDestroyed(tank, null, t('suffixAirBomb'));
-              render();
-              scheduleNext();
-              return;
-            }
-            shake = Math.max(shake, 0.85);
-            showMsg(t('msgBombardmentHit'), '#ff6a4a');
-            audio.playVoice('weWereHit');
           }
         }
       }
@@ -4529,7 +4686,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       world.syncBombVisuals(bombStrikes, simTime, airRaidState.aircraft);
     }
 
-    if (activeMode.survivalSeconds && activeMode.survivalSeconds > 0 && !matchEnded) {
+    if (isSurvivalModeActive(activeMode) && !matchEnded) {
       survivalRemaining = Math.max(0, survivalRemaining - dt);
       survivalElapsed += dt;
       const timerTxt = formatCountdown(survivalRemaining);
@@ -4543,9 +4700,32 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         hudCache.survivalUrgent = urgent;
         $('survivalTimerHud').classList.toggle('urgent', urgent);
       }
-      const survEval = evaluateSurvivalState(activeMode, survivalRemaining, tank.alive);
-      if (survEval.finished && survEval.winner) {
-        if (isBombardmentMode(activeMode.id) && survEval.winner === 'A') {
+      if (!netActive) {
+        const survEval = evaluateSurvivalState(activeMode, survivalRemaining, tank.alive);
+        if (survEval.finished && survEval.winner) {
+          if (isBombardmentMode(activeMode.id) && survEval.winner === 'A') {
+            bombersRetreating = true;
+            bombStrikes.length = 0;
+            if (isLondonWorld(world)) {
+              world.syncBombVisuals([], simTime);
+              world.syncRaidAircraft(airRaidState.aircraft, simTime, dt, true, true);
+            }
+            showMsg(t('msgBombardmentSurvived'), '#8fe36a');
+          }
+          finishMatch(survEval.winner, survEval.victorySilver);
+          render();
+          scheduleNext();
+          return;
+        }
+      } else if (netIsHost) {
+        const anyAllyAlive = countAlive(teamATanks) > 0;
+        if (!anyAllyAlive) {
+          finishMatch('B', 0);
+          render();
+          scheduleNext();
+          return;
+        }
+        if (survivalRemaining <= 0) {
           bombersRetreating = true;
           bombStrikes.length = 0;
           if (isLondonWorld(world)) {
@@ -4553,11 +4733,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
             world.syncRaidAircraft(airRaidState.aircraft, simTime, dt, true, true);
           }
           showMsg(t('msgBombardmentSurvived'), '#8fe36a');
+          finishMatch('A', 0);
+          render();
+          scheduleNext();
+          return;
         }
-        finishMatch(survEval.winner, survEval.victorySilver);
-        render();
-        scheduleNext();
-        return;
       }
     }
 
@@ -4589,7 +4769,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (!tank.alive) {
       mouseDown = false;
       fireQueued = false;
-      if (activeMode.respawns) {
+      if (canRespawnInMode(activeMode)) {
         playerDeadT += dt;
         deadEl.style.display = 'flex';
         if (netActive) {
@@ -4620,7 +4800,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
             deadEl.style.display = 'none';
           }
         }
-      } else if (activeMode.spectatorOnDeath && roundPhase === 'active') {
+      } else if (canSpectateInMode(activeMode) && roundPhase === 'active') {
         deadEl.style.display = 'none';
         const allies = getAliveAllies();
         if (allies.length > 0) {
@@ -4860,6 +5040,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     netMode = cfg.mode;
     netTankIdOverride = me?.tankId || null;
     netLocalSlot = me?.slot ?? 0;
+    netPlayerOrder = cfg.players.map((p) => p.uid);
     netRespawnRequested = false;
     document.body.dataset.net = '1';
     tank.team = me?.team || 'A';
@@ -4920,6 +5101,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     netLocalNickname = '';
     netTankIdOverride = null;
     netLocalSlot = 0;
+    netPlayerOrder = [];
     netRespawnRequested = false;
     tank.team = 'A';
     if (state !== 'menu') toMenu();
@@ -4937,7 +5119,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     rig.lastPacketAt = performance.now();
     if (netIsHost) {
       // The client owns its pose only. HP, death and score stay with the host.
-      if (s.respawn && !rig.tank.alive) {
+      if (s.respawn && !rig.tank.alive && canRespawnInMode(getModeDef(currentModeId))) {
         const slot = rig.tank.matchDeaths % 6;
         const sp = rig.tank.team === 'A' ? world.spawnA(slot) : world.spawnB(slot);
         const h = sp.heading || 0;
@@ -5193,6 +5375,148 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
   }
 
+  function netGetAirRaidSnapshot(): AirRaidNetSnapshot | null {
+    if (!netActive || !isLondonWorld(world)) return null;
+    return {
+      started: airRaidState.started,
+      retreating: bombersRetreating,
+      survivalRemainingSec: isLondonCoopOnline() ? survivalRemaining : undefined,
+      planes: airRaidState.aircraft.map((p) => ({
+        id: p.id,
+        role: p.role,
+        variant: p.variant,
+        state: p.state,
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        heading: p.heading,
+        pitch: p.pitch,
+        roll: p.roll,
+        altitude: p.altitude,
+        crashVx: p.crashVx,
+        crashVy: p.crashVy,
+        crashVz: p.crashVz,
+        crashTargetX: p.crashTargetX,
+        crashTargetGroundY: p.crashTargetGroundY,
+        crashTargetZ: p.crashTargetZ,
+        aaUnderFire: p.aaUnderFire,
+      })),
+      bombs: bombStrikes.map((b) => ({
+        id: b.id,
+        kind: b.kind,
+        x: b.x,
+        groundY: b.groundY,
+        z: b.z,
+        radius: b.radius,
+        fuseTotal: b.fuseTotal,
+        fuseRemaining: b.fuseRemaining,
+        startHeight: b.startHeight,
+      })),
+    };
+  }
+
+  function netApplyAirRaidSnapshot(snap: AirRaidNetSnapshot) {
+    if (!netActive || netIsHost || !isLondonWorld(world)) return;
+    airRaidState.started = snap.started;
+    bombersRetreating = snap.retreating;
+    if (typeof snap.survivalRemainingSec === 'number') {
+      survivalRemaining = Math.max(0, snap.survivalRemainingSec);
+      survivalElapsed = Math.max(0, AIR_RAID_CONFIG.phaseDurationSec - survivalRemaining);
+    }
+    airRaidState.aircraft = snap.planes.map((p): RaidAircraft => ({
+      id: p.id,
+      role: p.role,
+      variant: p.variant,
+      state: p.state,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      heading: p.heading,
+      pitch: p.pitch,
+      roll: p.roll,
+      speed:
+        p.role === 'exact'
+          ? AIR_RAID_CONFIG.exactAircraftSpeedMps
+          : p.role === 'predictive'
+            ? AIR_RAID_CONFIG.predictiveAircraftSpeedMps
+            : AIR_RAID_CONFIG.areaAircraftSpeedMps,
+      altitude: p.altitude,
+      targetX: p.x,
+      targetZ: p.z,
+      targetLocked: false,
+      predictiveJitterX: 0,
+      predictiveJitterZ: 0,
+      bombReleasedOnPass: false,
+      egressRemainM: 0,
+      rearmTimerSec: 0,
+      aaUnderFire: p.aaUnderFire,
+      crashVx: p.crashVx,
+      crashVy: p.crashVy,
+      crashVz: p.crashVz,
+      crashTargetX: p.crashTargetX,
+      crashTargetGroundY: p.crashTargetGroundY,
+      crashTargetZ: p.crashTargetZ,
+      crashRollRate: (p.id % 2 === 0 ? 1 : -1) * 1.25,
+    }));
+
+    const prevWhistles = new Set<number>();
+    for (let i = 0; i < bombStrikes.length; i++) {
+      if (bombStrikes[i].whistlePlayed) prevWhistles.add(bombStrikes[i].id);
+    }
+    bombStrikes.length = 0;
+    for (let i = 0; i < snap.bombs.length; i++) {
+      const b = snap.bombs[i];
+      bombStrikes.push({
+        id: b.id,
+        kind: b.kind,
+        x: b.x,
+        groundY: b.groundY,
+        z: b.z,
+        radius: b.radius,
+        damage: AIR_RAID_CONFIG.normalBombDamage,
+        fuseTotal: b.fuseTotal,
+        fuseRemaining: b.fuseRemaining,
+        startHeight: b.startHeight,
+        whistlePlayed: prevWhistles.has(b.id),
+      });
+    }
+  }
+
+  function netShowRaidEvent(ev: RaidNetEvent) {
+    if (!netActive || netIsHost) return;
+    if (ev.kind === 'start') {
+      audio.play('bomberFlyover', null, 0.65, true);
+      return;
+    }
+    if (ev.kind === 'aa-down') {
+      audio.play('airBomb', new THREE.Vector3(ev.x, ev.y, ev.z), 0.55);
+      showMsg(
+        ev.role === 'area'
+          ? t('msgAaShotDownArea', { left: ev.left })
+          : t('msgAaShotDownPrimary', { left: ev.left }),
+        '#ffd27a',
+      );
+      return;
+    }
+    if (ev.kind === 'explode') {
+      emitAirBombExplosion(ev.x, ev.groundY, ev.z, ev.radius);
+      audio.play('airBomb', new THREE.Vector3(ev.x, ev.groundY + 1, ev.z), ev.crash ? 1.0 : 0.95);
+      const maxRange = ev.crash ? 130 : 90;
+      const distToPlayer = Math.hypot(ev.x - tank.root.position.x, ev.z - tank.root.position.z);
+      if (distToPlayer < maxRange) {
+        shake = Math.max(shake, clamp(1 - distToPlayer / maxRange, ev.crash ? 0.25 : 0.15, ev.crash ? 1.15 : 0.85));
+      }
+      if (ev.killedUids.includes(netLocalUid)) {
+        shake = Math.max(shake, ev.crash ? 1.5 : 1.35);
+        showMsg(t(ev.crash ? 'msgBomberCrashHit' : 'msgBombardmentHit'), '#ff4c2a');
+      } else if (ev.hitUids.includes(netLocalUid)) {
+        shake = Math.max(shake, ev.crash ? 1.05 : 0.85);
+        showMsg(t(ev.crash ? 'msgBomberCrashHit' : 'msgBombardmentHit'), '#ff6a4a');
+        audio.playVoice('weWereHit');
+      }
+    }
+  }
+
   function scheduleNext() {
     if (disposed) return;
     if (isSoftwareGl) afterDraw(stepFrame);
@@ -5264,6 +5588,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       getPlayerState: netGetPlayerState,
       getBotStates: netGetBotStates,
       getScores: netGetScores,
+      getAirRaidSnapshot: netGetAirRaidSnapshot,
+      applyAirRaidSnapshot: netApplyAirRaidSnapshot,
+      showRaidEvent: netShowRaidEvent,
       showHit: netShowHit,
       showAssist: announceAssist,
       // Typing in chat behaves like the console: free the cursor without pausing.

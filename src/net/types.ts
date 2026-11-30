@@ -158,6 +158,61 @@ export interface ShotNetData {
   isMg?: boolean;
 }
 
+export interface RaidPlaneNetState {
+  id: number;
+  role: 'exact' | 'predictive' | 'area';
+  variant: 'he111' | 'ju88';
+  state: 'approaching' | 'egress' | 'crashing' | 'crashed';
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  pitch: number;
+  roll: number;
+  altitude: number;
+  crashVx: number;
+  crashVy: number;
+  crashVz: number;
+  crashTargetX: number;
+  crashTargetGroundY: number;
+  crashTargetZ: number;
+  aaUnderFire: boolean;
+}
+
+export interface RaidBombNetState {
+  id: number;
+  kind: 'bomb' | 'rocket' | 'crash';
+  x: number;
+  groundY: number;
+  z: number;
+  radius: number;
+  fuseTotal: number;
+  fuseRemaining: number;
+  startHeight: number;
+}
+
+export interface AirRaidNetSnapshot {
+  started: boolean;
+  retreating: boolean;
+  survivalRemainingSec?: number;
+  planes: RaidPlaneNetState[];
+  bombs: RaidBombNetState[];
+}
+
+export type RaidNetEvent =
+  | { kind: 'start' }
+  | { kind: 'aa-down'; role: 'exact' | 'predictive' | 'area'; left: number; x: number; y: number; z: number }
+  | {
+      kind: 'explode';
+      x: number;
+      groundY: number;
+      z: number;
+      radius: number;
+      crash: boolean;
+      hitUids: string[];
+      killedUids: string[];
+    };
+
 export type NetMessage =
   | { t: 'hello'; uid: string; nickname: string; tankId: string }
   | { t: 'client-state'; state: TankNetState }
@@ -171,7 +226,9 @@ export type NetMessage =
       scores: [number, number];
       ended: boolean;
       winner: NetTeam | null;
+      raid?: AirRaidNetSnapshot;
     }
+  | { t: 'raid-ev'; ev: RaidNetEvent }
   | { t: 'hit'; uid: string; killer: string | null; result: string; damage: number; destroyed: boolean }
   | { t: 'assist'; uid: string }
   | { t: 'impact'; x: number; y: number; z: number }

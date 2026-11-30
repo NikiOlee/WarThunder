@@ -1,6 +1,6 @@
-import { AIR_RAID_CONFIG, type AirRaidConfig } from './airRaidConfig';
+import { AIR_RAID_CONFIG, createAirRaidConfigForPlayers, type AirRaidConfig } from './airRaidConfig';
 
-export { AIR_RAID_CONFIG, createAirRaidConfig, type AirRaidConfig } from './airRaidConfig';
+export { AIR_RAID_CONFIG, createAirRaidConfig, createAirRaidConfigForPlayers, type AirRaidConfig } from './airRaidConfig';
 
 export const LONDON_MAP_ID = 'london';
 export const BOMBARDMENT_MODE_ID = 'bombardment';
@@ -280,6 +280,7 @@ export type RaidAircraftFlightState = 'approaching' | 'egress' | 'crashing' | 'c
 
 export interface RaidAircraft {
   id: number;
+  targetIndex?: number;
   role: RaidAircraftRole;
   variant: 'he111' | 'ju88';
   state: RaidAircraftFlightState;
@@ -336,6 +337,14 @@ export interface AirRaidStepEvents {
   crashExplosions: CrashExplosionEvent[];
 }
 
+export interface AirRaidTarget {
+  x: number;
+  z: number;
+  heading: number;
+  speed: number;
+  alive: boolean;
+}
+
 export interface AirRaidStepParams {
   dt: number;
   playerX: number;
@@ -343,6 +352,8 @@ export interface AirRaidStepParams {
   playerHeading: number;
   playerSpeed: number;
   playerAlive: boolean;
+  /** Optional multi-player targets (onlinePvP / online Coop). Falls back to single-player fields when omitted. */
+  targets?: ReadonlyArray<AirRaidTarget>;
   worldLimit: number;
   heightAt: (x: number, z: number) => number;
   isSpotOpen?: (x: number, z: number) => boolean;
@@ -420,6 +431,26 @@ function computePredictivePoint(
   };
 }
 
+function resolveTargetForSlot(slot: number, params: AirRaidStepParams): AirRaidTarget {
+  const list = params.targets;
+  if (!list || list.length === 0) {
+    return {
+      x: params.playerX,
+      z: params.playerZ,
+      heading: params.playerHeading,
+      speed: params.playerSpeed,
+      alive: params.playerAlive,
+    };
+  }
+  const preferred = list[slot % list.length];
+  if (preferred && preferred.alive) return preferred;
+  const aliveTargets = list.filter((t) => t.alive);
+  if (aliveTargets.length > 0) {
+    return aliveTargets[slot % aliveTargets.length];
+  }
+  return preferred ?? list[0];
+}
+
 function spawnWaveAircraft(
   params: AirRaidStepParams,
   cfg: AirRaidConfig,
@@ -428,9 +459,19 @@ function spawnWaveAircraft(
   const list: RaidAircraft[] = [];
   const total = Math.max(2, cfg.totalAircraft);
   const altSpan = Math.max(0, cfg.cruiseAltitudeMaxM - cfg.cruiseAltitudeMinM);
+  const blockSize = AIR_RAID_CONFIG.totalAircraft;
+  const targetSlots = Math.max(1, params.targets?.length ?? 1);
 
   for (let i = 0; i < total; i++) {
-    const role: RaidAircraftRole = i === 0 ? 'exact' : i === 1 ? 'predictive' : 'area';
+    const localIdx = i % blockSize;
+    const targetIndex = Math.floor(i / blockSize);
+    const hasDedicatedSlot = targetIndex < targetSlots;
+    const role: RaidAircraftRole =
+      localIdx === 0 && hasDedicatedSlot
+        ? 'exact'
+        : localIdx === 1 && hasDedicatedSlot
+          ? 'predictive'
+          : 'area';
     const variant: 'he111' | 'ju88' = i % 2 === 0 ? 'he111' : 'ju88';
     const altitude = cfg.cruiseAltitudeMinM + ((i * 0.37) % 1) * altSpan;
     const speed =
@@ -444,18 +485,19 @@ function spawnWaveAircraft(
     const jitMag = rng() * cfg.predictiveToleranceM;
     const predictiveJitterX = Math.cos(jitAng) * jitMag;
     const predictiveJitterZ = Math.sin(jitAng) * jitMag;
+    const tgt = resolveTargetForSlot(targetIndex, params);
 
     let targetX: number;
     let targetZ: number;
     if (role === 'exact') {
-      targetX = params.playerX;
-      targetZ = params.playerZ;
+      targetX = tgt.x;
+      targetZ = tgt.z;
     } else if (role === 'predictive') {
       const pt = computePredictivePoint(
-        params.playerX,
-        params.playerZ,
-        params.playerHeading,
-        params.playerSpeed,
+        tgt.x,
+        tgt.z,
+        tgt.heading,
+        tgt.speed,
         predictiveJitterX,
         predictiveJitterZ,
         params.worldLimit,
@@ -475,7 +517,7 @@ function spawnWaveAircraft(
         ? cfg.exactInitialDistanceM
         : role === 'predictive'
           ? cfg.predictiveInitialDistanceM
-          : cfg.spawnPerimeterRadiusM + (i - 2) * 28;
+          : cfg.spawnPerimeterRadiusM + (localIdx - 2) * 28 + (targetIndex % 3) * 14;
     const bound = Math.max(80, params.worldLimit + 60);
     const x = clamp(targetX + Math.cos(bearing) * spawnDist, -bound, bound);
     const z = clamp(targetZ + Math.sin(bearing) * spawnDist, -bound, bound);
@@ -483,6 +525,7 @@ function spawnWaveAircraft(
 
     list.push({
       id: i,
+      targetIndex,
       role,
       variant,
       state: 'approaching',
@@ -675,19 +718,20 @@ export function stepAirRaid(
           p.state = 'approaching';
           p.bombReleasedOnPass = false;
           p.targetLocked = false;
+          const tgt = resolveTargetForSlot(p.targetIndex ?? 0, params);
           if (p.role === 'exact') {
-            p.targetX = params.playerX;
-            p.targetZ = params.playerZ;
+            p.targetX = tgt.x;
+            p.targetZ = tgt.z;
           } else if (p.role === 'predictive') {
             const jitAng = rng() * Math.PI * 2;
             const jitMag = rng() * cfg.predictiveToleranceM;
             p.predictiveJitterX = Math.cos(jitAng) * jitMag;
             p.predictiveJitterZ = Math.sin(jitAng) * jitMag;
             const pt = computePredictivePoint(
-              params.playerX,
-              params.playerZ,
-              params.playerHeading,
-              params.playerSpeed,
+              tgt.x,
+              tgt.z,
+              tgt.heading,
+              tgt.speed,
               p.predictiveJitterX,
               p.predictiveJitterZ,
               params.worldLimit,
@@ -712,8 +756,9 @@ export function stepAirRaid(
         if (distToTarget <= cfg.exactCommitDistanceM) {
           p.targetLocked = true;
         } else {
-          p.targetX = params.playerX;
-          p.targetZ = params.playerZ;
+          const tgt = resolveTargetForSlot(p.targetIndex ?? 0, params);
+          p.targetX = tgt.x;
+          p.targetZ = tgt.z;
         }
       }
     } else if (p.role === 'predictive') {
@@ -721,11 +766,12 @@ export function stepAirRaid(
         if (distToTarget <= predLockDist) {
           p.targetLocked = true;
         } else {
+          const tgt = resolveTargetForSlot(p.targetIndex ?? 0, params);
           const pt = computePredictivePoint(
-            params.playerX,
-            params.playerZ,
-            params.playerHeading,
-            params.playerSpeed,
+            tgt.x,
+            tgt.z,
+            tgt.heading,
+            tgt.speed,
             p.predictiveJitterX,
             p.predictiveJitterZ,
             params.worldLimit,

@@ -46,8 +46,8 @@ export interface AirRaidConfig {
   areaDropEdgeMarginM: number;
 
   /** Работа ПВО и крушение сбитых самолётов. */
-  /** Тайминги (сек от начала боевой фазы) постепенного сбития 7 самолётов за 300 с. */
-  aaKillTimesSec: readonly [number, number, number, number, number, number, number];
+  /** Тайминги (сек от начала боевой фазы) постепенного сбития самолётов за 300 с. */
+  aaKillTimesSec: readonly number[];
   /** За сколько секунд до сбития ПВО открывает плотный прицельный огонь по очередному самолёту. */
   aaFocusFireLeadSec: number;
   /** Горизонтальная скорость (м/с), начальная скорость снижения (м/с) и ускорение падения (м/с²) сбитого самолёта. */
@@ -108,4 +108,36 @@ export const AIR_RAID_CONFIG: AirRaidConfig = {
 export function createAirRaidConfig(overrides?: Partial<AirRaidConfig>): AirRaidConfig {
   if (!overrides) return { ...AIR_RAID_CONFIG };
   return { ...AIR_RAID_CONFIG, ...overrides };
+}
+
+export function createAirRaidConfigForPlayers(
+  playerCount: number,
+  overrides?: Partial<AirRaidConfig>,
+): AirRaidConfig {
+  const n = Math.max(1, Math.floor(playerCount));
+  if (n <= 1) return createAirRaidConfig(overrides);
+
+  const perPlayerTotal = AIR_RAID_CONFIG.totalAircraft;
+  const perPlayerArea = AIR_RAID_CONFIG.areaAircraftCount;
+  const totalAircraft = perPlayerTotal * n;
+  const areaAircraftCount = perPlayerArea * n;
+  const primaryCount = totalAircraft - areaAircraftCount;
+
+  const aaKillTimesSec: number[] = [];
+  for (let i = 0; i < areaAircraftCount; i++) {
+    const frac = areaAircraftCount > 1 ? i / (areaAircraftCount - 1) : 0.5;
+    aaKillTimesSec.push(Math.round((32 + frac * (236 - 32)) * 10) / 10);
+  }
+  for (let j = 0; j < primaryCount; j++) {
+    const frac = primaryCount > 1 ? j / (primaryCount - 1) : 0.5;
+    aaKillTimesSec.push(Math.round((244 + frac * (292 - 244)) * 10) / 10);
+  }
+
+  return {
+    ...AIR_RAID_CONFIG,
+    ...overrides,
+    totalAircraft,
+    areaAircraftCount,
+    aaKillTimesSec,
+  };
 }

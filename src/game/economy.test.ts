@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addSilver, computeKillReward, getSilver, isTankOwned, purchaseTank, setSilver } from './economy';
+import { addSilver, computeKillReward, getSilver, isTankOwned, purchaseTank, setEconomyPersistence, setSilver } from './economy';
 import { evaluateMatchState, evaluateRoundState, getAllModes, getModeDef, sortScoreboardRows } from './modes';
 import { getSelectedTankId, getTankSpec, setSelectedTankId } from './tanks';
 
@@ -187,4 +187,32 @@ test('Джагернаут: 6 охотников против босса, рес
   assert.equal(m.respawns, true);
   assert.equal(m.victoryRewardSilver, 1500);
   assert.equal(m.allowCheats, false);
+});
+
+test('Guest mode economy persistence flag disables localStorage reads and writes', () => {
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage?: Partial<Storage> }).localStorage = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+  try {
+    setEconomyPersistence(true);
+    setSilver(500);
+    assert.equal(store.get('ironsky.silver.v1'), '500');
+
+    setEconomyPersistence(false);
+    setSilver(12345);
+    addSilver(100);
+    assert.equal(getSilver(), 12445);
+    assert.equal(store.get('ironsky.silver.v1'), '500');
+  } finally {
+    setEconomyPersistence(true);
+    (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+  }
 });

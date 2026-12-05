@@ -10,7 +10,7 @@ export interface ConsoleGameAPI {
   bots: Array<{ tank: Tank }>;
   world: GameWorld;
   ballistics: BallisticsSystem;
-  flags: { ai: boolean; timeScale: number; fps: boolean; svCheats: boolean };
+  flags: { ai: boolean; timeScale: number; fps: boolean; svCheats: boolean; enemyHighlight: boolean };
   audio: typeof AudioSys;
   settings: GameSettings;
   allTanks: () => Tank[];
@@ -25,6 +25,7 @@ export interface ConsoleGameAPI {
   canOpen: () => boolean;
   allowCheats: () => boolean;
   enforceCheatsOff: () => void;
+  syncMarkers?: () => void;
 }
 
 export class GameConsole {
@@ -157,6 +158,7 @@ export class GameConsole {
           'god [on|off]   heal   kill <me|enemies|allies|all>   reload',
           'spawn <enemy|ally> [n]   removebots <enemy|ally|all>   tp <x> <z>',
           'hit <tracks|gun|fuel|crit> [me|enemies|allies]   ai <on|off>   timescale <0.1-3>',
+          'highlight [on|off]   (enemymarkers / markers / esp) — подсветка и метки врагов',
         ].forEach((l) => this.print(l, '#d6d3bd'));
       },
       sv_cheats(a) {
@@ -165,13 +167,16 @@ export class GameConsole {
           god: g.tank.god,
           ai: g.flags.ai,
           timeScale: g.flags.timeScale,
+          enemyHighlight: g.flags.enemyHighlight,
         };
         const res = setSvCheats(runtime, a[0], g.allowCheats());
         g.flags.svCheats = runtime.svCheats;
         g.tank.god = runtime.god;
         g.flags.ai = runtime.ai;
         g.flags.timeScale = runtime.timeScale;
+        g.flags.enemyHighlight = runtime.enemyHighlight;
         if (!runtime.svCheats) g.enforceCheatsOff();
+        g.syncMarkers?.();
         if (res.ok) this.ok(res.message);
         else this.err(res.message);
       },
@@ -267,6 +272,20 @@ export class GameConsole {
       timescale(a) {
         g.flags.timeScale = Math.min(3, Math.max(0.1, num(a[0], 1)));
         this.ok('Скорость игры: x' + g.flags.timeScale);
+      },
+      highlight(a) {
+        g.flags.enemyHighlight = onoff(a[0], g.flags.enemyHighlight);
+        g.syncMarkers?.();
+        this.ok('Подсветка и метки врагов: ' + (g.flags.enemyHighlight ? 'ВКЛ' : 'ВЫКЛ'));
+      },
+      enemymarkers(a) {
+        this.commands.highlight.call(this, a);
+      },
+      markers(a) {
+        this.commands.highlight.call(this, a);
+      },
+      esp(a) {
+        this.commands.highlight.call(this, a);
       },
       fps() {
         g.flags.fps = !g.flags.fps;

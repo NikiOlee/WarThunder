@@ -19,6 +19,10 @@ test('Settings commands stay allowed everywhere while cheat commands require sv_
   assert.equal(isCheatCommand('spawn'), true);
   assert.equal(isCheatCommand('tp'), true);
   assert.equal(isCheatCommand('timescale'), true);
+  assert.equal(isCheatCommand('highlight'), true);
+  assert.equal(isCheatCommand('enemymarkers'), true);
+  assert.equal(isCheatCommand('markers'), true);
+  assert.equal(isCheatCommand('esp'), true);
 
   // Non-training modes allow console settings but lock sv_cheats and cheat commands
   const tdm = getModeDef('tdm100');
@@ -47,6 +51,11 @@ test('Settings commands stay allowed everywhere while cheat commands require sv_
 
   // Cheats allowed in training once sv_cheats is on
   assert.equal(canRunConsoleCommand('god', true, true).allowed, true);
+  assert.equal(canRunConsoleCommand('highlight', false, true).reason, 'cheats_off');
+  assert.equal(canRunConsoleCommand('highlight', true, false).reason, 'mode_locked');
+  assert.equal(canRunConsoleCommand('highlight', true, true).allowed, true);
+  assert.equal(canRunConsoleCommand('enemymarkers', true, true).allowed, true);
+  assert.equal(canRunConsoleCommand('esp', true, true).allowed, true);
 });
 
 test('sv_cheats cannot be enabled outside Training and turning it off resets all cheat flags', () => {
@@ -55,6 +64,7 @@ test('sv_cheats cannot be enabled outside Training and turning it off resets all
     god: true,
     ai: false,
     timeScale: 2.5,
+    enemyHighlight: true,
   };
 
   // Trying sv_cheats on in non-training forces off and resets active cheats
@@ -65,6 +75,7 @@ test('sv_cheats cannot be enabled outside Training and turning it off resets all
   assert.equal(state.god, false);
   assert.equal(state.ai, true);
   assert.equal(state.timeScale, 1);
+  assert.equal(state.enemyHighlight, false);
 
   // Enabling in training works
   const enabled = setSvCheats(state, 'on', true);
@@ -76,6 +87,7 @@ test('sv_cheats cannot be enabled outside Training and turning it off resets all
   state.god = true;
   state.ai = false;
   state.timeScale = 0.3;
+  state.enemyHighlight = true;
   const disabled = setSvCheats(state, 'off', true);
   assert.equal(disabled.ok, true);
   assert.equal(disabled.svCheats, false);
@@ -83,12 +95,14 @@ test('sv_cheats cannot be enabled outside Training and turning it off resets all
   assert.equal(state.god, false);
   assert.equal(state.ai, true);
   assert.equal(state.timeScale, 1);
+  assert.equal(state.enemyHighlight, false);
 
   // Direct enforceCheatsOff always clears any leftover cheat state
   state.svCheats = true;
   state.god = true;
   state.ai = false;
   state.timeScale = 3;
+  state.enemyHighlight = true;
   enforceCheatsOff(state);
-  assert.deepEqual(state, { svCheats: false, god: false, ai: true, timeScale: 1 });
+  assert.deepEqual(state, { svCheats: false, god: false, ai: true, timeScale: 1, enemyHighlight: false });
 });

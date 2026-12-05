@@ -61,6 +61,40 @@ export function validatePassword(raw: string): ValidationResult {
   return { ok: true };
 }
 
+export function validateLoginIdentifier(raw: string): { ok: boolean; kind?: 'email' | 'nickname'; error?: string } {
+  const value = raw.trim();
+  if (!value) {
+    return { ok: false, error: t('valLoginIdEmpty') };
+  }
+  if (value.includes('@')) {
+    const emailRes = validateEmail(value);
+    if (!emailRes.ok) return { ok: false, error: emailRes.error };
+    return { ok: true, kind: 'email' };
+  }
+  const nickRes = validateNickname(value);
+  if (!nickRes.ok) return { ok: false, error: nickRes.error };
+  return { ok: true, kind: 'nickname' };
+}
+
+export function buildPlusAliasEmail(baseEmailRaw: string, aliasSuffixRaw: string): string | null {
+  const baseEmail = baseEmailRaw.trim();
+  const atIdx = baseEmail.indexOf('@');
+  if (atIdx <= 0) return null;
+  const localRaw = baseEmail.slice(0, atIdx);
+  const domain = baseEmail.slice(atIdx + 1);
+  if (!domain || !EMAIL_REGEX.test(baseEmail)) return null;
+  const plusIdx = localRaw.indexOf('+');
+  const rootLocal = plusIdx > 0 ? localRaw.slice(0, plusIdx) : localRaw;
+  const slug = aliasSuffixRaw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 20);
+  const safeTag = slug || 'alt' + Math.floor(100 + Math.random() * 900);
+  const candidate = `${rootLocal}+${safeTag}@${domain}`;
+  return EMAIL_REGEX.test(candidate) ? candidate : null;
+}
+
 export function validateRegistrationInput(input: {
   nickname: string;
   email: string;

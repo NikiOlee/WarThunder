@@ -2,11 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULTS, setSetting, settings } from '../game/settings';
 import {
+  buildPlusAliasEmail,
   computeLevelFromXp,
   computeMatchReward,
   mapFirebaseErrorMessage,
   normalizeNickname,
   validateEmail,
+  validateLoginIdentifier,
   validateNickname,
   validatePassword,
   validateRegistrationInput,
@@ -107,5 +109,17 @@ describe('Account validation, progression & error mapping', () => {
       setSetting('language', prevLang ?? DEFAULTS.language);
       setSetting('languageChosen', prevChosen ?? DEFAULTS.languageChosen);
     }
+  });
+
+  it('validates login identifiers (email or nickname) and generates +alias test emails', () => {
+    assert.deepEqual(validateLoginIdentifier('player@example.com'), { ok: true, kind: 'email' });
+    assert.deepEqual(validateLoginIdentifier('Tank_Ace2'), { ok: true, kind: 'nickname' });
+    assert.equal(validateLoginIdentifier('   ').ok, false);
+    assert.equal(validateLoginIdentifier('bad@').ok, false);
+    assert.equal(validateLoginIdentifier('ab').ok, false);
+
+    assert.equal(buildPlusAliasEmail('nikita@gmail.com', 'Test_2'), 'nikita+test_2@gmail.com');
+    assert.equal(buildPlusAliasEmail('nikita+old@gmail.com', 'TwinTwo'), 'nikita+twintwo@gmail.com');
+    assert.equal(buildPlusAliasEmail('not-an-email', 'twin'), null);
   });
 });

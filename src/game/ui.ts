@@ -260,6 +260,7 @@ export function createUI(h: UIHandlers) {
     refreshSilver() {},
     updateAllStaticTexts() {},
     renderLanguageCards() {},
+    syncAuthUi() {},
   };
 
   let tab = 'sound';
@@ -311,8 +312,7 @@ export function createUI(h: UIHandlers) {
     if (bCtl) bCtl.textContent = t('btnControls');
     const bCredits = $('bCredits');
     if (bCredits) bCredits.textContent = t('btnCredits');
-    const bNet = $('bNet');
-    if (bNet) bNet.textContent = t('btnOnline');
+    syncOnlineButtonState();
     // Note: bLang text remains invariant «Язык/Language/Jezik»
     const playEaster = $('playEaster');
     if (playEaster) playEaster.textContent = t('playEaster');
@@ -646,10 +646,21 @@ export function createUI(h: UIHandlers) {
     } else if (which === 'history') {
       renderHistory();
     }
+    syncOnlineButtonState();
   }
+  function syncOnlineButtonState(): void {
+    const bNet = $('bNet') as HTMLButtonElement | null;
+    if (!bNet) return;
+    const isGuest = getAccountSnapshot().status === 'guest' || document.body.dataset.auth === 'guest';
+    bNet.disabled = isGuest;
+    bNet.textContent = isGuest ? t('btnOnlineGuestDisabled') : t('btnOnline');
+    bNet.title = isGuest ? t('netGuestDisabled') : '';
+  }
+  ui.syncAuthUi = syncOnlineButtonState;
   ui.show = show;
   ui.refreshSilver = () => {
     $('hangarSilverVal').textContent = String(getSilver());
+    syncOnlineButtonState();
   };
 
   function openSettings(from: string, tTab?: string): void {
@@ -883,6 +894,11 @@ export function createUI(h: UIHandlers) {
       <span>${t('histWins', { wins: summary.wins, pct: summary.winRatePct })}</span>
       <span>${t('histTotalSilver', { silver: summary.totalSilver })}</span>
     `;
+    if (getAccountSnapshot().status === 'guest') {
+      emptyEl.textContent = t('histEmptyGuest');
+    } else {
+      emptyEl.textContent = t('histEmpty');
+    }
 
     clearBtn.disabled = entries.length === 0;
     listEl.innerHTML = '';

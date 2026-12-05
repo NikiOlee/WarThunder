@@ -19,12 +19,18 @@ const DEFAULT_STATS: PlayerSkillStats = {
 };
 
 let memoryStats: PlayerSkillStats | null = null;
+let playerSkillPersistenceEnabled = true;
+
+export function setPlayerSkillPersistence(enabled: boolean): void {
+  playerSkillPersistenceEnabled = enabled;
+}
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
 function readStatsFromStorage(): PlayerSkillStats {
+  if (!playerSkillPersistenceEnabled) return { ...DEFAULT_STATS };
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(SKILL_STORAGE_KEY);
@@ -48,6 +54,7 @@ function readStatsFromStorage(): PlayerSkillStats {
 
 function saveStats(stats: PlayerSkillStats): void {
   memoryStats = { ...stats };
+  if (!playerSkillPersistenceEnabled) return;
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(SKILL_STORAGE_KEY, JSON.stringify(memoryStats));

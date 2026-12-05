@@ -43,8 +43,14 @@ export interface MatchHistorySummary {
 
 let memoryHistory: MatchHistoryEntry[] | null = null;
 let seqCounter = 1;
+let matchHistoryPersistenceEnabled = true;
+
+export function setMatchHistoryPersistence(enabled: boolean): void {
+  matchHistoryPersistenceEnabled = enabled;
+}
 
 function canUseStorage(): boolean {
+  if (!matchHistoryPersistenceEnabled) return false;
   try {
     return typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function';
   } catch {

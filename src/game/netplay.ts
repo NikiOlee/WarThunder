@@ -53,7 +53,7 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + wrapPi(b - a) * t;
 }
 
-function nameplate(text: string, team: NetTeam): THREE.Sprite {
+function nameplate(text: string, isAlly: boolean): THREE.Sprite {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 64;
@@ -65,7 +65,7 @@ function nameplate(text: string, team: NetTeam): THREE.Sprite {
   ctx.lineWidth = 6;
   ctx.strokeStyle = 'rgba(0,0,0,0.85)';
   ctx.strokeText(text.slice(0, 18), 128, 34);
-  ctx.fillStyle = team === 'A' ? '#8fe36a' : '#ff8a6a';
+  ctx.fillStyle = isAlly ? '#8fe36a' : '#ff8a6a';
   ctx.fillText(text.slice(0, 18), 128, 34);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -86,6 +86,7 @@ export class RemoteTankRig {
   pendingRespawnUntil = 0;
   respawnOrigin: { x: number; z: number } | null = null;
   private plate: THREE.Sprite | null = null;
+  private localTeam: NetTeam;
   /** True on the host: health/alive are simulated locally, not taken from packets. */
   private authoritative: boolean;
 
@@ -95,9 +96,11 @@ export class RemoteTankRig {
     info: RemoteTankSpawn,
     addTarget: (t: Tank) => void,
     authoritative = false,
+    localTeam: NetTeam = 'A',
   ) {
     this.uid = info.uid;
     this.authoritative = authoritative;
+    this.localTeam = localTeam;
     this.tank = new Tank(scene, world, {
       x: info.x,
       z: info.z,
@@ -111,15 +114,26 @@ export class RemoteTankRig {
     this.tank.isBot = false;
     this.tank.name = info.nickname;
     addTarget(this.tank);
-    this.plate = nameplate(info.nickname, info.team);
+    this.plate = nameplate(info.nickname, info.team === localTeam);
     this.tank.root.add(this.plate);
+    this.syncPlate(localTeam, false);
+  }
+
+  syncPlate(localTeam: NetTeam = this.localTeam, showEnemyMarkers = false): void {
+    this.localTeam = localTeam;
+    if (!this.plate) return;
+    const isAlly = this.tank.team === localTeam;
+    this.plate.visible = this.tank.alive && (isAlly || showEnemyMarkers);
   }
 
   /** Interpolate the visual tank toward the last received network state. */
-  update(dt: number, snap = false): void {
+  update(dt: number, snap = false, showEnemyMarkers = false): void {
     const target = this.target;
     const t = this.tank;
-    if (!target) return;
+    if (!target) {
+      this.syncPlate(this.localTeam, showEnemyMarkers);
+      return;
+    }
 
     if (!this.authoritative) {
       if (target.alive && !t.alive) {
@@ -162,6 +176,7 @@ export class RemoteTankRig {
     t.alignToGround();
     t.updateTurret(0, t.turretYaw, t.gunElev);
     t.root.updateMatrixWorld(true);
+    this.syncPlate(this.localTeam, showEnemyMarkers);
   }
 
   markRespawned(x: number, z: number, heading: number): void {

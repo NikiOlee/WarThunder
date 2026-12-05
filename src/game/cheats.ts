@@ -9,6 +9,10 @@ export const CHEAT_COMMANDS = new Set<string>([
   'reload',
   'ai',
   'timescale',
+  'highlight',
+  'enemymarkers',
+  'markers',
+  'esp',
 ]);
 
 export interface CheatRuntimeState {
@@ -16,6 +20,7 @@ export interface CheatRuntimeState {
   god: boolean;
   ai: boolean;
   timeScale: number;
+  enemyHighlight: boolean;
 }
 
 export function isCheatCommand(cmd: string): boolean {
@@ -27,6 +32,7 @@ export function enforceCheatsOff(state: CheatRuntimeState): void {
   state.god = false;
   state.ai = true;
   state.timeScale = 1;
+  state.enemyHighlight = false;
 }
 
 export interface SvCheatsResult {

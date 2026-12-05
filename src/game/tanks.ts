@@ -1201,18 +1201,25 @@ export function getTankSpec(id?: string | null): TankSpec {
 }
 
 let memorySelectedTankId = DEFAULT_TANK_ID;
+let selectedTankPersistenceEnabled = true;
+
+export function setSelectedTankPersistence(enabled: boolean): void {
+  selectedTankPersistenceEnabled = enabled;
+}
 
 export function getSelectedTankId(): string {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const saved = localStorage.getItem(TANK_STORAGE_KEY);
-      if (saved && TANK_CATALOG[saved]) {
-        memorySelectedTankId = saved;
-        return saved;
+  if (selectedTankPersistenceEnabled) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const saved = localStorage.getItem(TANK_STORAGE_KEY);
+        if (saved && TANK_CATALOG[saved]) {
+          memorySelectedTankId = saved;
+          return saved;
+        }
       }
+    } catch {
+      // ignore storage failures
     }
-  } catch {
-    // ignore storage failures
   }
   return memorySelectedTankId;
 }
@@ -1220,12 +1227,14 @@ export function getSelectedTankId(): string {
 export function setSelectedTankId(id: string): string {
   const validId = TANK_CATALOG[id] ? id : DEFAULT_TANK_ID;
   memorySelectedTankId = validId;
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(TANK_STORAGE_KEY, validId);
+  if (selectedTankPersistenceEnabled) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(TANK_STORAGE_KEY, validId);
+      }
+    } catch {
+      // ignore storage failures
     }
-  } catch {
-    // ignore storage failures
   }
   return validId;
 }

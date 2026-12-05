@@ -9,8 +9,14 @@ export const STREAK_20_BONUS_SILVER = 300;
 
 let memorySilver = 0;
 let memoryOwnedTanks: string[] | null = null;
+let economyPersistenceEnabled = true;
+
+export function setEconomyPersistence(enabled: boolean): void {
+  economyPersistenceEnabled = enabled;
+}
 
 function readStorage(key: string): string | null {
+  if (!economyPersistenceEnabled) return null;
   try {
     if (typeof localStorage !== 'undefined') {
       return localStorage.getItem(key);
@@ -22,6 +28,7 @@ function readStorage(key: string): string | null {
 }
 
 function writeStorage(key: string, val: string): void {
+  if (!economyPersistenceEnabled) return;
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(key, val);

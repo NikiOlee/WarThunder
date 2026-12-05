@@ -35,6 +35,7 @@ import {
   normalizeNickname,
   OWNER_DEVELOPER_EMAIL,
   validateEmail,
+  validateLoginIdentifier,
   validateNickname,
   validatePassword,
   validateRegistrationInput,
@@ -42,20 +43,24 @@ import {
 import {
   clearPrivateEconomyState,
   hydrateEconomyFromAccount,
+  setEconomyPersistence,
 } from '../game/economy';
 import {
   clearMatchHistory,
   hydrateMatchHistoryFromAccount,
+  setMatchHistoryPersistence,
   type MatchHistoryEntry,
 } from '../game/matchHistory';
 import {
   clearPrivatePlayerSkill,
   hydratePlayerSkillFromAccount,
+  setPlayerSkillPersistence,
 } from '../game/playerSkill';
 import {
   getSerializableSettings,
   hydrateSettingsFromAccount,
   onSettings,
+  setSettingsPersistence,
   settings,
   type GameSettings,
 } from '../game/settings';
@@ -63,6 +68,7 @@ import {
   clearPrivateSelectedTank,
   getTankSpec,
   hydrateSelectedTankFromAccount,
+  setSelectedTankPersistence,
   TANK_CATALOG,
 } from '../game/tanks';
 import { getLanguage, t } from '../game/i18n';
@@ -72,10 +78,20 @@ export type AccountRole = 'owner' | 'admin' | 'player';
 export type AuthStatus =
   | 'loading'
   | 'unauthenticated'
+  | 'guest'
   | 'needs_profile'
   | 'needs_verification'
   | 'authenticated'
   | 'banned';
+
+export interface SavedAccountEntry {
+  uid: string;
+  nickname: string;
+  nicknameLower: string;
+  email: string;
+  role: AccountRole;
+  lastUsedAt: number;
+}
 
 export interface PlayerStats {
   shots: number;
@@ -135,6 +151,8 @@ type AccountListener = (snapshot: AccountSnapshot) => void;
 
 const listeners = new Set<AccountListener>();
 
+const SAVED_ACCOUNTS_KEY = 'ironsky.savedAccounts.v1';
+
 let currentUser: User | null = null;
 let currentStatus: AuthStatus = 'loading';
 let currentProfile: PlayerProfile | null = null;
@@ -143,6 +161,86 @@ let hydratingFromCloud = false;
 let settingsSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let initialized = false;
 let registrationInFlight = false;
+let guestModeActive = false;
+
+function setAllPersistence(enabled: boolean): void {
+  setEconomyPersistence(enabled);
+  setSelectedTankPersistence(enabled);
+  setMatchHistoryPersistence(enabled);
+  setPlayerSkillPersistence(enabled);
+  setSettingsPersistence(enabled);
+}
+
+function readSavedAccountsRaw(): SavedAccountEntry[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(SAVED_ACCOUNTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const clean: SavedAccountEntry[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const r = item as Record<string, unknown>;
+      const uid = typeof r.uid === 'string' ? r.uid.trim() : '';
+      const nickname = typeof r.nickname === 'string' ? r.nickname.trim() : '';
+      const email = typeof r.email === 'string' ? r.email.trim() : '';
+      if (!uid || !nickname || !email) continue;
+      const role: AccountRole = r.role === 'owner' || r.role === 'admin' ? r.role : 'player';
+      clean.push({
+        uid,
+        nickname,
+        nicknameLower: normalizeNickname(typeof r.nicknameLower === 'string' ? r.nicknameLower : nickname),
+        email,
+        role,
+        lastUsedAt: Number(r.lastUsedAt) || 0,
+      });
+    }
+    clean.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+    return clean.slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedAccounts(list: SavedAccountEntry[]): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(list.slice(0, 12)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getSavedAccounts(): SavedAccountEntry[] {
+  return readSavedAccountsRaw();
+}
+
+export function removeSavedAccount(uid: string): SavedAccountEntry[] {
+  const next = readSavedAccountsRaw().filter((a) => a.uid !== uid);
+  writeSavedAccounts(next);
+  return next;
+}
+
+function rememberAccount(entry: { uid: string; nickname: string; email: string; role?: AccountRole }): void {
+  const email = entry.email.trim();
+  const nickname = entry.nickname.trim();
+  if (!entry.uid || !email || !nickname) return;
+  const existing = readSavedAccountsRaw().filter((a) => a.uid !== entry.uid);
+  const next: SavedAccountEntry[] = [
+    {
+      uid: entry.uid,
+      nickname,
+      nicknameLower: normalizeNickname(nickname),
+      email,
+      role: entry.role || 'player',
+      lastUsedAt: Date.now(),
+    },
+    ...existing,
+  ];
+  writeSavedAccounts(next);
+}
 
 function emit(): void {
   const snap: AccountSnapshot = {
@@ -386,6 +484,14 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
   }
 
   currentProfile = profile;
+  if (user.email) {
+    rememberAccount({
+      uid: user.uid,
+      nickname: profile.nickname,
+      email: user.email,
+      role: profile.role,
+    });
+  }
 
   if (!user.emailVerified || !profile.emailVerified) {
     currentStatus = 'needs_verification';
@@ -399,6 +505,8 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
     return;
   }
 
+  guestModeActive = false;
+  setAllPersistence(true);
   hydrateGameFromProfile(profile, isInitialLoad);
   await loadCloudMatchHistory(user.uid);
   currentStatus = 'authenticated';
@@ -411,6 +519,14 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
       if (!snap.exists()) return;
       const next = normalizeProfileData(user.uid, snap.data() as Record<string, unknown>);
       currentProfile = next;
+      if (user.email) {
+        rememberAccount({
+          uid: user.uid,
+          nickname: next.nickname,
+          email: user.email,
+          role: next.role,
+        });
+      }
       if (next.banned) {
         currentStatus = 'banned';
         clearPrivateSessionData();
@@ -455,11 +571,19 @@ export function initAccountStore(): void {
     if (!user) {
       detachProfileListener();
       clearPrivateSessionData();
-      currentStatus = 'unauthenticated';
+      if (guestModeActive) {
+        setAllPersistence(false);
+        currentStatus = 'guest';
+      } else {
+        setAllPersistence(true);
+        currentStatus = 'unauthenticated';
+      }
       emit();
       return;
     }
 
+    guestModeActive = false;
+    setAllPersistence(true);
     currentStatus = 'loading';
     emit();
     if (registrationInFlight) return;
@@ -471,14 +595,27 @@ export function initAccountStore(): void {
   });
 }
 
-export async function loginWithEmail(email: string, password: string): Promise<void> {
-  const eCheck = validateEmail(email);
-  if (!eCheck.ok) throw new Error(eCheck.error);
+export async function loginWithIdentifier(identifierRaw: string, password: string): Promise<void> {
+  const idCheck = validateLoginIdentifier(identifierRaw);
+  if (!idCheck.ok) throw new Error(idCheck.error);
   const pCheck = validatePassword(password);
   if (!pCheck.ok) throw new Error(pCheck.error);
 
+  const trimmed = identifierRaw.trim();
+  let emailToUse = trimmed;
+  if (idCheck.kind === 'nickname') {
+    const norm = normalizeNickname(trimmed);
+    const match = readSavedAccountsRaw().find((a) => a.nicknameLower === norm);
+    if (!match) {
+      throw new Error(t('storeErrNickLoginFirstUse'));
+    }
+    emailToUse = match.email;
+  }
+
+  guestModeActive = false;
+  setAllPersistence(true);
   try {
-    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    const cred = await signInWithEmailAndPassword(auth, emailToUse, password);
     await cred.user.reload();
     if (cred.user.emailVerified) {
       await cred.user.getIdToken(true);
@@ -487,6 +624,10 @@ export async function loginWithEmail(email: string, password: string): Promise<v
   } catch (err) {
     throw new Error(mapFirebaseErrorMessage(err));
   }
+}
+
+export async function loginWithEmail(email: string, password: string): Promise<void> {
+  return loginWithIdentifier(email, password);
 }
 
 export async function registerAccount(input: {
@@ -505,6 +646,9 @@ export async function registerAccount(input: {
     throw new Error(t('storeErrReservedNick'));
   }
 
+  guestModeActive = false;
+  setAllPersistence(true);
+
   let createdUser: User | null = null;
   registrationInFlight = true;
   try {
@@ -512,6 +656,7 @@ export async function registerAccount(input: {
     createdUser = cred.user;
     await updateProfile(createdUser, { displayName: nickname }).catch(() => undefined);
     await createProfileDocsAtomically(createdUser, nickname);
+    rememberAccount({ uid: createdUser.uid, nickname, email, role: 'player' });
   } catch (err) {
     if (createdUser) {
       try {
@@ -616,10 +761,28 @@ export async function requestPasswordReset(emailRaw: string): Promise<void> {
   }
 }
 
-export async function logoutAccount(): Promise<void> {
+export async function enterGuestMode(): Promise<void> {
+  guestModeActive = true;
   detachProfileListener();
+  setAllPersistence(false);
   clearPrivateSessionData();
-  await signOut(auth);
+  if (auth.currentUser) {
+    await signOut(auth).catch(() => undefined);
+  }
+  currentUser = null;
+  currentProfile = null;
+  currentStatus = 'guest';
+  emit();
+}
+
+export async function logoutAccount(): Promise<void> {
+  guestModeActive = false;
+  detachProfileListener();
+  setAllPersistence(true);
+  clearPrivateSessionData();
+  if (auth.currentUser) {
+    await signOut(auth);
+  }
   currentUser = null;
   currentStatus = 'unauthenticated';
   emit();

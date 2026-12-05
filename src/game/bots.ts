@@ -111,6 +111,8 @@ export interface BotUpdateOptions {
   huntPlayer?: boolean;
   smokeClouds?: readonly SmokeCloud[];
   simTime?: number;
+  playerTeam?: 'A' | 'B';
+  showEnemyMarkers?: boolean;
 }
 
 export class Bot {
@@ -172,6 +174,7 @@ export class Bot {
     this.marker.scale.set(0.022, 0.022, 1);
     this.marker.position.y = 4.6;
     this.marker.renderOrder = 999;
+    this.marker.visible = team === 'A';
     this.tank.root.add(this.marker);
 
     this.flankSign = index % 2 === 0 ? 1 : -1;
@@ -181,6 +184,18 @@ export class Bot {
     this.antiStuck = createAntiStuckState(this.tank.root.position.x, this.tank.root.position.z, this.tank.heading, index % 2 === 0 ? 1 : -1);
     this.baseSkill = rnd(0.88, 1.18);
     this.skill = this.baseSkill;
+  }
+
+  syncMarker(playerTeam: 'A' | 'B' = 'A', showEnemyMarkers = false): void {
+    const isAlly = this.team === playerTeam;
+    const hex = isAlly ? '#58e06a' : '#ff4a3a';
+    markers[hex] = markers[hex] || markerTexture(hex);
+    const mat = this.marker.material as THREE.SpriteMaterial;
+    if (mat.map !== markers[hex]) {
+      mat.map = markers[hex];
+      mat.needsUpdate = true;
+    }
+    this.marker.visible = this.tank.alive && (isAlly || showEnemyMarkers);
   }
 
   private _newObjective() {
@@ -366,7 +381,7 @@ export class Bot {
 
     const canBotRespawn = options.botRespawns ?? options.respawns !== false;
     const respawnDelay = options.respawnDelay ?? 14;
-    this.marker.visible = t.alive;
+    this.syncMarker(options.playerTeam ?? 'A', !!options.showEnemyMarkers);
     if (!t.alive) {
       t.update(dt, null, fx);
       t.updateTurret(dt, t.turretWorldYaw, t.gunElev);

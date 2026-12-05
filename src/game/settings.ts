@@ -181,7 +181,14 @@ export function onSettings(fn: Listener): () => void {
   return () => listeners.delete(fn);
 }
 
+let settingsPersistenceEnabled = true;
+
+export function setSettingsPersistence(enabled: boolean): void {
+  settingsPersistenceEnabled = enabled;
+}
+
 function persist(): void {
+  if (!settingsPersistenceEnabled) return;
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(settings));
     storage.ok = true;

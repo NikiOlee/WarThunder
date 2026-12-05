@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getAccountSnapshot,
   initAccountStore,
+  logoutAccount,
   subscribeAccount,
   type AccountSnapshot,
 } from '../firebase/accountStore';
@@ -118,6 +119,9 @@ export function MultiplayerOverlay() {
     return subscribeAccount((next) => {
       setSnap(next);
       setTankId(getSelectedTankId());
+      if (next.status !== 'authenticated') {
+        setOpen(false);
+      }
     });
   }, []);
 
@@ -138,7 +142,10 @@ export function MultiplayerOverlay() {
   useEffect(() => {
     const btn = document.getElementById('bNet');
     if (!btn) return;
-    const onClick = () => setOpen(true);
+    const onClick = () => {
+      if (getAccountSnapshot().status === 'guest') return;
+      setOpen(true);
+    };
     btn.addEventListener('click', onClick);
     return () => btn.removeEventListener('click', onClick);
   }, []);
@@ -561,9 +568,10 @@ export function MultiplayerOverlay() {
   /* ---------------- render ---------------- */
 
   if (!snap.profile || snap.status !== 'authenticated') {
+    const isGuest = snap.status === 'guest';
     return (
       <>
-        <NetBadge battle={battle} onOpen={() => setOpen(true)} />
+        {!isGuest && <NetBadge battle={battle} onOpen={() => setOpen(true)} />}
         {open && (
           <div className="net-backdrop" onClick={closeOverlay}>
             <div className="net-modal" onClick={(e) => e.stopPropagation()}>
@@ -574,8 +582,20 @@ export function MultiplayerOverlay() {
                 </button>
               </div>
               <div className="net-empty">
-                {t('netNeedAuth')}
+                {isGuest ? t('netGuestDisabled') : t('netNeedAuth')}
               </div>
+              {isGuest && (
+                <button
+                  type="button"
+                  className="net-btn wide"
+                  onClick={() => {
+                    closeOverlay();
+                    void logoutAccount();
+                  }}
+                >
+                  {t('authGuestSignInBtn')}
+                </button>
+              )}
             </div>
           </div>
         )}

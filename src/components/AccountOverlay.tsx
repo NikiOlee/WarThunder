@@ -4,13 +4,16 @@ import {
   claimInitialOwner,
   completeMissingProfile,
   demoteAdminByNickname,
+  enterGuestMode,
   fetchAdminsList,
   getAccountSnapshot,
+  getSavedAccounts,
   initAccountStore,
-  loginWithEmail,
+  loginWithIdentifier,
   logoutAccount,
   promoteAdminByNickname,
   registerAccount,
+  removeSavedAccount,
   requestPasswordReset,
   resendVerificationEmail,
   runAdminCommand,
@@ -18,8 +21,9 @@ import {
   type AccountSnapshot,
   type AdminListEntry,
   type AdminTargetSummary,
+  type SavedAccountEntry,
 } from '../firebase/accountStore';
-import { OWNER_DEVELOPER_EMAIL } from '../firebase/accountValidation';
+import { buildPlusAliasEmail, OWNER_DEVELOPER_EMAIL } from '../firebase/accountValidation';
 import { getAllTanks } from '../game/tanks';
 import { getLanguage, setLanguage, t } from '../game/i18n';
 import { onSettings, type SupportedLanguage } from '../game/settings';
@@ -58,9 +62,13 @@ export function AccountOverlay() {
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountEntry[]>(() => getSavedAccounts());
+  const [usePlusAlias, setUsePlusAlias] = useState(false);
 
   // Profile & Admin modals
   const [profileOpen, setProfileOpen] = useState(false);
+  const [switchTarget, setSwitchTarget] = useState<SavedAccountEntry | null>(null);
+  const [switchPassword, setSwitchPassword] = useState('');
   const [adminOpen, setAdminOpen] = useState(false);
   const [adminTab, setAdminTab] = useState<AdminTab>('admins');
 
@@ -81,12 +89,15 @@ export function AccountOverlay() {
     initAccountStore();
     return subscribeAccount((next) => {
       setSnap(next);
+      setSavedAccounts(getSavedAccounts());
       document.body.dataset.auth = next.status;
-      if (next.status === 'authenticated') {
+      if (next.status === 'authenticated' || next.status === 'guest') {
         setErrorMsg(null);
       }
       if (next.status !== 'authenticated') {
         setProfileOpen(false);
+        setSwitchTarget(null);
+        setSwitchPassword('');
         setAdminOpen(false);
       }
     });
@@ -139,14 +150,75 @@ export function AccountOverlay() {
     clearAlerts();
     setBusy(true);
     try {
-      await loginWithEmail(email, password);
+      await loginWithIdentifier(email, password);
       setPassword('');
+      setSavedAccounts(getSavedAccounts());
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
       setBusy(false);
     }
   };
+
+  const handleGuestEnter = async () => {
+    clearAlerts();
+    setBusy(true);
+    try {
+      await enterGuestMode();
+      setPassword('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSwitchAccountSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!switchTarget) return;
+    clearAlerts();
+    setBusy(true);
+    try {
+      await loginWithIdentifier(switchTarget.email, switchPassword);
+      setSwitchTarget(null);
+      setSwitchPassword('');
+      setProfileOpen(false);
+      setSavedAccounts(getSavedAccounts());
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartTwinOnSameEmail = async () => {
+    const baseEmail = snap.email || '';
+    const alias = buildPlusAliasEmail(baseEmail, 'alt' + (savedAccounts.length + 1));
+    clearAlerts();
+    setBusy(true);
+    try {
+      await logoutAccount();
+      setProfileOpen(false);
+      setAdminOpen(false);
+      setAuthMode('register');
+      setEmail(alias || baseEmail);
+      setNickname('');
+      setPassword('');
+      setConfirmPassword('');
+      setUsePlusAlias(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleForgetSavedAccount = (targetUid: string) => {
+    const next = removeSavedAccount(targetUid);
+    setSavedAccounts(next);
+    if (switchTarget?.uid === targetUid) {
+      setSwitchTarget(null);
+      setSwitchPassword('');
+    }
+  };
+
+  const effectiveRegEmail = usePlusAlias ? buildPlusAliasEmail(email, nickname || 'alt') || email : email;
 
   const handleRegister = async (e: FormEvent) => {
     e.preventDefault();
@@ -155,12 +227,14 @@ export function AccountOverlay() {
     try {
       const res = await registerAccount({
         nickname,
-        email,
+        email: effectiveRegEmail,
         password,
         confirmPassword,
       });
       setPassword('');
       setConfirmPassword('');
+      setUsePlusAlias(false);
+      setSavedAccounts(getSavedAccounts());
       if (res.verificationEmailSent) {
         setCooldownSec(60);
         setSuccessMsg(t('authMsgRegCreatedSent'));
@@ -338,8 +412,8 @@ export function AccountOverlay() {
     }
   };
 
-  // 1. Unauthenticated / Verification / Loading gate
-  if (snap.status !== 'authenticated') {
+  // 1. Unauthenticated / Verification / Loading gate (Guest skips gate and plays offline)
+  if (snap.status !== 'authenticated' && snap.status !== 'guest') {
     return (
       <div className="auth-gate" data-testid="auth-gate">
         <div className="panel auth-panel" data-testid="auth-panel">
@@ -454,14 +528,53 @@ export function AccountOverlay() {
               {errorMsg && <div className="auth-alert auth-alert-err" role="alert">{errorMsg}</div>}
               {successMsg && <div className="auth-alert auth-alert-ok">{successMsg}</div>}
 
+              {savedAccounts.length > 0 && (
+                <div className="auth-saved-box" data-testid="auth-saved-list">
+                  <div className="auth-saved-label">{t('authSavedAccountsTitle')}</div>
+                  <div className="auth-saved-chips">
+                    {savedAccounts.map((acc) => {
+                      const selected =
+                        email.trim().toLowerCase() === acc.nicknameLower ||
+                        email.trim().toLowerCase() === acc.email.toLowerCase();
+                      return (
+                        <div key={acc.uid} className={'auth-saved-chip' + (selected ? ' on' : '')}>
+                          <button
+                            type="button"
+                            className="auth-saved-pick"
+                            onClick={() => {
+                              clearAlerts();
+                              setEmail(acc.nickname);
+                            }}
+                            disabled={busy}
+                            data-testid={`saved-acc-${acc.nicknameLower}`}
+                          >
+                            <b>{acc.nickname}</b>
+                            <span>{acc.email}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="auth-saved-del"
+                            aria-label={t('netBtnRemove')}
+                            onClick={() => handleForgetSavedAccount(acc.uid)}
+                            disabled={busy}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <label className="auth-field">
-                <span>{t('authFieldEmail')}</span>
+                <span>{t('authFieldLoginId')}</span>
                 <input
-                  type="email"
-                  autoComplete="email"
+                  type="text"
+                  autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="commander@example.com"
+                  placeholder={t('authLoginIdPlaceholder')}
                   required
                   disabled={busy}
                   data-testid="login-email"
@@ -522,6 +635,19 @@ export function AccountOverlay() {
                   {t('authBtnForgotPass')}
                 </button>
               </div>
+
+              <div className="auth-guest-divider">
+                <button
+                  type="button"
+                  className="btn dim auth-guest-btn"
+                  onClick={handleGuestEnter}
+                  disabled={busy}
+                  data-testid="btn-guest-login"
+                >
+                  {t('authBtnGuestLogin')}
+                </button>
+                <div className="auth-guest-note">{t('authGuestLoginHint')}</div>
+              </div>
             </form>
           )}
 
@@ -561,6 +687,22 @@ export function AccountOverlay() {
                   data-testid="reg-email"
                 />
               </label>
+
+              <label className="auth-alias-check">
+                <input
+                  type="checkbox"
+                  checked={usePlusAlias}
+                  onChange={(e) => setUsePlusAlias(e.target.checked)}
+                  disabled={busy}
+                  data-testid="reg-plus-alias"
+                />
+                <span>{t('authRegPlusAliasToggle')}</span>
+              </label>
+              {usePlusAlias && email.includes('@') && (
+                <div className="auth-alias-preview">
+                  {t('authRegPlusAliasPreview', { email: effectiveRegEmail })}
+                </div>
+              )}
 
               <label className="auth-field">
                 <span>{t('authRegPassLabel')}</span>
@@ -658,6 +800,36 @@ export function AccountOverlay() {
     );
   }
 
+  if (snap.status === 'guest') {
+    return (
+      <>
+        {!inBattle && (
+          <div className="account-hud-chip guest" data-testid="guest-chip">
+            <div className="account-chip-info">
+              <span className="account-chip-nick" data-testid="guest-nickname">
+                {t('authGuestTitle')}
+              </span>
+              <span className="account-role-tag role-guest">
+                {t('authGuestNoSaveBadge')}
+              </span>
+            </div>
+            <div className="account-chip-actions">
+              <button
+                type="button"
+                className="account-chip-btn"
+                onClick={handleLogout}
+                disabled={busy}
+                data-testid="btn-guest-signin"
+              >
+                {t('authGuestSignInBtn')}
+              </button>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
   const profile = snap.profile;
   if (!profile) return null;
 
@@ -692,6 +864,9 @@ export function AccountOverlay() {
               className="account-chip-btn"
               onClick={() => {
                 clearAlerts();
+                setSavedAccounts(getSavedAccounts());
+                setSwitchTarget(null);
+                setSwitchPassword('');
                 setProfileOpen(true);
                 setAdminOpen(false);
               }}
@@ -766,6 +941,97 @@ export function AccountOverlay() {
               <div className="profile-stat">
                 <span>{t('authStatDamage')}</span>
                 <b>{profile.stats.damageDealt}</b>
+              </div>
+            </div>
+
+            <div className="profile-switcher-box" data-testid="profile-account-switcher">
+              <div className="profile-switcher-head">{t('authSwitchSectionTitle')}</div>
+              <div className="profile-switcher-list">
+                {savedAccounts.map((acc) => {
+                  const isCurrent = acc.uid === profile.uid;
+                  const isPicking = switchTarget?.uid === acc.uid;
+                  return (
+                    <div key={acc.uid} className={'profile-switcher-row' + (isCurrent ? ' current' : '')}>
+                      <div className="profile-switcher-info">
+                        <b>{acc.nickname}</b>
+                        <span>{acc.email}</span>
+                      </div>
+                      <div className="profile-switcher-actions">
+                        {isCurrent ? (
+                          <span className="profile-current-tag">{t('authSwitchActiveBadge')}</span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="account-chip-btn"
+                              onClick={() => {
+                                clearAlerts();
+                                setSwitchTarget(isPicking ? null : acc);
+                                setSwitchPassword('');
+                              }}
+                              disabled={busy}
+                              data-testid={`btn-switch-acc-${acc.nicknameLower}`}
+                            >
+                              {t('authSwitchBtn')}
+                            </button>
+                            <button
+                              type="button"
+                              className="auth-saved-del"
+                              onClick={() => handleForgetSavedAccount(acc.uid)}
+                              disabled={busy}
+                              aria-label={t('netBtnRemove')}
+                            >
+                              ✕
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {switchTarget && (
+                <form onSubmit={handleSwitchAccountSubmit} className="profile-switch-form" data-testid="profile-switch-form">
+                  <div className="auth-sub" style={{ textAlign: 'left', marginBottom: 6 }}>
+                    {t('authSwitchEnterPassFor', { nick: switchTarget.nickname })}
+                  </div>
+                  <div className="admin-inline-form">
+                    <input
+                      type="password"
+                      value={switchPassword}
+                      onChange={(e) => setSwitchPassword(e.target.value)}
+                      placeholder={t('authPassPlaceholder')}
+                      required
+                      disabled={busy}
+                      data-testid="switch-account-password"
+                    />
+                    <button type="submit" className="btn" disabled={busy} data-testid="btn-confirm-switch">
+                      {busy ? t('authLoggingIn') : t('authBtnLogin')}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="auth-actions-row">
+                <button
+                  type="button"
+                  className="btn dim"
+                  onClick={handleStartTwinOnSameEmail}
+                  disabled={busy}
+                  data-testid="btn-create-twin-account"
+                >
+                  {t('authCreateTwinBtn')}
+                </button>
+                <button
+                  type="button"
+                  className="btn dim"
+                  onClick={handleLogout}
+                  disabled={busy}
+                  data-testid="btn-add-other-account"
+                >
+                  {t('authAddOtherBtn')}
+                </button>
               </div>
             </div>
 

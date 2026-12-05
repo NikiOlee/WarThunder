@@ -429,6 +429,27 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       bots.push(b);
     }
     rebuildTankLists();
+    syncMarkers();
+  }
+
+  const SNIPER_FOV = [14, 7, 3.5];
+  const BINOC_FOV = [18, 9, 4.5];
+  const flags = { ai: true, timeScale: 1, fps: false, svCheats: false, enemyHighlight: false };
+  function syncMarkers() {
+    for (let i = 0; i < bots.length; i++) {
+      bots[i].syncMarker(tank.team, flags.enemyHighlight);
+    }
+    for (const rig of remoteRigs.values()) {
+      rig.syncPlate(tank.team, flags.enemyHighlight);
+    }
+  }
+  function enforceCheatsOff() {
+    flags.svCheats = false;
+    tank.god = false;
+    flags.ai = true;
+    flags.timeScale = 1;
+    flags.enemyHighlight = false;
+    syncMarkers();
   }
 
   syncTeamRoster(getModeDef(DEFAULT_MODE_ID));
@@ -459,16 +480,6 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       composer = null;
       renderPass = null;
     }
-  }
-
-  const SNIPER_FOV = [14, 7, 3.5];
-  const BINOC_FOV = [18, 9, 4.5];
-  const flags = { ai: true, timeScale: 1, fps: false, svCheats: false };
-  function enforceCheatsOff() {
-    flags.svCheats = false;
-    tank.god = false;
-    flags.ai = true;
-    flags.timeScale = 1;
   }
   let state: 'menu' | 'play' | 'pause' | 'matchEnd' | 'benchmark' = 'menu';
   let cachedSceneEnv: THREE.Texture | null = scene.environment;
@@ -1000,6 +1011,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         b.tank.matchAssists = 0;
       }
     }
+    syncMarkers();
     spectating = false;
     spectateTarget = null;
     spectateIdx = 0;
@@ -1119,6 +1131,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     );
     bots.push(b);
     rebuildTankLists();
+    syncMarkers();
   }
 
   function removeBots(team: 'A' | 'B' | null) {
@@ -1188,6 +1201,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     canOpen: () => state !== 'menu' && getModeDef(currentModeId).allowConsole,
     allowCheats: () => getModeDef(currentModeId).allowCheats,
     enforceCheatsOff,
+    syncMarkers,
   };
   const gcon = new GameConsole($('console'), game);
 
@@ -1219,7 +1233,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   }
 
   function startPlay(fresh: boolean) {
-    if (document.body.dataset.auth && document.body.dataset.auth !== 'authenticated') {
+    if (document.body.dataset.auth && document.body.dataset.auth !== 'authenticated' && document.body.dataset.auth !== 'guest') {
       return;
     }
     audio.init();
@@ -1807,7 +1821,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       state === 'menu' &&
       !hangarOpen &&
       ui.currentScreen === 'main' &&
-      (!document.body.dataset.auth || document.body.dataset.auth === 'authenticated') &&
+      (!document.body.dataset.auth || document.body.dataset.auth === 'authenticated' || document.body.dataset.auth === 'guest') &&
       !e.repeat &&
       (e.code === 'Enter' || e.code === 'Space') &&
       !(document.activeElement instanceof HTMLButtonElement)
@@ -3841,10 +3855,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   let lastAuthStatus = getAccountSnapshot().status;
   let lastAccountTankId: string | null = null;
   const unsubAccount = subscribeAccount((accSnap) => {
-    if (accSnap.status === 'authenticated' && accSnap.profile) {
+    if ((accSnap.status === 'authenticated' && accSnap.profile) || accSnap.status === 'guest') {
       const nextSelected = getSelectedTankId();
       tank.name = getPlayerTankDisplayName();
       ui.refreshSilver();
+      ui.syncAuthUi();
       if (!battleStarted && lastAccountTankId !== nextSelected) {
         lastAccountTankId = nextSelected;
         syncMenuTank(nextSelected);
@@ -3859,6 +3874,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         ui.show(ui.currentScreen);
       }
       if (
+        accSnap.status === 'authenticated' &&
         lastAuthStatus !== 'authenticated' &&
         typeof window !== 'undefined' &&
         new URLSearchParams(window.location.search).get('autostart') === '1' &&
@@ -3870,6 +3886,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       lastAccountTankId = null;
       tank.name = getPlayerTankDisplayName();
       ui.refreshSilver();
+      ui.syncAuthUi();
       if (state !== 'menu') {
         matchEnded = true;
         battleStarted = false;
@@ -4280,7 +4297,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
 
     const activeMode = getModeDef(currentModeId);
-    if ((!activeMode.allowCheats || !flags.svCheats) && (flags.svCheats || tank.god || !flags.ai || flags.timeScale !== 1)) {
+    if ((!activeMode.allowCheats || !flags.svCheats) && (flags.svCheats || tank.god || !flags.ai || flags.timeScale !== 1 || flags.enemyHighlight)) {
       enforceCheatsOff();
     }
     dt *= flags.timeScale;
@@ -4448,7 +4465,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     tank.root.updateMatrixWorld(true);
 
     if (netActive) {
-      for (const rig of remoteRigs.values()) rig.update(dt);
+      for (const rig of remoteRigs.values()) rig.update(dt, false, flags.enemyHighlight);
       const localState = readTankNetState(tank, netLocalUid);
       // Repeat the flag until the host revives us: the state channel is lossy.
       if (netRespawnRequested) localState.respawn = true;
@@ -4472,8 +4489,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
           huntPlayer: !!activeMode.huntPlayer && b.team === 'B',
           smokeClouds,
           simTime,
+          playerTeam: tank.team,
+          showEnemyMarkers: flags.enemyHighlight,
         });
       } else {
+        b.syncMarker(tank.team, flags.enemyHighlight);
         b.tank.update(dt, { throttle: 0, steer: 0, brake: true }, ballistics.fx);
       }
     }
@@ -4932,8 +4952,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         }
       }
     } else {
+      const cheatHighlightOn = flags.enemyHighlight && state === 'play' && !matchEnded;
       for (let i = 0; i < allTanksList.length; i++) {
-        allTanksList[i].setThermalHighlight(false, false);
+        allTanksList[i].setThermalHighlight(cheatHighlightOn, allTanksList[i].team !== tank.team);
       }
       if (hudCache.weakspotVisible) {
         hudCache.weakspotVisible = false;
@@ -5073,10 +5094,12 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
           ballistics.addTarget(t);
         },
         netIsHost,
+        tank.team,
       );
       remoteRigs.set(p.uid, rig);
     }
     rebuildTankLists();
+    syncMarkers();
     // Close game windows and forget an earlier fallback so the cursor can lock.
     if (gcon.open) gcon.close();
     setScoreboardOpen(false);
@@ -5199,7 +5222,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       t.hp = 0;
       t.destroy(false);
     }
-    b.marker.visible = s.alive;
+    b.syncMarker(tank.team, flags.enemyHighlight);
     t.root.position.set(s.x, s.y, s.z);
     t.heading = s.heading;
     t.turretYaw = s.turretYaw;

@@ -119,6 +119,8 @@ export interface PresenceDoc {
 /* Netcode payloads                                                    */
 /* ------------------------------------------------------------------ */
 
+export type NetAbilityType = 'galix_overdrive' | 'afghanit_shield' | 'trophy_reflect';
+
 export interface TankNetState {
   uid: string;
   team: NetTeam;
@@ -136,6 +138,10 @@ export interface TankNetState {
   assists: number;
   /** Set by a client once after it respawned so the host can restore HP. */
   respawn?: boolean;
+  /** Active protective shield replicated from host authoritative state. */
+  shield?: 'afghanit' | 'trophy_reflect' | null;
+  /** Active GALIX overdrive state replicated from host authoritative state. */
+  overdrive?: boolean;
 }
 
 export interface ShotNetData {
@@ -156,6 +162,14 @@ export interface ShotNetData {
   type?: string;
   mgDamage?: number;
   isMg?: boolean;
+  kind?: 'ballistic' | 'amp' | 'kstam';
+  targetUid?: string | null;
+  targetBotIndex?: number | null;
+  targetX?: number;
+  targetY?: number;
+  targetZ?: number;
+  splashRadius?: number;
+  splashDamage?: number;
 }
 
 export interface RaidPlaneNetState {
@@ -217,6 +231,7 @@ export type NetMessage =
   | { t: 'hello'; uid: string; nickname: string; tankId: string }
   | { t: 'client-state'; state: TankNetState }
   | { t: 'shot'; uid: string; shot: ShotNetData }
+  | { t: 'ability'; uid: string; ability: NetAbilityType }
   | {
       t: 'snapshot';
       seq: number;

@@ -43,14 +43,20 @@ import { createUI } from './ui';
 import { attachTouchControls } from './touchControls';
 import { getSelectedTankId, DEFAULT_TANK_ID } from './tanks';
 import {
+  NET_ABILITY_COOLDOWN_TOLERANCE_SEC,
   RemoteTankRig,
+  ampShotToNetData,
+  applyRemoteAbilityActivation,
+  kstamShotToNetData,
   readShotNetData,
   readTankNetState,
+  shouldFreezeSimulationOnPause,
   shotFromNetData,
   type NetHooks,
 } from './netplay';
 import type {
   AirRaidNetSnapshot,
+  NetAbilityType,
   NetMode,
   NetStartConfig,
   NetTeam,
@@ -1594,84 +1600,85 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     $('specTargetHp').textContent = `(${Math.max(0, Math.round(spectateTarget.hp))}/${spectateTarget.maxHp} ${t('hudHpUnit')})`;
   }
 
+  function spawnGalixSmokeEffect(sourceTank: Tank) {
+    const ab = sourceTank.stats.ability;
+    const ring = createSmokeRing(
+      sourceTank.root.position.x,
+      sourceTank.root.position.y,
+      sourceTank.root.position.z,
+      sourceTank.heading,
+      simTime,
+      ab?.smokeDuration ?? 8.5,
+      ab?.smokeRadius ?? 9.5,
+    );
+    smokeClouds.push(...ring);
+
+    const c0 = ring[0];
+    for (let p = 0; p < 10; p++) {
+      ballistics.fx.emit({
+        x: c0.x + (Math.random() - 0.5) * 3.0,
+        y: c0.y + Math.random() * 1.6,
+        z: c0.z + (Math.random() - 0.5) * 3.0,
+        vx: (Math.random() - 0.5) * 5.5,
+        vy: 2.2 + Math.random() * 2.8,
+        vz: (Math.random() - 0.5) * 5.5,
+        life: 3.4 + Math.random() * 1.4,
+        s0: 5.5,
+        s1: 17.5,
+        r: 0.86,
+        g: 0.88,
+        b: 0.91,
+        a: 0.84,
+        drag: 0.65,
+      });
+    }
+
+    const origins = sourceTank.getGalixPodWorldOrigins();
+    for (let i = 1; i < ring.length; i++) {
+      const c = ring[i];
+      const orig = origins[(i - 1) % origins.length];
+      const mesh = new THREE.Mesh(galixCanisterGeo, galixCanisterMat);
+      mesh.position.copy(orig);
+      scene.add(mesh);
+      galixGrenades.push({
+        mesh,
+        sx: orig.x,
+        sy: orig.y,
+        sz: orig.z,
+        ex: c.x,
+        ey: c.y + 0.4,
+        ez: c.z,
+        age: 0,
+        duration: 0.38 + (i % 2) * 0.05,
+        trailAcc: 0,
+      });
+      ballistics.fx.emit({
+        additive: true,
+        x: orig.x,
+        y: orig.y,
+        z: orig.z,
+        vx: (c.x - orig.x) * 1.6,
+        vy: 3.5,
+        vz: (c.z - orig.z) * 1.6,
+        life: 0.24,
+        s0: 1.35,
+        s1: 0.25,
+        r: 0.75,
+        g: 0.94,
+        b: 1.0,
+        a: 0.95,
+      });
+    }
+  }
+
   function triggerPlayerAbility() {
     if (state !== 'play' || !tank.alive || spectating || matchEnded || consoleOpen || scoreboardOpen) return;
     const res = tank.activateAbility();
     if (!res.activated) return;
     if (res.spawnSmoke) {
-      const ab = tank.stats.ability;
-      const ring = createSmokeRing(
-        tank.root.position.x,
-        tank.root.position.y,
-        tank.root.position.z,
-        tank.heading,
-        simTime,
-        ab?.smokeDuration ?? 8.5,
-        ab?.smokeRadius ?? 9.5,
-      );
-      smokeClouds.push(...ring);
+      spawnGalixSmokeEffect(tank);
       audio.play('galix', tank.root.position, 0.9, true);
       showMsg(t('msgGalixActivated'), '#78f0ff');
-
-      // Immediate central smoke burst + launcher flash
-      const c0 = ring[0];
-      for (let p = 0; p < 10; p++) {
-        ballistics.fx.emit({
-          x: c0.x + (Math.random() - 0.5) * 3.0,
-          y: c0.y + Math.random() * 1.6,
-          z: c0.z + (Math.random() - 0.5) * 3.0,
-          vx: (Math.random() - 0.5) * 5.5,
-          vy: 2.2 + Math.random() * 2.8,
-          vz: (Math.random() - 0.5) * 5.5,
-          life: 3.4 + Math.random() * 1.4,
-          s0: 5.5,
-          s1: 17.5,
-          r: 0.86,
-          g: 0.88,
-          b: 0.91,
-          a: 0.84,
-          drag: 0.65,
-        });
-      }
-
-      // Launch 6 animated 3D GALIX smoke canisters from turret pods along parabolic arcs
-      const origins = tank.getGalixPodWorldOrigins();
-      for (let i = 1; i < ring.length; i++) {
-        const c = ring[i];
-        const orig = origins[(i - 1) % origins.length];
-        const mesh = new THREE.Mesh(galixCanisterGeo, galixCanisterMat);
-        mesh.position.copy(orig);
-        scene.add(mesh);
-        galixGrenades.push({
-          mesh,
-          sx: orig.x,
-          sy: orig.y,
-          sz: orig.z,
-          ex: c.x,
-          ey: c.y + 0.4,
-          ez: c.z,
-          age: 0,
-          duration: 0.38 + (i % 2) * 0.05,
-          trailAcc: 0,
-        });
-        // Pod muzzle discharge flash
-        ballistics.fx.emit({
-          additive: true,
-          x: orig.x,
-          y: orig.y,
-          z: orig.z,
-          vx: (c.x - orig.x) * 1.6,
-          vy: 3.5,
-          vz: (c.z - orig.z) * 1.6,
-          life: 0.24,
-          s0: 1.35,
-          s1: 0.25,
-          r: 0.75,
-          g: 0.94,
-          b: 1.0,
-          a: 0.95,
-        });
-      }
     } else if (res.type === 'thermal_sight') {
       audio.play('thermal', tank.root.position, 0.85, true);
       showMsg(t('msgThermalActivated'), '#66f4d4');
@@ -1687,6 +1694,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     } else if (res.primed) {
       audio.play('dm63', tank.root.position, 0.65, true);
       showMsg(t('msgDm63Primed'), '#ffd27a');
+    }
+    if (netActive && (res.type === 'galix_overdrive' || res.type === 'afghanit_shield' || res.type === 'trophy_reflect')) {
+      netHooks.onLocalAbility?.(res.type);
     }
   }
 
@@ -1716,16 +1726,35 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       const targetTank = allTanksList[idx];
       tank.muzzleWorld(_gm);
       tank.gunDirection(_gd);
+      const ampDmg = ab2.damage ?? 150;
+      const ampSplashDmg = ab2.splashDamage ?? 40;
+      const ampSplashRad = ab2.splashRadius ?? 5;
       ballistics.fireAmp({
         pos: _gm,
         dir: _gd,
         target: targetTank,
-        damage: ab2.damage ?? 150,
-        splashDamage: ab2.splashDamage ?? 40,
-        splashRadius: ab2.splashRadius ?? 5,
+        damage: ampDmg,
+        splashDamage: ampSplashDmg,
+        splashRadius: ampSplashRad,
         visualOnly: netActive && !netIsHost,
         owner: tank,
       });
+      if (netActive) {
+        const ids = netTargetIds(targetTank);
+        netHooks.onLocalShot?.(
+          ampShotToNetData({
+            pos: _gm,
+            dir: _gd,
+            damage: ampDmg,
+            splashDamage: ampSplashDmg,
+            splashRadius: ampSplashRad,
+            targetUid: ids.targetUid,
+            targetBotIndex: ids.targetBotIndex,
+            targetPos: targetTank.root.position,
+          }),
+          false,
+        );
+      }
       kick += mode === 'third' ? 0.015 : 0.003;
       shake = mode === 'third' ? 0.12 : 0;
       showMsg(t('msgAmpFired', { target: targetTank.name }), '#ffcb45');
@@ -1769,6 +1798,21 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
           visualOnly: netActive && !netIsHost,
           owner: tank,
         });
+        if (netActive) {
+          const ids = netTargetIds(kstamLockTarget);
+          netHooks.onLocalShot?.(
+            kstamShotToNetData({
+              pos: _gm,
+              dir: _gd,
+              damage: launched.damage,
+              splashRadius: launched.splashRadius,
+              targetUid: ids.targetUid,
+              targetBotIndex: ids.targetBotIndex,
+              targetPos: kstamLockTarget.root.position,
+            }),
+            false,
+          );
+        }
         kick += mode === 'third' ? 0.015 : 0.003;
         shake = mode === 'third' ? 0.14 : 0;
         showMsg(t('msgKstamFired'), '#45ff7a');
@@ -3790,6 +3834,19 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   });
 
   ballistics.onApsIntercept((e) => {
+    if (netActive && netIsHost) {
+      const shooterUid = netUidOfTank(e.owner);
+      const targetUid = netUidOfTank(e.target);
+      if (shooterUid || targetUid) {
+        netHooks.onNetHit?.({
+          shooterUid,
+          targetUid,
+          result: 'aps',
+          damage: 0,
+          destroyed: false,
+        });
+      }
+    }
     if (e.target === tank) {
       showMsg(t('msgTrophyIntercept'), '#78f0ff');
       shake = Math.max(shake, 0.14);
@@ -3799,6 +3856,19 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   });
 
   ballistics.onShieldIntercept((e) => {
+    if (netActive && netIsHost) {
+      const shooterUid = netUidOfTank(e.owner);
+      const targetUid = netUidOfTank(e.target);
+      if (shooterUid || targetUid) {
+        netHooks.onNetHit?.({
+          shooterUid,
+          targetUid,
+          result: e.kind,
+          damage: 0,
+          destroyed: false,
+        });
+      }
+    }
     if (e.kind === 'afghanit') {
       if (e.target === tank) {
         showMsg(t('msgAfghanitIntercept'), '#42f0ff');
@@ -4284,7 +4354,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       scheduleNext();
       return;
     }
-    if (state === 'pause' || state === 'matchEnd') {
+    if (shouldFreezeSimulationOnPause(state, netActive)) {
       // Сцена заморожена: перерисовываем только несколько кадров после входа в паузу
       // и после смены настроек/размера окна, дальше кадр не меняется.
       if (idleFrames < 4) {
@@ -4295,6 +4365,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       scheduleNext();
       return;
     }
+    const isPausedOnline = netActive && state === 'pause';
 
     const activeMode = getModeDef(currentModeId);
     if ((!activeMode.allowCheats || !flags.svCheats) && (flags.svCheats || tank.god || !flags.ai || flags.timeScale !== 1 || flags.enemyHighlight)) {
@@ -4452,20 +4523,22 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
     const K = settings.keys;
     const touchActive = settings.controlMode === 'touch' && !!touchCtl;
-    const input = {
-      throttle: clamp((keys[K.forward] ? 1 : 0) - (keys[K.back] ? 1 : 0) + (touchActive ? touchCtl!.state.throttle : 0), -1, 1),
-      steer: clamp((keys[K.left] ? 1 : 0) - (keys[K.right] ? 1 : 0) + (touchActive ? touchCtl!.state.steer : 0), -1, 1),
-      brake: !!keys[K.brake],
-    };
+    const input = isPausedOnline
+      ? { throttle: 0, steer: 0, brake: true }
+      : {
+          throttle: clamp((keys[K.forward] ? 1 : 0) - (keys[K.back] ? 1 : 0) + (touchActive ? touchCtl!.state.throttle : 0), -1, 1),
+          steer: clamp((keys[K.left] ? 1 : 0) - (keys[K.right] ? 1 : 0) + (touchActive ? touchCtl!.state.steer : 0), -1, 1),
+          brake: !!keys[K.brake],
+        };
     tank.update(dt, input, ballistics.fx);
-    if (tank.alive && !matchEnded) {
+    if (!isPausedOnline && tank.alive && !matchEnded) {
       tank.updateTurret(dt, aim.yaw, aim.elev);
       tank.updateMgAim(mgAim.yaw, mgAim.elev);
     }
     tank.root.updateMatrixWorld(true);
 
     if (netActive) {
-      for (const rig of remoteRigs.values()) rig.update(dt, false, flags.enemyHighlight);
+      for (const rig of remoteRigs.values()) rig.update(dt, false, flags.enemyHighlight, ballistics.fx);
       const localState = readTankNetState(tank, netLocalUid);
       // Repeat the flag until the host revives us: the state channel is lossy.
       if (netRespawnRequested) localState.respawn = true;
@@ -4791,15 +4864,19 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       fireQueued = false;
       if (canRespawnInMode(activeMode)) {
         playerDeadT += dt;
-        deadEl.style.display = 'flex';
-        if (netActive) {
-          deadEl.textContent = netRespawnRequested
-            ? t('hudNetWaitRespawn')
-            : t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
+        if (isPausedOnline) {
+          deadEl.style.display = 'none';
         } else {
-          deadEl.textContent = t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
+          deadEl.style.display = 'flex';
+          if (netActive) {
+            deadEl.textContent = netRespawnRequested
+              ? t('hudNetWaitRespawn')
+              : t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
+          } else {
+            deadEl.textContent = t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
+          }
         }
-        if (playerDeadT > 6) {
+        if (!isPausedOnline && playerDeadT > 6) {
           if (netActive && !netIsHost) {
             // Host is authoritative over health: ask it to revive us and wait.
             if (!netRespawnRequested) {
@@ -4820,7 +4897,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
             deadEl.style.display = 'none';
           }
         }
-      } else if (canSpectateInMode(activeMode) && roundPhase === 'active') {
+      } else if (!isPausedOnline && canSpectateInMode(activeMode) && roundPhase === 'active') {
         deadEl.style.display = 'none';
         const allies = getAliveAllies();
         if (allies.length > 0) {
@@ -4873,9 +4950,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       if (msgT < 0.4) msgEl.style.opacity = String(Math.max(0, msgT / 0.4));
     }
 
-    const firingPrimary = mouseDown || fireQueued || (touchActive && touchCtl!.state.fireHeld);
+    const firingPrimary = !isPausedOnline && (mouseDown || fireQueued || (touchActive && touchCtl!.state.fireHeld));
     fireQueued = false;
-    if (!spectating && firingPrimary && (locked || touchActive) && mode !== 'binoc' && !consoleOpen && !scoreboardOpen) {
+    if (!isPausedOnline && !spectating && firingPrimary && (locked || touchActive) && mode !== 'binoc' && !consoleOpen && !scoreboardOpen) {
       const shot = tank.fire();
       if (shot) {
         const isSkyShot = shot.dir.y > 0.08 && isShotIntoSky(shot.dir.y, aim.range, !!world.raycast(shot.pos, shot.dir, 650));
@@ -4895,8 +4972,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         }
       }
     }
-    const firingMg = !!keys[K.mg] || (touchActive && touchCtl!.state.mgHeld);
-    if (!spectating && !matchEnded && firingMg && mode !== 'binoc' && !consoleOpen && !scoreboardOpen) {
+    const firingMg = !isPausedOnline && (!!keys[K.mg] || (touchActive && touchCtl!.state.mgHeld));
+    if (!isPausedOnline && !spectating && !matchEnded && firingMg && mode !== 'binoc' && !consoleOpen && !scoreboardOpen) {
       const mgShot = tank.fireMg();
       if (mgShot) {
         ballistics.fire({ ...mgShot, owner: tank, visualOnly: netActive && !netIsHost });
@@ -5037,7 +5114,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     audio.engineUpdate(
       Math.abs(tank.speed) / tank.stats.maxSpeed,
       input.throttle,
-      tank.alive && !spectating,
+      !isPausedOnline && tank.alive && !spectating,
       tank.spec.engineAudio ?? 'diesel',
     );
     updateHud(dt);
@@ -5246,16 +5323,126 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (!matchEnded) finishMatch(winner, 0);
   }
 
+  function netTargetIds(targetTank: Tank | null): { targetUid: string | null; targetBotIndex: number | null } {
+    if (!targetTank) return { targetUid: null, targetBotIndex: null };
+    const uid = netUidOfTank(targetTank);
+    if (uid) return { targetUid: uid, targetBotIndex: null };
+    for (let i = 0; i < bots.length; i++) {
+      if (bots[i].team === 'B' && bots[i].tank === targetTank) {
+        return { targetUid: null, targetBotIndex: bots[i].index };
+      }
+    }
+    return { targetUid: null, targetBotIndex: null };
+  }
+
+  function netTankByUidOrBot(targetUid?: string | null, targetBotIndex?: number | null): Tank | null {
+    if (targetUid) {
+      if (targetUid === netLocalUid) return tank;
+      return remoteRigs.get(targetUid)?.tank ?? null;
+    }
+    if (typeof targetBotIndex === 'number') {
+      return bots.find((b) => b.team === 'B' && b.index === targetBotIndex)?.tank ?? null;
+    }
+    return null;
+  }
+
   function netFireRemoteShot(uid: string, shot: ShotNetData, isMg: boolean) {
     const rig = remoteRigs.get(uid);
-    if (!rig) return;
+    if (!rig || !rig.tank.alive) return;
+    if (shot.kind === 'amp') {
+      const ab2 = rig.tank.spec.secondaryAbility;
+      if (!ab2 || ab2.type !== 'amp_homing' || !rig.tank.secondaryAbilityState) return;
+      if (rig.tank.secondaryAbilityState.cooldownRemaining > NET_ABILITY_COOLDOWN_TOLERANCE_SEC) return;
+      rig.tank.secondaryAbilityState.cooldownRemaining = ab2.cooldown ?? 15;
+      rig.tank.recoil = 1;
+      const target = netTankByUidOrBot(shot.targetUid, shot.targetBotIndex);
+      ballistics.fireAmp({
+        pos: new THREE.Vector3(shot.x, shot.y, shot.z),
+        dir: new THREE.Vector3(shot.dx, shot.dy, shot.dz).normalize(),
+        target,
+        damage: ab2.damage ?? shot.gunDamage ?? 150,
+        splashDamage: ab2.splashDamage ?? shot.splashDamage ?? 40,
+        splashRadius: ab2.splashRadius ?? shot.splashRadius ?? 5,
+        owner: rig.tank,
+      });
+      return;
+    }
+    if (shot.kind === 'kstam') {
+      const ab = rig.tank.spec.ability;
+      if (!ab || ab.type !== 'kstam_missile' || !rig.tank.abilityState) return;
+      if (rig.tank.abilityState.cooldownRemaining > NET_ABILITY_COOLDOWN_TOLERANCE_SEC) return;
+      rig.tank.abilityState.primed = false;
+      rig.tank.abilityState.cooldownRemaining = ab.cooldown ?? 18;
+      rig.tank.recoil = 1;
+      const target = netTankByUidOrBot(shot.targetUid, shot.targetBotIndex);
+      const targetPoint = target
+        ? target.root.position
+        : new THREE.Vector3(shot.targetX ?? shot.x, shot.targetY ?? shot.y, shot.targetZ ?? shot.z);
+      ballistics.fireKstam({
+        pos: new THREE.Vector3(shot.x, shot.y, shot.z),
+        dir: new THREE.Vector3(shot.dx, shot.dy, shot.dz).normalize(),
+        target,
+        targetPoint,
+        splashRadius: ab.splashRadius ?? shot.splashRadius ?? 10,
+        damage: ab.damage ?? shot.gunDamage ?? 500,
+        owner: rig.tank,
+      });
+      return;
+    }
     rig.tank.recoil = 1;
     ballistics.fire({ ...shotFromNetData(shot, isMg), owner: rig.tank });
   }
 
   function netShowShot(uid: string | null, shot: ShotNetData, isMg: boolean) {
     const owner = uid ? remoteRigs.get(uid)?.tank ?? null : null;
+    if (shot.kind === 'amp') {
+      const target = netTankByUidOrBot(shot.targetUid, shot.targetBotIndex);
+      ballistics.fireAmp({
+        pos: new THREE.Vector3(shot.x, shot.y, shot.z),
+        dir: new THREE.Vector3(shot.dx, shot.dy, shot.dz).normalize(),
+        target,
+        damage: shot.gunDamage ?? 150,
+        splashDamage: shot.splashDamage ?? 40,
+        splashRadius: shot.splashRadius ?? 5,
+        visualOnly: true,
+        owner,
+      });
+      return;
+    }
+    if (shot.kind === 'kstam') {
+      const target = netTankByUidOrBot(shot.targetUid, shot.targetBotIndex);
+      const targetPoint = target
+        ? target.root.position
+        : new THREE.Vector3(shot.targetX ?? shot.x, shot.targetY ?? shot.y, shot.targetZ ?? shot.z);
+      ballistics.fireKstam({
+        pos: new THREE.Vector3(shot.x, shot.y, shot.z),
+        dir: new THREE.Vector3(shot.dx, shot.dy, shot.dz).normalize(),
+        target,
+        targetPoint,
+        splashRadius: shot.splashRadius ?? 10,
+        damage: shot.gunDamage ?? 500,
+        visualOnly: true,
+        owner,
+      });
+      return;
+    }
     ballistics.fire({ ...shotFromNetData(shot, isMg), owner, visualOnly: true });
+  }
+
+  function netShowAbility(uid: string, ability: NetAbilityType) {
+    const rig = remoteRigs.get(uid);
+    if (!rig || !rig.tank.alive) return;
+    const res = applyRemoteAbilityActivation(rig.tank.abilityState, rig.tank.spec.ability, ability, netIsHost);
+    if (!res.activated) return;
+    if (res.spawnSmoke) {
+      rig.tank.triggerGalixPodAnim();
+      spawnGalixSmokeEffect(rig.tank);
+      audio.play('galix', rig.tank.root.position, 0.9, false);
+    } else if (res.type === 'afghanit_shield') {
+      audio.play('afghanit', rig.tank.root.position, 0.85, false);
+    } else if (res.type === 'trophy_reflect') {
+      audio.play('trophyReflect', rig.tank.root.position, 0.85, false);
+    }
   }
 
   function netShowImpact(x: number, y: number, z: number) {
@@ -5372,6 +5559,33 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   }
 
   function netShowHit(asVictim: boolean, result: string, damage: number, destroyed = false) {
+    if (result === 'aps') {
+      if (asVictim) {
+        showMsg(t('msgTrophyIntercept'), '#78f0ff');
+        shake = Math.max(shake, 0.14);
+      } else {
+        showMsg(t('msgTrophyEnemyBlocked'), '#ffd27a');
+      }
+      return;
+    }
+    if (result === 'afghanit') {
+      if (asVictim) {
+        showMsg(t('msgAfghanitIntercept'), '#42f0ff');
+        shake = Math.max(shake, 0.14);
+      } else {
+        showMsg(t('msgAfghanitEnemyBlocked'), '#ffd27a');
+      }
+      return;
+    }
+    if (result === 'trophy_reflect') {
+      if (asVictim) {
+        showMsg(t('msgTrophyReflectBlocked'), '#ffcb45');
+        shake = Math.max(shake, 0.14);
+      } else {
+        showMsg(t('msgTrophyReflectedBack'), '#ff6a4a');
+      }
+      return;
+    }
     if (asVictim) {
       shake = Math.max(shake, 0.5);
       showMsg(t('msgYouWereHit', { res: getCombatResultText(result) }), '#ff9a7a');
@@ -5604,6 +5818,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       endMatch: netEndMatch,
       fireRemoteShot: netFireRemoteShot,
       showShot: netShowShot,
+      showAbility: netShowAbility,
       showImpact: netShowImpact,
       removePlayer: netRemovePlayer,
       setConnectionLabel: netSetConnectionLabel,

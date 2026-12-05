@@ -4013,76 +4013,6 @@ export class Tank {
       }
     }
 
-    if (this._galixAnimT > 0) {
-      this._galixAnimT = Math.max(0, this._galixAnimT - dt);
-      const phase = this._galixAnimT / 0.72;
-      const recoilWave = Math.sin(phase * Math.PI) * phase;
-      for (let i = 0; i < this._galixPods.length; i++) {
-        const gp = this._galixPods[i];
-        gp.mesh.position.set(
-          gp.baseX - gp.sx * 0.08 * recoilWave,
-          gp.baseY - 0.05 * recoilWave,
-          gp.baseZ - 0.09 * recoilWave,
-        );
-      }
-      if (this._galixAnimT === 0) {
-        for (let i = 0; i < this._galixPods.length; i++) {
-          const gp = this._galixPods[i];
-          gp.mesh.position.set(gp.baseX, gp.baseY, gp.baseZ);
-        }
-      }
-    }
-
-    if (fx && overdrive.active && this.alive && this.root.visible && this._lodTier !== 'low') {
-      this._overdriveEmitAcc += dt;
-      while (this._overdriveEmitAcc >= 0.045) {
-        this._overdriveEmitAcc -= 0.045;
-        const cs = Math.cos(this.heading);
-        const sn = Math.sin(this.heading);
-        for (const sx of [-0.72, 0.72]) {
-          const ex = p.x + fx_ * -3.55 + cs * sx;
-          const ey = p.y + 1.28;
-          const ez = p.z + fz_ * -3.55 - sn * sx;
-          // Turbo exhaust flame core
-          fx.emit({
-            additive: true,
-            x: ex,
-            y: ey,
-            z: ez,
-            vx: -fx_ * 8.5 + (Math.random() - 0.5) * 1.4,
-            vy: 0.4 + Math.random() * 1.1,
-            vz: -fz_ * 8.5 + (Math.random() - 0.5) * 1.4,
-            life: 0.22 + Math.random() * 0.12,
-            s0: 0.65,
-            s1: 0.15,
-            r: 0.45,
-            g: 0.85,
-            b: 1.0,
-            a: 0.9,
-          });
-          // Boosted exhaust smoke ribbon
-          fx.emit({
-            x: ex - fx_ * 0.2,
-            y: ey + 0.05,
-            z: ez - fz_ * 0.2,
-            vx: -fx_ * 5.2 + (Math.random() - 0.5) * 1.6,
-            vy: 0.8 + Math.random() * 1.2,
-            vz: -fz_ * 5.2 + (Math.random() - 0.5) * 1.6,
-            life: 0.55 + Math.random() * 0.25,
-            s0: 0.9,
-            s1: 2.8,
-            r: 0.78,
-            g: 0.84,
-            b: 0.9,
-            a: 0.44,
-            drag: 1.5,
-          });
-        }
-      }
-    } else {
-      this._overdriveEmitAcc = 0;
-    }
-
     if (fx && this.root.visible && this._lodTier !== 'low') {
       const dustRate = overdrive.active ? 26 : 16;
       this._dust += Math.min(1.4, (sAbs + Math.abs(this.yawRate) * 8) / 10) * dustRate * dt;
@@ -4111,6 +4041,113 @@ export class Tank {
         });
       }
     }
+
+    this._stepGalixAndShieldVisuals(dt, fx, overdrive.active);
+
+    this._applyPose();
+  }
+
+  triggerGalixPodAnim(): void {
+    this._galixAnimT = 0.72;
+    this._springV += 0.92;
+  }
+
+  /** Step non-driving systems (APS, abilities, reload, shields, wreck FX) for network-driven remote tanks. */
+  stepRemoteSystems(dt: number, fx: Particles | null): void {
+    if (dt <= 0) return;
+    const st = this.stats;
+    if (!this.alive) {
+      this._wreckFx(dt, fx);
+    }
+    if (this.immobT > 0) this.immobT = Math.max(0, this.immobT - dt);
+    if (this.gunDownT > 0) this.gunDownT = Math.max(0, this.gunDownT - dt);
+    if (this.reloadTimer > 0) this.reloadTimer = Math.max(0, this.reloadTimer - dt);
+    if (this.alive) {
+      stepMgState(this.mgState, st.mg, dt);
+      if (this.apsState) stepApsState(this.apsState, dt);
+      if (this.abilityState) stepAbilityState(this.abilityState, dt);
+      if (this.secondaryAbilityState) stepAbilityState(this.secondaryAbilityState, dt);
+    }
+    this.recoil = Math.max(0, this.recoil - dt * 2.2);
+    const overdrive = this.alive ? getOverdriveMultipliers(this.abilityState, st.ability) : { speedMult: 1, accelMult: 1, active: false };
+    this._stepGalixAndShieldVisuals(dt, fx, overdrive.active);
+    this._applyPose();
+  }
+
+  private _stepGalixAndShieldVisuals(dt: number, fx: Particles | null, overdriveActive: boolean): void {
+    const st = this.stats;
+    const p = this.root.position;
+    const fx_ = Math.sin(this.heading);
+    const fz_ = Math.cos(this.heading);
+
+    if (this._galixAnimT > 0 && dt > 0) {
+      this._galixAnimT = Math.max(0, this._galixAnimT - dt);
+      const phase = this._galixAnimT / 0.72;
+      const recoilWave = Math.sin(phase * Math.PI) * phase;
+      for (let i = 0; i < this._galixPods.length; i++) {
+        const gp = this._galixPods[i];
+        gp.mesh.position.set(
+          gp.baseX - gp.sx * 0.08 * recoilWave,
+          gp.baseY - 0.05 * recoilWave,
+          gp.baseZ - 0.09 * recoilWave,
+        );
+      }
+      if (this._galixAnimT === 0) {
+        for (let i = 0; i < this._galixPods.length; i++) {
+          const gp = this._galixPods[i];
+          gp.mesh.position.set(gp.baseX, gp.baseY, gp.baseZ);
+        }
+      }
+    }
+
+    if (fx && overdriveActive && this.alive && this.root.visible && this._lodTier !== 'low' && dt > 0) {
+      this._overdriveEmitAcc += dt;
+      while (this._overdriveEmitAcc >= 0.045) {
+        this._overdriveEmitAcc -= 0.045;
+        const cs = Math.cos(this.heading);
+        const sn = Math.sin(this.heading);
+        for (const sx of [-0.72, 0.72]) {
+          const ex = p.x + fx_ * -3.55 + cs * sx;
+          const ey = p.y + 1.28;
+          const ez = p.z + fz_ * -3.55 - sn * sx;
+          fx.emit({
+            additive: true,
+            x: ex,
+            y: ey,
+            z: ez,
+            vx: -fx_ * 8.5 + (Math.random() - 0.5) * 1.4,
+            vy: 0.4 + Math.random() * 1.1,
+            vz: -fz_ * 8.5 + (Math.random() - 0.5) * 1.4,
+            life: 0.22 + Math.random() * 0.12,
+            s0: 0.65,
+            s1: 0.15,
+            r: 0.45,
+            g: 0.85,
+            b: 1.0,
+            a: 0.9,
+          });
+          fx.emit({
+            x: ex - fx_ * 0.2,
+            y: ey + 0.05,
+            z: ez - fz_ * 0.2,
+            vx: -fx_ * 5.2 + (Math.random() - 0.5) * 1.6,
+            vy: 0.8 + Math.random() * 1.2,
+            vz: -fz_ * 5.2 + (Math.random() - 0.5) * 1.6,
+            life: 0.55 + Math.random() * 0.25,
+            s0: 0.9,
+            s1: 2.8,
+            r: 0.78,
+            g: 0.84,
+            b: 0.9,
+            a: 0.44,
+            drag: 1.5,
+          });
+        }
+      }
+    } else if (!overdriveActive || !this.alive) {
+      this._overdriveEmitAcc = 0;
+    }
+
     if (this._shieldGroup) {
       const shieldActive =
         this.alive &&
@@ -4124,8 +4161,6 @@ export class Tank {
         if (this._shieldDomeMat) this._shieldDomeMat.opacity = 0.08 + pulse * 0.14;
       }
     }
-
-    this._applyPose();
   }
 
   applyRemoteState(

@@ -1,13 +1,25 @@
 import * as THREE from 'three';
 import { Tank } from './tank';
+import type { Particles } from './ballistics';
 import type { GameWorld } from './world';
-import type { NetTeam, RaidNetEvent, ShotNetData, TankNetState } from '../net/types';
+import {
+  activateAbility,
+  getOverdriveMultipliers,
+  isAfghanitActive,
+  isTrophyReflectActive,
+  type AbilityActivationResult,
+  type TankAbilitySpec,
+  type TankAbilityState,
+} from './abilities';
+import type { NetAbilityType, NetTeam, RaidNetEvent, ShotNetData, TankNetState } from '../net/types';
 
 export interface NetHooks {
   /** Called every rendered frame with the local player's authoritative state. */
   onLocalState?(state: TankNetState): void;
-  /** Called when the local player fires a shell / MG burst. */
+  /** Called when the local player fires a shell / MG burst / missile. */
   onLocalShot?(shot: ShotNetData, isMg: boolean): void;
+  /** Called when the local player triggers a synced ability (shield / overdrive). */
+  onLocalAbility?(ability: NetAbilityType): void;
   /** Called when the local player's tank is destroyed. */
   onLocalDeath?(): void;
   /** Called when the local player's tank has respawned locally. */
@@ -78,6 +90,60 @@ function nameplate(text: string, isAlly: boolean): THREE.Sprite {
   return sprite;
 }
 
+export function shouldFreezeSimulationOnPause(state: string, netActive: boolean): boolean {
+  if (state === 'matchEnd') return true;
+  if (state === 'pause') return !netActive;
+  return false;
+}
+
+export const NET_ABILITY_COOLDOWN_TOLERANCE_SEC = 0.6;
+
+export function applyRemoteAbilityActivation(
+  state: TankAbilityState | null | undefined,
+  spec: TankAbilitySpec | undefined,
+  ability: NetAbilityType,
+  authoritative: boolean,
+): AbilityActivationResult {
+  if (!state || !spec || spec.type !== ability) {
+    return { activated: false, type: spec?.type ?? null, spawnSmoke: false, primed: false };
+  }
+  if (authoritative) {
+    if (state.cooldownRemaining > NET_ABILITY_COOLDOWN_TOLERANCE_SEC) {
+      return { activated: false, type: spec.type, spawnSmoke: false, primed: false };
+    }
+    if (state.activeRemaining > 0.001) {
+      return { activated: false, type: spec.type, spawnSmoke: false, primed: false };
+    }
+    state.cooldownRemaining = 0;
+  } else {
+    state.cooldownRemaining = 0;
+    state.activeRemaining = 0;
+  }
+  return activateAbility(state, spec);
+}
+
+export function syncVisualShieldAndOverdriveFromNetState(
+  state: TankAbilityState | null | undefined,
+  spec: TankAbilitySpec | undefined,
+  netState: Pick<TankNetState, 'alive' | 'shield' | 'overdrive'>,
+): void {
+  if (!state || !spec) return;
+  if (!netState.alive) {
+    state.activeRemaining = 0;
+    return;
+  }
+  if (spec.type === 'afghanit_shield') {
+    if (netState.shield === 'afghanit') state.activeRemaining = Math.max(state.activeRemaining, 0.25);
+    else if (netState.shield !== undefined) state.activeRemaining = 0;
+  } else if (spec.type === 'trophy_reflect') {
+    if (netState.shield === 'trophy_reflect') state.activeRemaining = Math.max(state.activeRemaining, 0.25);
+    else if (netState.shield !== undefined) state.activeRemaining = 0;
+  } else if (spec.type === 'galix_overdrive') {
+    if (netState.overdrive === true) state.activeRemaining = Math.max(state.activeRemaining, 0.25);
+    else if (netState.overdrive === false) state.activeRemaining = 0;
+  }
+}
+
 export class RemoteTankRig {
   readonly tank: Tank;
   readonly uid: string;
@@ -127,10 +193,11 @@ export class RemoteTankRig {
   }
 
   /** Interpolate the visual tank toward the last received network state. */
-  update(dt: number, snap = false, showEnemyMarkers = false): void {
+  update(dt: number, snap = false, showEnemyMarkers = false, fx: Particles | null = null): void {
     const target = this.target;
     const t = this.tank;
     if (!target) {
+      t.stepRemoteSystems(dt, fx);
       this.syncPlate(this.localTeam, showEnemyMarkers);
       return;
     }
@@ -146,6 +213,7 @@ export class RemoteTankRig {
       t.matchDeaths = target.deaths;
       t.matchAssists = target.assists;
       if (target.alive) t.hp = target.hp;
+      syncVisualShieldAndOverdriveFromNetState(t.abilityState, t.spec.ability, target);
     }
 
     if (this.authoritative && this.respawnOrigin) {
@@ -175,6 +243,8 @@ export class RemoteTankRig {
     // With dt = 0 update() does not change the tilt, so align explicitly.
     t.alignToGround();
     t.updateTurret(0, t.turretYaw, t.gunElev);
+    // Step non-driving systems (APS cooldown, shield durations/pulse, wreck FX) with real dt.
+    t.stepRemoteSystems(dt, fx);
     t.root.updateMatrixWorld(true);
     this.syncPlate(this.localTeam, showEnemyMarkers);
   }
@@ -221,6 +291,14 @@ export class RemoteTankRig {
 }
 
 export function readTankNetState(tank: Tank, uid: string): TankNetState {
+  const shield: TankNetState['shield'] = !tank.alive
+    ? null
+    : isAfghanitActive(tank.abilityState, tank.spec.ability)
+      ? 'afghanit'
+      : isTrophyReflectActive(tank.abilityState, tank.spec.ability)
+        ? 'trophy_reflect'
+        : null;
+  const overdrive = tank.alive ? getOverdriveMultipliers(tank.abilityState, tank.spec.ability).active : false;
   return {
     uid,
     team: tank.team,
@@ -236,6 +314,8 @@ export function readTankNetState(tank: Tank, uid: string): TankNetState {
     kills: tank.matchKills,
     deaths: tank.matchDeaths,
     assists: tank.matchAssists,
+    shield,
+    overdrive,
   };
 }
 
@@ -270,6 +350,79 @@ export function readShotNetData(shot: {
     ignoreAps: shot.ignoreAps,
     type: shot.type,
     mgDamage: shot.mgDamage,
+    kind: 'ballistic',
+  };
+}
+
+export function ampShotToNetData(params: {
+  pos: { x: number; y: number; z: number };
+  dir: { x: number; y: number; z: number };
+  damage: number;
+  splashDamage: number;
+  splashRadius: number;
+  targetUid: string | null;
+  targetBotIndex: number | null;
+  targetPos: { x: number; y: number; z: number };
+}): ShotNetData {
+  return {
+    x: params.pos.x,
+    y: params.pos.y,
+    z: params.pos.z,
+    dx: params.dir.x,
+    dy: params.dir.y,
+    dz: params.dir.z,
+    speed: 135,
+    caliber: 0.12,
+    penetrationMm: 9999,
+    maxRange: 2500,
+    gunDamage: params.damage,
+    fixedDamage: params.damage,
+    ignoreArmor: true,
+    ignoreAps: true,
+    type: 'AMP',
+    kind: 'amp',
+    targetUid: params.targetUid,
+    targetBotIndex: params.targetBotIndex,
+    targetX: params.targetPos.x,
+    targetY: params.targetPos.y,
+    targetZ: params.targetPos.z,
+    splashRadius: params.splashRadius,
+    splashDamage: params.splashDamage,
+  };
+}
+
+export function kstamShotToNetData(params: {
+  pos: { x: number; y: number; z: number };
+  dir: { x: number; y: number; z: number };
+  damage: number;
+  splashRadius: number;
+  targetUid: string | null;
+  targetBotIndex: number | null;
+  targetPos: { x: number; y: number; z: number };
+}): ShotNetData {
+  return {
+    x: params.pos.x,
+    y: params.pos.y,
+    z: params.pos.z,
+    dx: params.dir.x,
+    dy: params.dir.y,
+    dz: params.dir.z,
+    speed: 120,
+    caliber: 0.12,
+    penetrationMm: 9999,
+    maxRange: 2500,
+    gunDamage: params.damage,
+    fixedDamage: params.damage,
+    ignoreArmor: true,
+    ignoreAps: true,
+    type: 'KSTAM',
+    kind: 'kstam',
+    targetUid: params.targetUid,
+    targetBotIndex: params.targetBotIndex,
+    targetX: params.targetPos.x,
+    targetY: params.targetPos.y,
+    targetZ: params.targetPos.z,
+    splashRadius: params.splashRadius,
   };
 }
 

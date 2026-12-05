@@ -96,6 +96,7 @@ class ChannelSet {
       msg.t === 'start' ||
       msg.t === 'match-end' ||
       msg.t === 'shot' ||
+      msg.t === 'ability' ||
       msg.t === 'hit' ||
       msg.t === 'assist' ||
       msg.t === 'respawn' ||

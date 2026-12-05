@@ -4,6 +4,7 @@ import { isMatchJoinable } from './matchGuard';
 import type {
   AirRaidNetSnapshot,
   MatchDoc,
+  NetAbilityType,
   NetMessage,
   NetMode,
   NetPlayerInfo,
@@ -36,6 +37,7 @@ interface EngineNetApi {
   endMatch(winner: NetTeam): void;
   fireRemoteShot(uid: string, shot: ShotNetData, isMg: boolean): void;
   showShot(uid: string | null, shot: ShotNetData, isMg: boolean): void;
+  showAbility?(uid: string, ability: NetAbilityType): void;
   showImpact(x: number, y: number, z: number): void;
   showHit(asVictim: boolean, result: string, damage: number, destroyed: boolean): void;
   showAssist(): void;
@@ -313,8 +315,11 @@ export class NetBattleController {
 
   private pushSnapshot(): void {
     const api = engine();
-    if (!api || !this.localState) return;
-    const players: TankNetState[] = [this.localState];
+    if (!api) return;
+    const localState = api.getLocalState() || this.localState;
+    if (!localState) return;
+    this.localState = localState;
+    const players: TankNetState[] = [localState];
     for (const uid of this.remoteStates.keys()) {
       if (uid === this.localUid) continue;
       if (!this.activePlayers.some((p) => p.uid === uid)) continue;
@@ -387,6 +392,16 @@ export class NetBattleController {
           }
         } else {
           api?.showShot(msg.uid, msg.shot, !!msg.shot.isMg);
+        }
+        break;
+      case 'ability':
+        if (this.isHost) {
+          api?.showAbility?.(from, msg.ability);
+          for (const [peerUid, peer] of this.peers) {
+            if (peer.isOpen && peerUid !== from) peer.send({ t: 'ability', uid: from, ability: msg.ability });
+          }
+        } else {
+          api?.showAbility?.(msg.uid, msg.ability);
         }
         break;
       case 'snapshot': {
@@ -479,6 +494,11 @@ export class NetBattleController {
   handleLocalShot(shot: ShotNetData, isMg: boolean): void {
     if (this.status !== 'live') return;
     this.sendHost({ t: 'shot', uid: this.localUid, shot: { ...shot, isMg } });
+  }
+
+  handleLocalAbility(ability: NetAbilityType): void {
+    if (this.status !== 'live') return;
+    this.sendHost({ t: 'ability', uid: this.localUid, ability });
   }
 
   handleNetHit(e: {
@@ -588,6 +608,7 @@ export function createNetHooks(): NetHooks {
   return {
     onLocalState: (s) => controller.handleLocalState(s),
     onLocalShot: (shot, isMg) => controller.handleLocalShot(shot, isMg),
+    onLocalAbility: (ability) => controller.handleLocalAbility(ability),
     onLocalDeath: () => undefined,
     onLocalRespawn: () => controller.handleLocalRespawn(),
     onMatchEnd: (winner) => controller.handleMatchEnd(winner),

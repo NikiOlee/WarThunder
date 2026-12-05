@@ -1,5 +1,6 @@
 import { ClientPeer, HostPeer } from './rtc';
-import { leaveMatchCleanup, setMatchStatus, subscribeMatch } from './social';
+import { cancelQueue, leaveMatchCleanup, setMatchStatus, subscribeMatch } from './social';
+import { isMatchJoinable } from './matchGuard';
 import type {
   AirRaidNetSnapshot,
   MatchDoc,
@@ -109,6 +110,7 @@ export class NetBattleController {
   private ended = false;
   private winner: NetTeam | null = null;
   private started = false;
+  private dismissedMatches = new Set<string>();
   private listener: ((snap: NetBattleSnapshot) => void) | null = null;
 
   snapshot(): NetBattleSnapshot {
@@ -142,6 +144,7 @@ export class NetBattleController {
   /* ---------------------------------------------------------------- */
 
   joinMatch(matchId: string, localUid: string): void {
+    if (this.dismissedMatches.has(matchId)) return;
     if (this.matchId === matchId && this.status !== 'idle' && this.status !== 'ended') return;
     this.leave(true);
     this.matchId = matchId;
@@ -149,10 +152,26 @@ export class NetBattleController {
     this.setStatus('signaling', t('netErrConnectingMatch'));
     this.unsubMatch = subscribeMatch(matchId, (match) => {
       if (!match) {
+        if (this.hostStartTimer) {
+          clearTimeout(this.hostStartTimer);
+          this.hostStartTimer = null;
+        }
         this.setStatus('failed', t('netErrMatchGone'));
         return;
       }
       const first = !this.match;
+      if (first && !isMatchJoinable(match, this.localUid, Date.now())) {
+        this.dismissedMatches.add(matchId);
+        this.leave(true);
+        this.emit();
+        return;
+      }
+      if (!first && !this.started && match.status === 'ended') {
+        this.dismissedMatches.add(matchId);
+        this.leave(true);
+        this.emit();
+        return;
+      }
       this.match = match;
       this.activePlayers = match.players;
       this.isHost = match.hostUid === this.localUid;
@@ -240,7 +259,8 @@ export class NetBattleController {
   }
 
   private hostStart(): void {
-    if (this.started || !this.match) return;
+    if (this.started || this.ended || !this.match) return;
+    if (this.match.status === 'ended' || this.dismissedMatches.has(this.match.id)) return;
     this.started = true;
     if (this.hostStartTimer) {
       clearTimeout(this.hostStartTimer);
@@ -381,6 +401,8 @@ export class NetBattleController {
         if (msg.ended && msg.winner && !this.ended) {
           this.ended = true;
           this.winner = msg.winner;
+          if (this.matchId) this.dismissedMatches.add(this.matchId);
+          if (this.localUid) void cancelQueue(this.localUid);
           api.endMatch(msg.winner);
           this.setStatus('ended', t('netStatusEnded'));
         }
@@ -405,6 +427,8 @@ export class NetBattleController {
         if (!this.isHost) {
           this.ended = true;
           this.winner = msg.winner;
+          if (this.matchId) this.dismissedMatches.add(this.matchId);
+          if (this.localUid) void cancelQueue(this.localUid);
           api?.setTeamScores(msg.scores[0], msg.scores[1]);
           api?.endMatch(msg.winner);
           this.setStatus('ended', t('netStatusEnded'));
@@ -495,6 +519,8 @@ export class NetBattleController {
     if (!this.isHost || this.ended) return;
     this.ended = true;
     this.winner = winner;
+    if (this.matchId) this.dismissedMatches.add(this.matchId);
+    if (this.localUid) void cancelQueue(this.localUid);
     const scores = engine()?.getScores() || [0, 0];
     this.broadcast({ t: 'match-end', winner, scores: [scores[0], scores[1]] });
     if (this.matchId) void setMatchStatus(this.matchId, 'ended');
@@ -531,7 +557,11 @@ export class NetBattleController {
     const api = engine();
     if (api?.isActive()) api.stopMatch();
 
+    if (this.matchId && (this.ended || !silent)) {
+      this.dismissedMatches.add(this.matchId);
+    }
     if (this.matchId && this.localUid) void leaveMatchCleanup(this.matchId, this.localUid);
+    else if (this.localUid) void cancelQueue(this.localUid);
 
     this.match = null;
     this.matchId = null;

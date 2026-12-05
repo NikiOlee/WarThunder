@@ -456,13 +456,18 @@ export async function tryFormMatch(uid: string, mode: NetMode): Promise<string |
   const me = mySnap.data() as QueueDoc;
   if (me.status !== 'waiting' || me.mode !== mode) return null;
 
-  const poolSnap = await getDocs(query(collection(db, 'matchmaking'), where('mode', '==', mode)));
   const t = now();
+  if (t - Math.max(me.joinedAt, me.updatedAt) > QUEUE_STALE_MS) {
+    await cancelQueue(uid);
+    return null;
+  }
+
+  const poolSnap = await getDocs(query(collection(db, 'matchmaking'), where('mode', '==', mode)));
   const waiting: QueueDoc[] = [];
   poolSnap.forEach((d) => {
     const q = d.data() as QueueDoc;
     if (!q || q.status !== 'waiting') return;
-    if (t - q.joinedAt > QUEUE_STALE_MS) return;
+    if (t - Math.max(q.joinedAt, q.updatedAt) > QUEUE_STALE_MS) return;
     waiting.push(q);
   });
 

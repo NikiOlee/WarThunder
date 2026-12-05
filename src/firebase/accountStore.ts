@@ -788,6 +788,21 @@ export async function logoutAccount(): Promise<void> {
   emit();
 }
 
+export async function deleteUnfinishedAccount(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error(t('storeErrLoginReq'));
+  try {
+    removeSavedAccount(user.uid);
+    await user.delete();
+    currentUser = null;
+    currentProfile = null;
+    currentStatus = 'unauthenticated';
+    emit();
+  } catch (err) {
+    throw new Error(mapFirebaseErrorMessage(err));
+  }
+}
+
 export async function saveSelectedTankToCloud(tankId: string): Promise<void> {
   if (currentStatus !== 'authenticated' || !currentUser) return;
   const path = `users/${currentUser.uid}`;

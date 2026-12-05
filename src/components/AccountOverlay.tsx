@@ -3,6 +3,7 @@ import {
   checkEmailVerificationStatus,
   claimInitialOwner,
   completeMissingProfile,
+  deleteUnfinishedAccount,
   demoteAdminByNickname,
   enterGuestMode,
   fetchAdminsList,
@@ -191,7 +192,11 @@ export function AccountOverlay() {
 
   const handleStartTwinOnSameEmail = async () => {
     const baseEmail = snap.email || '';
-    const alias = buildPlusAliasEmail(baseEmail, 'alt' + (savedAccounts.length + 1));
+    let idx = Math.max(2, savedAccounts.length + 1);
+    while (savedAccounts.some((a) => a.email.toLowerCase().includes(`+alt${idx}@`))) {
+      idx++;
+    }
+    const alias = buildPlusAliasEmail(baseEmail, 'alt' + idx);
     clearAlerts();
     setBusy(true);
     try {
@@ -260,6 +265,20 @@ export function AccountOverlay() {
       } else {
         setErrorMsg(res.warning || t('authMsgProfileCreated'));
       }
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteUnfinished = async () => {
+    clearAlerts();
+    setBusy(true);
+    try {
+      await deleteUnfinishedAccount();
+      setSavedAccounts(getSavedAccounts());
+      setAuthMode('register');
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -476,9 +495,20 @@ export function AccountOverlay() {
               <button type="submit" className="btn" disabled={busy}>
                 {busy ? t('authSaving') : t('authBtnCreateProfile')}
               </button>
-              <button type="button" className="btn dim" onClick={handleLogout} disabled={busy}>
-                {t('authBtnLogoutFull')}
-              </button>
+              <div className="auth-actions-row">
+                <button
+                  type="button"
+                  className="btn dim"
+                  onClick={handleDeleteUnfinished}
+                  disabled={busy}
+                  data-testid="btn-delete-unfinished"
+                >
+                  {t('authBtnDeleteUnfinished')}
+                </button>
+                <button type="button" className="btn dim" onClick={handleLogout} disabled={busy}>
+                  {t('authBtnLogoutShort')}
+                </button>
+              </div>
             </form>
           )}
 

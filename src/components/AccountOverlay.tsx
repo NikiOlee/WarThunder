@@ -4,46 +4,29 @@ import {
   claimInitialOwner,
   completeMissingProfile,
   deleteUnfinishedAccount,
-  demoteAdminByNickname,
   enterGuestMode,
-  fetchAdminsList,
   getAccountSnapshot,
   getSavedAccounts,
   initAccountStore,
+  isProfileMutedNow,
   loginWithIdentifier,
   logoutAccount,
-  promoteAdminByNickname,
   registerAccount,
   removeSavedAccount,
   requestPasswordReset,
   resendVerificationEmail,
-  runAdminCommand,
   subscribeAccount,
   type AccountSnapshot,
-  type AdminListEntry,
-  type AdminTargetSummary,
   type SavedAccountEntry,
 } from '../firebase/accountStore';
 import { buildPlusAliasEmail, OWNER_DEVELOPER_EMAIL } from '../firebase/accountValidation';
-import { getAllTanks } from '../game/tanks';
+import { getRoleRank, type ModerationTabId } from '../firebase/roles';
 import { getLanguage, setLanguage, t } from '../game/i18n';
 import { onSettings, type SupportedLanguage } from '../game/settings';
+import { ModerationCenterOverlay } from './ModerationCenterOverlay';
+import { formatRoleBadge, formatRoleLabel, roleTagStyle } from './roleFormat';
 
 type AuthViewMode = 'login' | 'register' | 'reset';
-type AdminTab = 'admins' | 'commands';
-type AdminCmdAction = 'lookup_player' | 'grant_silver' | 'set_level' | 'grant_tank' | 'reset_stats' | 'set_ban';
-
-function formatRoleLabel(role: string): string {
-  if (role === 'owner') return t('authRoleOwnerLabel');
-  if (role === 'admin') return t('authRoleAdminLabel');
-  return t('authRolePlayerLabel');
-}
-
-function formatRoleBadge(role: string): string {
-  if (role === 'owner') return t('authRoleOwnerBadge');
-  if (role === 'admin') return t('authRoleAdminBadge');
-  return t('authRolePlayerBadge');
-}
 
 export function AccountOverlay() {
   const [snap, setSnap] = useState<AccountSnapshot>(() => getAccountSnapshot());
@@ -66,25 +49,12 @@ export function AccountOverlay() {
   const [savedAccounts, setSavedAccounts] = useState<SavedAccountEntry[]>(() => getSavedAccounts());
   const [usePlusAlias, setUsePlusAlias] = useState(false);
 
-  // Profile & Admin modals
+  // Profile & Moderation Center modals
   const [profileOpen, setProfileOpen] = useState(false);
   const [switchTarget, setSwitchTarget] = useState<SavedAccountEntry | null>(null);
   const [switchPassword, setSwitchPassword] = useState('');
-  const [adminOpen, setAdminOpen] = useState(false);
-  const [adminTab, setAdminTab] = useState<AdminTab>('admins');
-
-  // Admin panel state
-  const [adminsList, setAdminsList] = useState<AdminListEntry[]>([]);
-  const [adminsLoading, setAdminsLoading] = useState(false);
-  const [promoteNickname, setPromoteNickname] = useState('');
-  const [cmdAction, setCmdAction] = useState<AdminCmdAction>('lookup_player');
-  const [cmdTargetNick, setCmdTargetNick] = useState('');
-  const [cmdAmount, setCmdAmount] = useState('1000');
-  const [cmdLevel, setCmdLevel] = useState('1');
-  const [cmdTankId, setCmdTankId] = useState('t90m');
-  const [cmdBanState, setCmdBanState] = useState<'ban' | 'unban'>('ban');
-  const [cmdTargetResult, setCmdTargetResult] = useState<AdminTargetSummary | null>(null);
-  const [adminMsg, setAdminMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [modOpen, setModOpen] = useState(false);
+  const [modTab, setModTab] = useState<ModerationTabId>('contests');
 
   useEffect(() => {
     initAccountStore();
@@ -99,7 +69,7 @@ export function AccountOverlay() {
         setProfileOpen(false);
         setSwitchTarget(null);
         setSwitchPassword('');
-        setAdminOpen(false);
+        setModOpen(false);
       }
     });
   }, []);
@@ -118,6 +88,10 @@ export function AccountOverlay() {
         document.body.dataset.screen === 'main' &&
         stateAttr !== 'playing';
       setInBattle(!isMenuShowcase);
+      if (!isMenuShowcase) {
+        setProfileOpen(false);
+        setModOpen(false);
+      }
     };
     syncBodyClass();
     const obs = new MutationObserver(syncBodyClass);
@@ -202,7 +176,7 @@ export function AccountOverlay() {
     try {
       await logoutAccount();
       setProfileOpen(false);
-      setAdminOpen(false);
+      setModOpen(false);
       setAuthMode('register');
       setEmail(alias || baseEmail);
       setNickname('');
@@ -338,84 +312,17 @@ export function AccountOverlay() {
     try {
       await logoutAccount();
       setProfileOpen(false);
-      setAdminOpen(false);
+      setModOpen(false);
       setAuthMode('login');
     } finally {
       setBusy(false);
     }
   };
 
-  const loadAdmins = async () => {
-    setAdminsLoading(true);
-    setAdminMsg(null);
-    try {
-      const list = await fetchAdminsList();
-      setAdminsList(list);
-    } catch (err) {
-      setAdminMsg({ type: 'err', text: (err as Error).message });
-    } finally {
-      setAdminsLoading(false);
-    }
-  };
-
-  const openAdminModal = () => {
-    setAdminOpen(true);
+  const openModerationCenter = (tab: ModerationTabId) => {
+    setModTab(tab);
+    setModOpen(true);
     setProfileOpen(false);
-    setAdminMsg(null);
-    void loadAdmins();
-  };
-
-  const handlePromoteAdmin = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!promoteNickname.trim()) return;
-    setAdminMsg(null);
-    setBusy(true);
-    try {
-      const res = await promoteAdminByNickname(promoteNickname);
-      setPromoteNickname('');
-      setAdminMsg({ type: 'ok', text: t('authMsgAdminPromoted', { nick: res.nickname }) });
-      await loadAdmins();
-    } catch (err) {
-      setAdminMsg({ type: 'err', text: (err as Error).message });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDemoteAdmin = async (targetNick: string) => {
-    setAdminMsg(null);
-    setBusy(true);
-    try {
-      const res = await demoteAdminByNickname(targetNick);
-      setAdminMsg({ type: 'ok', text: t('authMsgAdminDemoted', { nick: res.nickname }) });
-      await loadAdmins();
-    } catch (err) {
-      setAdminMsg({ type: 'err', text: (err as Error).message });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleAdminCommand = async (e: FormEvent) => {
-    e.preventDefault();
-    setAdminMsg(null);
-    setBusy(true);
-    try {
-      const target = await runAdminCommand({
-        action: cmdAction,
-        targetNickname: cmdTargetNick,
-        amount: cmdAction === 'grant_silver' ? Number(cmdAmount) : undefined,
-        level: cmdAction === 'set_level' ? Number(cmdLevel) : undefined,
-        tankId: cmdAction === 'grant_tank' ? cmdTankId : undefined,
-        banned: cmdAction === 'set_ban' ? cmdBanState === 'ban' : undefined,
-      });
-      setCmdTargetResult(target);
-      setAdminMsg({ type: 'ok', text: t('authMsgCmdDone', { nick: target.nickname }) });
-    } catch (err) {
-      setAdminMsg({ type: 'err', text: (err as Error).message });
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleClaimOwner = async () => {
@@ -863,12 +770,12 @@ export function AccountOverlay() {
   const profile = snap.profile;
   if (!profile) return null;
 
-  const isPrivileged = profile.role === 'owner' || profile.role === 'admin';
+  const isModAccess = getRoleRank(profile.role) >= 5;
+  const mutedNow = isProfileMutedNow(profile);
   const canClaimOwner =
     profile.role === 'player' &&
     profile.emailVerified &&
     snap.email.trim().toLowerCase() === OWNER_DEVELOPER_EMAIL;
-  const allTanks = getAllTanks();
 
   return (
     <>
@@ -880,7 +787,11 @@ export function AccountOverlay() {
               {profile.nickname}
             </span>
             {profile.role !== 'player' && (
-              <span className={'account-role-tag role-' + profile.role} data-testid="account-role-badge">
+              <span
+                className="account-role-tag"
+                style={roleTagStyle(profile.role)}
+                data-testid="account-role-badge"
+              >
                 {formatRoleBadge(profile.role)}
               </span>
             )}
@@ -898,17 +809,25 @@ export function AccountOverlay() {
                 setSwitchTarget(null);
                 setSwitchPassword('');
                 setProfileOpen(true);
-                setAdminOpen(false);
+                setModOpen(false);
               }}
               data-testid="btn-open-profile"
             >
               {t('authChipProfile')}
             </button>
-            {isPrivileged && (
+            <button
+              type="button"
+              className="account-chip-btn"
+              onClick={() => openModerationCenter('contests')}
+              data-testid="btn-open-center"
+            >
+              {t('authChipCenter')}
+            </button>
+            {isModAccess && (
               <button
                 type="button"
                 className="account-chip-btn admin"
-                onClick={openAdminModal}
+                onClick={() => openModerationCenter('moderation')}
                 data-testid="btn-open-admin"
               >
                 {t('authChipAdmin')}
@@ -932,9 +851,22 @@ export function AccountOverlay() {
         <div className="auth-gate modal-layer" data-testid="profile-modal">
           <div className="panel auth-panel profile-panel">
             <h2>{t('authProfileTitle')}</h2>
-            <div className="tag">
-              {profile.nickname} · {formatRoleLabel(profile.role)}
+            <div className="mod-header-sub" style={{ justifyContent: 'center', marginBottom: 14 }}>
+              <span>{profile.nickname}</span>
+              <span className="account-role-tag" style={roleTagStyle(profile.role)}>
+                {formatRoleLabel(profile.role)}
+              </span>
             </div>
+
+            {mutedNow && (
+              <div className="auth-alert auth-alert-err">
+                <b>{t('modProfileMutedTitle')}:</b>{' '}
+                {profile.mutedPermanent
+                  ? t('modMutePerm')
+                  : new Date(profile.mutedUntilMs).toLocaleString()}
+                {profile.muteReason ? ` — ${profile.muteReason}` : ''}
+              </div>
+            )}
 
             {errorMsg && <div className="auth-alert auth-alert-err">{errorMsg}</div>}
             {successMsg && <div className="auth-alert auth-alert-ok">{successMsg}</div>}
@@ -1102,215 +1034,12 @@ export function AccountOverlay() {
         </div>
       )}
 
-      {/* Admin Management Modal */}
-      {adminOpen && isPrivileged && (
-        <div className="auth-gate modal-layer" data-testid="admin-modal">
-          <div className="panel auth-panel admin-panel">
-            <h2>{t('authAdminTitle')}</h2>
-            <div className="tag">
-              {profile.nickname} · {formatRoleLabel(profile.role)}
-            </div>
-
-            <div className="admin-tabs">
-              <button
-                type="button"
-                className={'tab' + (adminTab === 'admins' ? ' on' : '')}
-                onClick={() => {
-                  setAdminTab('admins');
-                  void loadAdmins();
-                }}
-              >
-                {t('authAdminTabAdmins')}
-              </button>
-              <button
-                type="button"
-                className={'tab' + (adminTab === 'commands' ? ' on' : '')}
-                onClick={() => setAdminTab('commands')}
-              >
-                {t('authAdminTabCmds')}
-              </button>
-            </div>
-
-            {adminMsg && (
-              <div
-                className={'auth-alert ' + (adminMsg.type === 'ok' ? 'auth-alert-ok' : 'auth-alert-err')}
-                role="alert"
-              >
-                {adminMsg.text}
-              </div>
-            )}
-
-            {adminTab === 'admins' && (
-              <div className="admin-tab-body">
-                {profile.role === 'owner' ? (
-                  <form onSubmit={handlePromoteAdmin} className="admin-inline-form">
-                    <input
-                      type="text"
-                      value={promoteNickname}
-                      onChange={(e) => setPromoteNickname(e.target.value)}
-                      placeholder={t('authAdminPromotePlaceholder')}
-                      minLength={3}
-                      maxLength={20}
-                      required
-                      disabled={busy}
-                      data-testid="admin-promote-input"
-                    />
-                    <button type="submit" className="btn" disabled={busy} data-testid="admin-promote-btn">
-                      {busy ? '...' : t('authAdminBtnPromote')}
-                    </button>
-                  </form>
-                ) : (
-                  <div className="auth-sub">
-                    {t('authAdminOnlyOwnerHint')}
-                  </div>
-                )}
-
-                <div className="admin-list" data-testid="admin-roster-list">
-                  {adminsLoading && <div className="auth-sub">{t('authAdminLoading')}</div>}
-                  {!adminsLoading && adminsList.length === 0 && (
-                    <div className="auth-sub">{t('authAdminEmpty')}</div>
-                  )}
-                  {!adminsLoading &&
-                    adminsList.map((entry) => (
-                      <div key={entry.uid} className="admin-row">
-                        <div className="admin-row-info">
-                          <b>{entry.nickname}</b>
-                          <span className={'account-role-tag role-' + entry.role}>
-                            {formatRoleBadge(entry.role)}
-                          </span>
-                          <span className="admin-row-meta">{t('authAdminAssignedBy', { by: entry.assignedBy || 'system' })}</span>
-                        </div>
-                        {profile.role === 'owner' && entry.role === 'admin' && (
-                          <button
-                            type="button"
-                            className="admin-demote-btn"
-                            onClick={() => handleDemoteAdmin(entry.nickname)}
-                            disabled={busy}
-                          >
-                            {t('authAdminBtnDemote')}
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                </div>
-              </div>
-            )}
-
-            {adminTab === 'commands' && (
-              <form onSubmit={handleAdminCommand} className="admin-tab-body">
-                <label className="auth-field">
-                  <span>{t('authCmdTargetNick')}</span>
-                  <input
-                    type="text"
-                    value={cmdTargetNick}
-                    onChange={(e) => setCmdTargetNick(e.target.value)}
-                    placeholder={t('authCmdTargetPlaceholder')}
-                    minLength={3}
-                    maxLength={20}
-                    required
-                    disabled={busy}
-                  />
-                </label>
-
-                <label className="auth-field">
-                  <span>{t('authCmdLabel')}</span>
-                  <select
-                    value={cmdAction}
-                    onChange={(e) => setCmdAction(e.target.value as AdminCmdAction)}
-                    disabled={busy}
-                  >
-                    <option value="lookup_player">{t('authCmdOptLookup')}</option>
-                    <option value="grant_silver">{t('authCmdOptSilver')}</option>
-                    <option value="set_level">{t('authCmdOptLevel')}</option>
-                    <option value="grant_tank">{t('authCmdOptTank')}</option>
-                    <option value="reset_stats">{t('authCmdOptResetStats')}</option>
-                    <option value="set_ban">{t('authCmdOptBan')}</option>
-                  </select>
-                </label>
-
-                {cmdAction === 'grant_silver' && (
-                  <label className="auth-field">
-                    <span>{t('authCmdSilverAmount')}</span>
-                    <input
-                      type="number"
-                      value={cmdAmount}
-                      onChange={(e) => setCmdAmount(e.target.value)}
-                      required
-                      disabled={busy}
-                    />
-                  </label>
-                )}
-
-                {cmdAction === 'set_level' && (
-                  <label className="auth-field">
-                    <span>{t('authCmdNewLevel')}</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={cmdLevel}
-                      onChange={(e) => setCmdLevel(e.target.value)}
-                      required
-                      disabled={busy}
-                    />
-                  </label>
-                )}
-
-                {cmdAction === 'grant_tank' && (
-                  <label className="auth-field">
-                    <span>{t('authCmdGrantTank')}</span>
-                    <select value={cmdTankId} onChange={(e) => setCmdTankId(e.target.value)} disabled={busy}>
-                      {allTanks.map((tank) => (
-                        <option key={tank.id} value={tank.id}>
-                          {tank.name} ({tank.id})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-
-                {cmdAction === 'set_ban' && (
-                  <label className="auth-field">
-                    <span>{t('authCmdAction')}</span>
-                    <select
-                      value={cmdBanState}
-                      onChange={(e) => setCmdBanState(e.target.value as 'ban' | 'unban')}
-                      disabled={busy}
-                    >
-                      <option value="ban">{t('authCmdBanOpt')}</option>
-                      <option value="unban">{t('authCmdUnbanOpt')}</option>
-                    </select>
-                  </label>
-                )}
-
-                <button type="submit" className="btn" disabled={busy}>
-                  {busy ? t('authCmdExecuting') : t('authCmdBtnExecute')}
-                </button>
-
-                {cmdTargetResult && (
-                  <div className="admin-target-card">
-                    <div><b>{t('authTargetNick')}</b> {cmdTargetResult.nickname} ({cmdTargetResult.role})</div>
-                    <div><b>{t('authTargetLevel')}</b> {cmdTargetResult.level} · <b>{t('authTargetSilver')}</b> {cmdTargetResult.money}</div>
-                    <div><b>{t('authTargetEmailVer')}</b> {cmdTargetResult.emailVerified ? t('authYes') : t('authNo')} · <b>{t('authTargetBan')}</b> {cmdTargetResult.banned ? t('authYes') : t('authNo')}</div>
-                    <div><b>{t('authTargetTanks', { n: cmdTargetResult.ownedTanks.length })}</b> {cmdTargetResult.ownedTanks.join(', ')}</div>
-                  </div>
-                )}
-              </form>
-            )}
-
-            <div className="foot">
-              <button
-                type="button"
-                className="btn dim"
-                onClick={() => setAdminOpen(false)}
-                data-testid="btn-admin-close"
-              >
-                {t('btnClose')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ModerationCenterOverlay
+        open={modOpen}
+        initialTab={modTab}
+        profile={profile}
+        onClose={() => setModOpen(false)}
+      />
     </>
   );
 }

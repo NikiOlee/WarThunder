@@ -9,8 +9,9 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../firebase/client';
+import { normalizeRole, type AccountRole } from '../firebase/roles';
 
-export type ChatRole = 'owner' | 'admin' | 'player';
+export type ChatRole = AccountRole;
 
 export interface ChatMessage {
   id: string;
@@ -23,7 +24,7 @@ export interface ChatMessage {
 
 export const CHAT_MAX_LENGTH = 200;
 
-const RESERVED = '(владелец|админ|администратор|модератор|owner|admin|moderator|vlasnik)';
+const RESERVED = '(владелец|админ|администратор|модератор|хелпер|тестер|owner|admin|moderator|helper|tester|vlasnik)';
 const FORBIDDEN_TEXT: RegExp[] = [
   new RegExp(`\\[\\s*${RESERVED}[^\\]]*\\]`, 'iu'),
   /<[^>]*>/,
@@ -36,7 +37,7 @@ const FORBIDDEN_NICK = new RegExp(`^${RESERVED}$`, 'iu');
 
 /**
  * Client-side check for a quick answer. The real protection is in
- * firestore.rules, which also verifies the role and nickname of every message.
+ * firestore.rules, which also verifies the role, mute status, and nickname of every message.
  */
 export function isFakeAttempt(text: string, nickname: string, role: ChatRole): boolean {
   if (role !== 'player') return false;
@@ -73,7 +74,7 @@ export function subscribeChat(
           id: d.id,
           uid: data.uid,
           nickname: data.nickname,
-          role: data.role,
+          role: normalizeRole(data.role),
           text: data.text,
           at: data.createdAt?.toMillis() ?? Date.now(),
         });

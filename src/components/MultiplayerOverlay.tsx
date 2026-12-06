@@ -609,6 +609,9 @@ export function MultiplayerOverlay() {
         uid={uid}
         nickname={nickname}
         role={snap.profile.role}
+        mutedPermanent={snap.profile.mutedPermanent}
+        mutedUntilMs={snap.profile.mutedUntilMs}
+        muteReason={snap.profile.muteReason}
         lobbyPartyId={party && party.members.length >= 2 && party.memberUids.includes(uid) ? party.id : null}
         battleMatchId={battle?.status === 'live' ? battle.matchId : null}
         team={battle?.localTeam ?? null}

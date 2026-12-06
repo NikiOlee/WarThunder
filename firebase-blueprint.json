@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Player account profile, role, progression, settings, and combat statistics.",
+      "description": "Player account profile, 14-tier role, mute/ban state, progression, settings, and combat statistics.",
       "type": "object",
       "properties": {
         "uid": {
@@ -26,8 +26,23 @@
         },
         "role": {
           "type": "string",
-          "enum": ["owner", "admin", "player"],
-          "description": "Assigned RBAC role."
+          "enum": [
+            "player",
+            "tester",
+            "jr_helper",
+            "helper",
+            "sr_helper",
+            "jr_admin",
+            "admin",
+            "sr_admin",
+            "jr_administrator",
+            "administrator",
+            "sr_administrator",
+            "deputy_chief_admin",
+            "chief_admin",
+            "owner"
+          ],
+          "description": "Assigned 14-tier RBAC role."
         },
         "money": {
           "type": "integer",
@@ -48,6 +63,25 @@
         "banned": {
           "type": "boolean",
           "description": "Admin moderation ban flag."
+        },
+        "mutedPermanent": {
+          "type": "boolean",
+          "description": "Permanent chat mute flag."
+        },
+        "mutedUntil": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp until timed chat mute expires (or null)."
+        },
+        "muteReason": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Mandatory reason for active mute/unmute."
+        },
+        "mutedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of staff member who issued the mute."
         },
         "selectedTankId": {
           "type": "string",
@@ -98,16 +132,8 @@
       "description": "Recorded battle history entry for a player.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "uid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "timestamp": { "type": "integer" },
         "modeId": { "type": "string", "maxLength": 40 },
         "modeName": { "type": "string", "maxLength": 80 },
@@ -123,20 +149,19 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "uid",
-        "timestamp",
-        "modeId",
-        "modeName",
-        "won",
-        "tankId",
-        "tankName",
-        "scoreText",
-        "playerKills",
-        "playerDeaths",
-        "silverEarned",
-        "createdAt"
+        "id", "uid", "timestamp", "modeId", "modeName", "won",
+        "tankId", "tankName", "scoreText", "playerKills", "playerDeaths", "silverEarned", "createdAt"
       ]
+    },
+    "SeenAnnouncement": {
+      "title": "SeenAnnouncement",
+      "description": "Per-account marker recording that a player has dismissed a startup announcement.",
+      "type": "object",
+      "properties": {
+        "announcementId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["announcementId", "seenAt"]
     },
     "NicknameReservation": {
       "title": "NicknameReservation",
@@ -151,12 +176,20 @@
     },
     "AdminRecord": {
       "title": "AdminRecord",
-      "description": "Protected administrator / owner role marker document.",
+      "description": "Protected staff / administration / owner role marker document.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
         "nickname": { "type": "string", "minLength": 3, "maxLength": 20 },
-        "role": { "type": "string", "enum": ["owner", "admin"] },
+        "role": {
+          "type": "string",
+          "enum": [
+            "tester", "jr_helper", "helper", "sr_helper",
+            "jr_admin", "admin", "sr_admin",
+            "jr_administrator", "administrator", "sr_administrator",
+            "deputy_chief_admin", "chief_admin", "owner"
+          ]
+        },
         "assignedBy": { "type": "string", "maxLength": 128 },
         "assignedAt": { "type": "string", "format": "date-time" }
       },
@@ -164,7 +197,7 @@
     },
     "SystemDocument": {
       "title": "SystemDocument",
-      "description": "System lock (adminBootstrap) and owner-maintained admin roster (adminRoster).",
+      "description": "System lock (adminBootstrap) and maintained staff roster (adminRoster).",
       "type": "object",
       "properties": {
         "ownerClaimed": { "type": "boolean" },
@@ -173,6 +206,198 @@
         "entries": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       }
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Startup site announcement authored by sr_admin+ shown once per account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorNick": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "authorRole": {
+          "type": "string",
+          "enum": ["sr_admin", "jr_administrator", "administrator", "sr_administrator", "deputy_chief_admin", "chief_admin", "owner"]
+        },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "authorUid", "authorNick", "authorRole", "active", "createdAt", "updatedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Player and staff complaint submitted to moderation with automatic priority for sr_administrator+.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "reporterNick": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "reporterRole": { "type": "string", "maxLength": 32 },
+        "targetNick": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "targetRole": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "enum": ["player_abuse", "cheat", "staff_abuse", "other"] },
+        "description": { "type": "string", "minLength": 5, "maxLength": 800 },
+        "priority": { "type": "string", "enum": ["normal", "high"] },
+        "escalationLevel": { "type": "string", "enum": ["moderation", "high_command"] },
+        "status": { "type": "string", "enum": ["open", "in_review", "resolved", "rejected"] },
+        "handledByUid": { "type": "string", "maxLength": 128 },
+        "handledByNick": { "type": "string", "maxLength": 20 },
+        "resolutionNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "reporterUid", "reporterNick", "reporterRole",
+        "targetNick", "targetRole", "category", "description",
+        "priority", "escalationLevel", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "TesterReport": {
+      "title": "TesterReport",
+      "description": "Bug and tank balance verdict submitted by testers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorNick": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "tankId": { "type": "string", "maxLength": 40 },
+        "verdict": { "type": "string", "enum": ["bug", "op_imba", "weak", "balanced"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "confirmed", "fixed", "closed"] },
+        "reviewedByNick": { "type": "string", "maxLength": 20 },
+        "reviewNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "authorUid", "authorNick", "tankId", "verdict",
+        "title", "description", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "StaffTask": {
+      "title": "StaffTask",
+      "description": "Hierarchical staff directive (assignable only to lower staff roles, never to regular players).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignerUid": { "type": "string", "maxLength": 128 },
+        "assignerNick": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "assignerRole": { "type": "string", "maxLength": 32 },
+        "assigneeUid": { "type": "string", "maxLength": 128 },
+        "assigneeNick": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "assigneeRole": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "done", "cancelled"] },
+        "completionNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "assignerUid", "assignerNick", "assignerRole",
+        "assigneeUid", "assigneeNick", "assigneeRole",
+        "title", "description", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "StaffApplication": {
+      "title": "StaffApplication",
+      "description": "Player application for staff roles reviewed by Chief Admin or Owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantUid": { "type": "string", "maxLength": 128 },
+        "applicantNick": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "desiredRole": { "type": "string", "enum": ["tester", "jr_helper", "jr_admin"] },
+        "experience": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "motivation": { "type": "string", "minLength": 5, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByNick": { "type": "string", "maxLength": 20 },
+        "reviewNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "applicantUid", "applicantNick", "desiredRole",
+        "experience", "motivation", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "Contest": {
+      "title": "Contest",
+      "description": "Owner-created contest with selectable win condition, deadline, and silver prize.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "topic": { "type": "string", "minLength": 5, "maxLength": 1200 },
+        "goalType": {
+          "type": "string",
+          "enum": ["most_kills", "most_wins", "most_damage", "target_kills", "target_wins", "custom_manual"]
+        },
+        "goalLabel": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "goalTarget": { "type": "integer" },
+        "prizeSilver": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "ended", "awarded"] },
+        "startsAtMs": { "type": "integer" },
+        "endsAtMs": { "type": "integer" },
+        "winnerUid": { "type": "string", "maxLength": 128 },
+        "winnerNick": { "type": "string", "maxLength": 20 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "title", "topic", "goalType", "goalLabel", "goalTarget",
+        "prizeSilver", "status", "startsAtMs", "endsAtMs", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "ContestEntry": {
+      "title": "ContestEntry",
+      "description": "Player participation entry and tracked match progress within an Owner contest.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "nickname": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "contestKills": { "type": "integer" },
+        "contestWins": { "type": "integer" },
+        "contestDamage": { "type": "integer" },
+        "contestMatches": { "type": "integer" },
+        "goalProgress": { "type": "integer" },
+        "goalReachedAtMs": { "type": "integer" },
+        "submissionNote": { "type": "string", "maxLength": 400 },
+        "awarded": { "type": "boolean" },
+        "awardedAmount": { "type": "integer" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "nickname", "contestKills", "contestWins", "contestDamage",
+        "contestMatches", "goalProgress", "goalReachedAtMs", "awarded", "joinedAt", "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable log of moderation actions, economy/level grants, role changes, and contest awards.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorNick": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "actorRole": { "type": "string", "maxLength": 32 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetNick": { "type": "string", "maxLength": 20 },
+        "targetRole": { "type": "string", "maxLength": 32 },
+        "action": { "type": "string", "maxLength": 40 },
+        "reasonCategory": { "type": "string", "maxLength": 40 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "details": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorNick", "actorRole", "action", "reason", "createdAt"]
     },
     "PresenceDoc": {
       "title": "PresenceDoc",
@@ -292,12 +517,19 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Party or match text chat message verified against sender user profile and anti-spoofing rules.",
+      "description": "Party or match text chat message verified against sender user profile, mute status, and anti-spoofing rules.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
         "nickname": { "type": "string", "minLength": 3, "maxLength": 20 },
-        "role": { "type": "string", "enum": ["owner", "admin", "player"] },
+        "role": {
+          "type": "string",
+          "enum": [
+            "player", "tester", "jr_helper", "helper", "sr_helper",
+            "jr_admin", "admin", "sr_admin", "jr_administrator",
+            "administrator", "sr_administrator", "deputy_chief_admin", "chief_admin", "owner"
+          ]
+        },
         "text": { "type": "string", "minLength": 1, "maxLength": 200 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -313,17 +545,53 @@
       "schema": { "$ref": "#/entities/MatchHistoryRecord" },
       "description": "Player recent battle history subcollection."
     },
+    "/users/{userId}/seenAnnouncements/{announcementId}": {
+      "schema": { "$ref": "#/entities/SeenAnnouncement" },
+      "description": "Per-account seen tracking for startup announcements."
+    },
     "/nicknames/{nicknameLower}": {
       "schema": { "$ref": "#/entities/NicknameReservation" },
       "description": "Atomic nickname uniqueness index (no PII)."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Authoritative admin and owner role records."
+      "description": "Authoritative staff, administration, and owner role records."
     },
     "/system/{docId}": {
       "schema": { "$ref": "#/entities/SystemDocument" },
-      "description": "System bootstrap lock and admin roster document."
+      "description": "System bootstrap lock and staff roster document."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Startup modal announcements created by sr_admin and higher."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Complaints submitted by players and staff."
+    },
+    "/testerReports/{reportId}": {
+      "schema": { "$ref": "#/entities/TesterReport" },
+      "description": "Tank balance & bug reports authored by testers."
+    },
+    "/staffTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/StaffTask" },
+      "description": "Hierarchical staff tasks (strictly lower staff, never players)."
+    },
+    "/applications/{appId}": {
+      "schema": { "$ref": "#/entities/StaffApplication" },
+      "description": "Staff applications reviewed by Chief Admin and Owner."
+    },
+    "/contests/{contestId}": {
+      "schema": { "$ref": "#/entities/Contest" },
+      "description": "Owner-created site contests with goals, deadlines, and silver prizes."
+    },
+    "/contests/{contestId}/entries/{userId}": {
+      "schema": { "$ref": "#/entities/ContestEntry" },
+      "description": "Participant progress entries for Owner contests."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable accountability log for moderation, currency, and role actions."
     },
     "/presence/{userId}": {
       "schema": { "$ref": "#/entities/PresenceDoc" },

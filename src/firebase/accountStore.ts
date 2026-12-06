@@ -19,6 +19,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  Timestamp,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
@@ -71,9 +72,25 @@ import {
   setSelectedTankPersistence,
   TANK_CATALOG,
 } from '../game/tanks';
+import {
+  ALL_ROLES,
+  canAssignRole,
+  canBanTarget,
+  canGrantEconomyTo,
+  canMuteTarget,
+  DEPUTY_PLAYER_REASON_CATEGORIES,
+  getRoleRank,
+  isStaffRole,
+  MUTE_DURATIONS,
+  normalizeRole,
+  type AccountRole,
+  type DeputyReasonCategory,
+  type MuteDurationId,
+} from './roles';
+import { recordMatchProgressForContests } from './moderationStore';
 import { getLanguage, t } from '../game/i18n';
 
-export type AccountRole = 'owner' | 'admin' | 'player';
+export { ALL_ROLES, type AccountRole, type DeputyReasonCategory, type MuteDurationId };
 
 export type AuthStatus =
   | 'loading'
@@ -114,6 +131,10 @@ export interface PlayerProfile {
   xp: number;
   emailVerified: boolean;
   banned: boolean;
+  mutedPermanent: boolean;
+  mutedUntilMs: number;
+  muteReason: string;
+  mutedBy: string;
   selectedTankId: string;
   ownedTanks: string[];
   stats: PlayerStats;
@@ -123,7 +144,7 @@ export interface PlayerProfile {
 export interface AdminListEntry {
   uid: string;
   nickname: string;
-  role: 'owner' | 'admin';
+  role: AccountRole;
   assignedBy: string;
   assignedAtMs: number;
 }
@@ -135,6 +156,9 @@ export interface AdminTargetSummary {
   money: number;
   level: number;
   banned: boolean;
+  mutedPermanent: boolean;
+  mutedUntilMs: number;
+  muteReason: string;
   emailVerified: boolean;
   ownedTanks: string[];
   stats: PlayerStats;
@@ -186,7 +210,7 @@ function readSavedAccountsRaw(): SavedAccountEntry[] {
       const nickname = typeof r.nickname === 'string' ? r.nickname.trim() : '';
       const email = typeof r.email === 'string' ? r.email.trim() : '';
       if (!uid || !nickname || !email) continue;
-      const role: AccountRole = r.role === 'owner' || r.role === 'admin' ? r.role : 'player';
+      const role: AccountRole = normalizeRole(r.role);
       clean.push({
         uid,
         nickname,
@@ -297,9 +321,22 @@ function isPermissionError(err: unknown): boolean {
   );
 }
 
+function parseOptionalMs(val: unknown): number {
+  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as Timestamp).toMillis === 'function') {
+    return (val as Timestamp).toMillis();
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) return Math.max(0, Math.floor(val));
+  return 0;
+}
+
+export function isProfileMutedNow(profile: Pick<PlayerProfile, 'mutedPermanent' | 'mutedUntilMs'> | null): boolean {
+  if (!profile) return false;
+  if (profile.mutedPermanent) return true;
+  return profile.mutedUntilMs > Date.now();
+}
+
 function normalizeProfileData(uid: string, raw: Record<string, unknown>): PlayerProfile {
-  const roleRaw = raw.role;
-  const role: AccountRole = roleRaw === 'owner' || roleRaw === 'admin' ? roleRaw : 'player';
+  const role: AccountRole = normalizeRole(raw.role);
   const rawStats = (raw.stats || {}) as Record<string, unknown>;
   return {
     uid: String(raw.uid || uid),
@@ -311,6 +348,10 @@ function normalizeProfileData(uid: string, raw: Record<string, unknown>): Player
     xp: Math.max(0, Math.floor(Number(raw.xp) || 0)),
     emailVerified: Boolean(raw.emailVerified),
     banned: Boolean(raw.banned),
+    mutedPermanent: Boolean(raw.mutedPermanent),
+    mutedUntilMs: parseOptionalMs(raw.mutedUntil),
+    muteReason: typeof raw.muteReason === 'string' ? raw.muteReason : '',
+    mutedBy: typeof raw.mutedBy === 'string' ? raw.mutedBy : '',
     selectedTankId: String(raw.selectedTankId || 't55'),
     ownedTanks: Array.isArray(raw.ownedTanks)
       ? raw.ownedTanks.filter((x): x is string => typeof x === 'string')
@@ -988,6 +1029,13 @@ export async function recordMatchViaServer(payload: {
     hydratePlayerSkillFromAccount(nextStats);
     emit();
     await loadCloudMatchHistory(uid);
+    if (!payload.abandoned) {
+      void recordMatchProgressForContests(uid, {
+        kills: reward.cappedKills,
+        won: Boolean(payload.won),
+        damage: damageDelta,
+      });
+    }
   } catch (err) {
     if (isPermissionError(err)) {
       handleFirestoreError(err, OperationType.WRITE, userPath);
@@ -1022,16 +1070,19 @@ function normalizeRosterEntries(raw: unknown): AdminListEntry[] {
     const uid = String(rec.uid || '').trim();
     const nickname = String(rec.nickname || '').trim();
     if (!uid || !nickname) continue;
+    const role = normalizeRole(rec.role);
+    if (role === 'player') continue;
     dedup.set(uid, {
       uid,
       nickname,
-      role: rec.role === 'owner' ? 'owner' : 'admin',
+      role,
       assignedBy: String(rec.assignedBy || 'system'),
       assignedAtMs: Math.max(0, Math.floor(Number(rec.assignedAtMs) || 0)),
     });
   }
   return Array.from(dedup.values()).sort((a, b) => {
-    if (a.role !== b.role) return a.role === 'owner' ? -1 : 1;
+    const rankDiff = getRoleRank(b.role) - getRoleRank(a.role);
+    if (rankDiff !== 0) return rankDiff;
     return a.nickname.localeCompare(b.nickname, getLanguage());
   });
 }
@@ -1104,7 +1155,7 @@ export async function fetchAdminsList(): Promise<AdminListEntry[]> {
   if (currentStatus !== 'authenticated' || !currentProfile) {
     throw new Error(t('storeErrAuthReq'));
   }
-  if (currentProfile.role === 'player') {
+  if (!isStaffRole(currentProfile.role)) {
     throw new Error(t('storeErrNoAdminRead'));
   }
 
@@ -1116,7 +1167,7 @@ export async function fetchAdminsList(): Promise<AdminListEntry[]> {
         {
           uid: currentProfile.uid,
           nickname: currentProfile.nickname,
-          role: currentProfile.role === 'owner' ? 'owner' : 'admin',
+          role: currentProfile.role,
           assignedBy: 'system',
           assignedAtMs: 0,
         },
@@ -1131,21 +1182,25 @@ export async function fetchAdminsList(): Promise<AdminListEntry[]> {
   }
 }
 
-export async function promoteAdminByNickname(nicknameRaw: string): Promise<{ nickname: string }> {
+export async function setUserRoleByNickname(params: {
+  targetNickname: string;
+  newRole: AccountRole;
+  reason?: string;
+}): Promise<{ nickname: string; role: AccountRole }> {
   if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
     throw new Error(t('storeErrAuthReq'));
   }
-  if (currentProfile.role !== 'owner') {
-    throw new Error(t('storeErrOwnerOnlyPromote'));
-  }
-
-  const nickCheck = validateNickname(nicknameRaw);
+  const nickCheck = validateNickname(params.targetNickname);
   if (!nickCheck.ok) throw new Error(nickCheck.error);
-  const nickLower = normalizeNickname(nicknameRaw);
+  const nickLower = normalizeNickname(params.targetNickname);
+  const reason = (params.reason || '').trim().slice(0, 300) || `Role -> ${params.newRole}`;
+  if (reason.length < 3) {
+    throw new Error(t('modErrReasonMin3'));
+  }
 
   const nickSnap = await getDoc(doc(db, 'nicknames', nickLower));
   if (!nickSnap.exists()) {
-    throw new Error(t('storeErrPlayerNotFoundNick', { nick: nicknameRaw.trim() }));
+    throw new Error(t('storeErrPlayerNotFoundNick', { nick: params.targetNickname.trim() }));
   }
   const targetUid = String(nickSnap.data()?.uid || '');
   if (!targetUid) throw new Error(t('storeErrBadPlayerRec'));
@@ -1157,132 +1212,83 @@ export async function promoteAdminByNickname(nicknameRaw: string): Promise<{ nic
   const targetAdminRef = doc(db, 'admins', targetUid);
   const rosterRef = doc(db, 'system', 'adminRoster');
 
-  const [targetUserSnap, targetAdminSnap, rosterSnap] = await Promise.all([
+  const [targetUserSnap, rosterSnap] = await Promise.all([
     getDoc(targetUserRef),
-    getDoc(targetAdminRef),
     getDoc(rosterRef),
   ]);
-
   if (!targetUserSnap.exists()) {
     throw new Error(t('storeErrProfileMissing'));
   }
   const targetProfile = normalizeProfileData(targetUid, targetUserSnap.data() as Record<string, unknown>);
-  if (targetProfile.role === 'owner') {
-    throw new Error(t('storeErrCannotAlterOwner'));
-  }
-  if (targetAdminSnap.exists() || targetProfile.role === 'admin') {
-    throw new Error(t('storeErrAlreadyAdmin', { nick: targetProfile.nickname }));
+  if (!canAssignRole(currentProfile.role, targetProfile.role, params.newRole, false)) {
+    throw new Error(t('modErrRoleAssignDenied'));
   }
 
   const existingEntries = rosterSnap.exists() ? normalizeRosterEntries(rosterSnap.data().entries) : [];
-  if (existingEntries.length >= 25) {
+  if (params.newRole !== 'player' && existingEntries.length >= 50 && !existingEntries.some((e) => e.uid === targetUid)) {
     throw new Error(t('storeErrAdminLimit'));
   }
 
-  const nextEntries = normalizeRosterEntries([
-    ...existingEntries.filter((e) => e.uid !== targetUid),
-    {
-      uid: targetUid,
-      nickname: targetProfile.nickname,
-      role: 'admin',
-      assignedBy: currentProfile.nickname,
-      assignedAtMs: Date.now(),
-    },
-  ]);
+  const nextEntries =
+    params.newRole === 'player'
+      ? existingEntries.filter((e) => e.uid !== targetUid)
+      : normalizeRosterEntries([
+          ...existingEntries.filter((e) => e.uid !== targetUid),
+          {
+            uid: targetUid,
+            nickname: targetProfile.nickname,
+            role: params.newRole,
+            assignedBy: currentProfile.nickname,
+            assignedAtMs: Date.now(),
+          },
+        ]);
 
-  const batch = writeBatch(db);
-  batch.update(targetUserRef, {
-    role: 'admin',
-    updatedAt: serverTimestamp(),
-  });
-  batch.set(targetAdminRef, {
-    uid: targetUid,
-    nickname: targetProfile.nickname,
-    role: 'admin',
-    assignedBy: currentProfile.nickname,
-    assignedAt: serverTimestamp(),
-  });
-  if (rosterSnap.exists()) {
-    batch.update(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
-  } else {
-    batch.set(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
-  }
-
-  try {
-    await batch.commit();
-  } catch (err) {
-    if (isPermissionError(err)) {
-      handleFirestoreError(err, OperationType.WRITE, `admins/${targetUid}`);
-    }
-    throw new Error(mapFirebaseErrorMessage(err));
-  }
-
-  return { nickname: targetProfile.nickname };
-}
-
-export async function demoteAdminByNickname(nicknameRaw: string): Promise<{ nickname: string }> {
-  if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
-    throw new Error(t('storeErrAuthReq'));
-  }
-  if (currentProfile.role !== 'owner') {
-    throw new Error(t('storeErrOwnerOnlyDemote'));
-  }
-
-  const nickCheck = validateNickname(nicknameRaw);
-  if (!nickCheck.ok) throw new Error(nickCheck.error);
-  const nickLower = normalizeNickname(nicknameRaw);
-
-  const nickSnap = await getDoc(doc(db, 'nicknames', nickLower));
-  if (!nickSnap.exists()) {
-    throw new Error(t('storeErrPlayerNotFoundNick', { nick: nicknameRaw.trim() }));
-  }
-  const targetUid = String(nickSnap.data()?.uid || '');
-  if (!targetUid) throw new Error(t('storeErrBadPlayerRec'));
-  if (targetUid === currentUser.uid) {
-    throw new Error(t('storeErrOwnerSelfDemote'));
-  }
-
-  const targetUserRef = doc(db, 'users', targetUid);
-  const targetAdminRef = doc(db, 'admins', targetUid);
-  const rosterRef = doc(db, 'system', 'adminRoster');
-
-  const [targetUserSnap, targetAdminSnap, rosterSnap] = await Promise.all([
-    getDoc(targetUserRef),
-    getDoc(targetAdminRef),
-    getDoc(rosterRef),
-  ]);
-
-  if (!targetUserSnap.exists()) {
-    throw new Error(t('storeErrProfileMissing'));
-  }
-  const targetProfile = normalizeProfileData(targetUid, targetUserSnap.data() as Record<string, unknown>);
-  if (!targetAdminSnap.exists() || targetAdminSnap.data()?.role !== 'admin') {
-    throw new Error(t('storeErrNotRegularAdmin', { nick: targetProfile.nickname }));
-  }
-
-  const existingEntries = rosterSnap.exists() ? normalizeRosterEntries(rosterSnap.data().entries) : [];
-  const nextEntries = existingEntries.filter((e) => e.uid !== targetUid);
   if (nextEntries.length === 0) {
     nextEntries.push({
       uid: currentProfile.uid,
       nickname: currentProfile.nickname,
-      role: 'owner',
+      role: currentProfile.role,
       assignedBy: 'system-bootstrap',
       assignedAtMs: Date.now(),
     });
   }
 
+  const logRef = doc(collection(db, 'auditLogs'));
   const batch = writeBatch(db);
   batch.update(targetUserRef, {
-    role: 'player',
+    role: params.newRole,
     updatedAt: serverTimestamp(),
   });
-  batch.delete(targetAdminRef);
+  if (params.newRole === 'player') {
+    batch.delete(targetAdminRef);
+  } else {
+    batch.set(targetAdminRef, {
+      uid: targetUid,
+      nickname: targetProfile.nickname,
+      role: params.newRole,
+      assignedBy: currentProfile.nickname,
+      assignedAt: serverTimestamp(),
+    });
+  }
   if (rosterSnap.exists()) {
     batch.update(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
   } else {
     batch.set(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
   }
+  batch.set(logRef, {
+    id: logRef.id,
+    actorUid: currentUser.uid,
+    actorNick: currentProfile.nickname,
+    actorRole: currentProfile.role,
+    targetUid,
+    targetNick: targetProfile.nickname,
+    targetRole: targetProfile.role,
+    action: 'set_role',
+    reasonCategory: 'role_management',
+    reason,
+    details: `${targetProfile.role} -> ${params.newRole}`,
+    createdAt: serverTimestamp(),
+  });
 
   try {
     await batch.commit();
@@ -1293,21 +1299,34 @@ export async function demoteAdminByNickname(nicknameRaw: string): Promise<{ nick
     throw new Error(mapFirebaseErrorMessage(err));
   }
 
-  return { nickname: targetProfile.nickname };
+  return { nickname: targetProfile.nickname, role: params.newRole };
+}
+
+export async function promoteAdminByNickname(nicknameRaw: string): Promise<{ nickname: string }> {
+  const res = await setUserRoleByNickname({ targetNickname: nicknameRaw, newRole: 'admin', reason: 'Назначение админа' });
+  return { nickname: res.nickname };
+}
+
+export async function demoteAdminByNickname(nicknameRaw: string): Promise<{ nickname: string }> {
+  const res = await setUserRoleByNickname({ targetNickname: nicknameRaw, newRole: 'player', reason: 'Снятие с должности' });
+  return { nickname: res.nickname };
 }
 
 export async function runAdminCommand(payload: {
-  action: 'lookup_player' | 'grant_silver' | 'set_level' | 'grant_tank' | 'reset_stats' | 'set_ban';
+  action: 'lookup_player' | 'grant_silver' | 'set_level' | 'grant_tank' | 'reset_stats' | 'set_ban' | 'set_mute';
   targetNickname: string;
   amount?: number;
   level?: number;
   tankId?: string;
   banned?: boolean;
+  muteDuration?: MuteDurationId;
+  reason?: string;
+  reasonCategory?: DeputyReasonCategory;
 }): Promise<AdminTargetSummary> {
   if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
     throw new Error(t('storeErrAuthReq'));
   }
-  if (currentProfile.role === 'player') {
+  if (getRoleRank(currentProfile.role) < 5) {
     throw new Error(t('storeErrNoAdminCmd'));
   }
 
@@ -1338,6 +1357,7 @@ export async function runAdminCommand(payload: {
   }
 
   const target = normalizeProfileData(targetUid, targetSnap.data() as Record<string, unknown>);
+  const isSelf = targetUid === currentUser.uid;
 
   if (payload.action === 'lookup_player') {
     return {
@@ -1347,22 +1367,18 @@ export async function runAdminCommand(payload: {
       money: target.money,
       level: target.level,
       banned: target.banned,
+      mutedPermanent: target.mutedPermanent,
+      mutedUntilMs: target.mutedUntilMs,
+      muteReason: target.muteReason,
       emailVerified: target.emailVerified,
       ownedTanks: target.ownedTanks,
       stats: target.stats,
     };
   }
 
-  if (payload.action === 'set_ban' && targetUid === currentUser.uid) {
-    throw new Error(t('storeErrSelfBan'));
-  }
-
-  if (currentProfile.role === 'admin' && target.role === 'owner') {
-    throw new Error(t('storeErrAdminOnOwner'));
-  }
-
-  if (currentProfile.role === 'owner' && target.role === 'owner' && targetUid !== currentUser.uid) {
-    throw new Error(t('storeErrOtherOwner'));
+  const reason = (payload.reason || '').trim().slice(0, 300);
+  if (reason.length < 3) {
+    throw new Error(t('modErrReasonRequired'));
   }
 
   const updates: Record<string, unknown> = {
@@ -1373,49 +1389,131 @@ export async function runAdminCommand(payload: {
   let nextOwnedTanks = [...target.ownedTanks];
   let nextStats = { ...target.stats };
   let nextBanned = target.banned;
+  let nextMutedPermanent = target.mutedPermanent;
+  let nextMutedUntilMs = target.mutedUntilMs;
+  let nextMuteReason = target.muteReason;
+  let actionDetails = '';
 
-  if (payload.action === 'grant_silver') {
-    const amount = Math.floor(Number(payload.amount));
-    if (!Number.isFinite(amount) || amount === 0) {
-      throw new Error(t('storeErrNonZeroSilver'));
+  if (payload.action === 'set_mute') {
+    if (isSelf) throw new Error(t('modErrSelfMute'));
+    if (!canMuteTarget(currentProfile.role, target.role, false)) {
+      throw new Error(t('modErrMuteScopeDenied'));
     }
-    nextMoney = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, target.money + amount));
-    updates.money = nextMoney;
-  } else if (payload.action === 'set_level') {
-    const level = Math.floor(Number(payload.level));
-    if (!Number.isFinite(level) || level < 1 || level > 100) {
-      throw new Error(t('storeErrLevelRange'));
+    const durId = payload.muteDuration || '1h';
+    const durSpec = MUTE_DURATIONS.find((d) => d.id === durId) || MUTE_DURATIONS[1];
+    if (durSpec.id === 'unmute') {
+      nextMutedPermanent = false;
+      nextMutedUntilMs = 0;
+      nextMuteReason = reason;
+      updates.mutedPermanent = false;
+      updates.mutedUntil = null;
+      updates.muteReason = reason;
+      updates.mutedBy = currentUser.uid;
+      actionDetails = 'unmute';
+    } else if (durSpec.id === 'perm') {
+      nextMutedPermanent = true;
+      nextMutedUntilMs = 0;
+      nextMuteReason = reason;
+      updates.mutedPermanent = true;
+      updates.mutedUntil = null;
+      updates.muteReason = reason;
+      updates.mutedBy = currentUser.uid;
+      actionDetails = 'perm';
+    } else {
+      const untilMs = Date.now() + durSpec.minutes * 60_000;
+      nextMutedPermanent = false;
+      nextMutedUntilMs = untilMs;
+      nextMuteReason = reason;
+      updates.mutedPermanent = false;
+      updates.mutedUntil = Timestamp.fromMillis(untilMs);
+      updates.muteReason = reason;
+      updates.mutedBy = currentUser.uid;
+      actionDetails = durSpec.id;
     }
-    nextLevel = level;
-    updates.level = nextLevel;
-  } else if (payload.action === 'grant_tank') {
-    const tankId = String(payload.tankId || '').trim();
-    if (!(tankId in TANK_CATALOG)) {
-      throw new Error(t('storeErrUnknownTankId'));
-    }
-    if (!nextOwnedTanks.includes(tankId)) {
-      nextOwnedTanks.push(tankId);
-    }
-    updates.ownedTanks = nextOwnedTanks;
-  } else if (payload.action === 'reset_stats') {
-    nextStats = {
-      shots: 0,
-      hits: 0,
-      pens: 0,
-      kills: 0,
-      deaths: 0,
-      damageDealt: 0,
-      matches: 0,
-      wins: 0,
-    };
-    updates.stats = nextStats;
   } else if (payload.action === 'set_ban') {
+    if (isSelf) throw new Error(t('storeErrSelfBan'));
+    if (!canBanTarget(currentProfile.role, target.role, false)) {
+      throw new Error(t('modErrBanScopeDenied'));
+    }
     nextBanned = Boolean(payload.banned);
     updates.banned = nextBanned;
+    actionDetails = nextBanned ? 'ban' : 'unban';
+  } else {
+    const econPerm = canGrantEconomyTo(currentProfile.role, target.role, isSelf, payload.action);
+    if (!econPerm.ok) {
+      throw new Error(t('modErrEconomyScopeDenied'));
+    }
+    if (econPerm.requiresPlayerReasonCategory) {
+      if (!payload.reasonCategory || !DEPUTY_PLAYER_REASON_CATEGORIES.includes(payload.reasonCategory)) {
+        throw new Error(t('modErrDeputyReasonCategory'));
+      }
+      if (reason.length < 5) {
+        throw new Error(t('modErrReasonMin5'));
+      }
+    }
+
+    if (payload.action === 'grant_silver') {
+      const amount = Math.floor(Number(payload.amount));
+      if (!Number.isFinite(amount) || amount === 0) {
+        throw new Error(t('storeErrNonZeroSilver'));
+      }
+      nextMoney = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, target.money + amount));
+      updates.money = nextMoney;
+      actionDetails = `${amount >= 0 ? '+' : ''}${amount}`;
+    } else if (payload.action === 'set_level') {
+      const level = Math.floor(Number(payload.level));
+      if (!Number.isFinite(level) || level < 1 || level > 100) {
+        throw new Error(t('storeErrLevelRange'));
+      }
+      nextLevel = level;
+      updates.level = nextLevel;
+      actionDetails = `lvl=${nextLevel}`;
+    } else if (payload.action === 'grant_tank') {
+      const tankId = String(payload.tankId || '').trim();
+      if (!(tankId in TANK_CATALOG)) {
+        throw new Error(t('storeErrUnknownTankId'));
+      }
+      if (!nextOwnedTanks.includes(tankId)) {
+        nextOwnedTanks.push(tankId);
+      }
+      updates.ownedTanks = nextOwnedTanks;
+      actionDetails = tankId;
+    } else if (payload.action === 'reset_stats') {
+      nextStats = {
+        shots: 0,
+        hits: 0,
+        pens: 0,
+        kills: 0,
+        deaths: 0,
+        damageDealt: 0,
+        matches: 0,
+        wins: 0,
+      };
+      updates.stats = nextStats;
+      actionDetails = 'reset_stats';
+    }
   }
 
+  const logRef = doc(collection(db, 'auditLogs'));
+  const batch = writeBatch(db);
+  batch.update(targetRef, updates);
+  batch.set(logRef, {
+    id: logRef.id,
+    actorUid: currentUser.uid,
+    actorNick: currentProfile.nickname,
+    actorRole: currentProfile.role,
+    targetUid: target.uid,
+    targetNick: target.nickname,
+    targetRole: target.role,
+    action: payload.action,
+    reasonCategory: payload.reasonCategory || (payload.action === 'set_mute' || payload.action === 'set_ban' ? 'moderation' : 'admin_action'),
+    reason,
+    details: actionDetails,
+    createdAt: serverTimestamp(),
+  });
+
   try {
-    await updateDoc(targetRef, updates);
+    await batch.commit();
   } catch (err) {
     if (isPermissionError(err)) {
       handleFirestoreError(err, OperationType.UPDATE, targetPath);
@@ -1430,6 +1528,9 @@ export async function runAdminCommand(payload: {
     money: nextMoney,
     level: nextLevel,
     banned: nextBanned,
+    mutedPermanent: nextMutedPermanent,
+    mutedUntilMs: nextMutedUntilMs,
+    muteReason: nextMuteReason,
     emailVerified: target.emailVerified,
     ownedTanks: nextOwnedTanks,
     stats: nextStats,

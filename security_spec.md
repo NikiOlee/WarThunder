@@ -1,37 +1,28 @@
-# Security Specification — IRON & SKY (Firebase Spark Tier)
+# Security Specification — IRON & SKY (14-Tier RBAC & Moderation Center)
 
 ## 1. Data Invariants
-- Every `/users/{userId}` document can only be created for `request.auth.uid == userId`, with `role == 'player'`, `money == 0`, `level == 1`, `xp == 0`, `banned == false`, `ownedTanks == ['t55']`, `selectedTankId == 't55'`, and an atomic `/nicknames/{nicknameLower}` reservation enforced via `existsAfter()`.
-- Player self-service saves keep the 100M money ceiling; owner/admin commands may set any non-negative money value (up to the JS safe-integer limit).
-- `uid`, `nickname`, `nicknameLower`, and `createdAt` are immutable after creation; `/nicknames/{nicknameLower}` is append-only (`update` and `delete` denied), preventing impersonation or nickname theft.
-- `/users` collection `list` queries are forbidden (`allow list: if false`) to prevent profile enumeration or PII leaks.
-- Initial `owner` bootstrap (`/system/adminBootstrap` + `/admins/{uid}` + `role: 'owner'`) is restricted strictly to verified email `nikitakorch08@gmail.com` (`request.auth.token.email_verified == true`) and can happen only once (`!exists(/system/adminBootstrap)`). It is never granted by nickname alone.
-- Only `isOwnerRole()` can promote or demote `/admins/{uid}` (`role: 'admin'`) or update `/system/adminRoster`. Regular `admin` accounts can view `/system/adminRoster` and execute all moderation/economy commands on `player` and `admin` accounts (`existing().role in ['player', 'admin']` with an unchanged `role`), but can never change anyone's role or modify an `owner`.
+- **14-Tier Role Hierarchy (`roleRank` 0..13)**:
+  `player` (0) < `tester` (1) < `jr_helper` (2) < `helper` (3) < `sr_helper` (4) < `jr_admin` (5) < `admin` (6) < `sr_admin` (7) < `jr_administrator` (8) < `administrator` (9) < `sr_administrator` (10) < `deputy_chief_admin` (11) < `chief_admin` (12) < `owner` (13).
+- `/users/{userId}` can only be created for `request.auth.uid == userId` with `role == 'player'`, `money == 0`, `level == 1`, `xp == 0`, `banned == false`, no mute fields, and atomic `/nicknames/{nicknameLower}` reservation (`existsAfter()`).
+- **Mute Enforcement**: `jr_admin..sr_administrator` (`5..10`) may mute/unmute ONLY `player` (`0`); `deputy_chief_admin` (`11`) may mute/unmute `player..sr_helper` (`0..4`); `chief_admin` (`12`) may mute/unmute everyone below Deputy (`0..10`); `owner` (`13`) may mute/unmute everyone `< 13`. Every mute requires a non-empty `muteReason` (`>= 3` chars). Chat collections enforce `!isMuted` server-side.
+- **Ban Enforcement**: `jr_administrator..sr_administrator` (`8..10`) may ban/unban ONLY `player` (`0`); `deputy_chief_admin` (`11`) may ban/unban `0..4`; `chief_admin` (`12`) may ban/unban `0..10`; `owner` (`13`) may ban/unban `< 13`.
+- **Economy / Level / Tank Grants**: `administrator` & `sr_administrator` (`9..10`) may grant test funds/tanks to `tester` (`1`) or inspect/reset stats; `deputy_chief_admin` (`11`) may grant silver/levels/tanks to self or `<= 11` (never `chief_admin`/`owner`); `chief_admin` (`12`) may grant to self or `< 13`; `owner` (`13`) may grant to self or `< 13`.
+- **Staff Tasks (`staffTasks`)**: `assigneeRole != 'player'` and `roleRank(assigneeRole) < roleRank(assignerRole)` enforced strictly in `firestore.rules`. No admin may command regular players.
+- **Startup Announcements (`announcements` + `seenAnnouncements`)**: Only `sr_admin`+ (`>= 7`) may publish announcements; `/users/{userId}/seenAnnouncements/{id}` is owner-only.
+- **Complaints (`reports`)**: Any verified non-banned account may file a complaint; `priority == 'high'` is server-enforced for `sr_administrator`+ (`>= 10`). Only `jr_administrator`+ (`>= 8`) may read/review others' complaints.
+- **Applications (`applications`)**: Only `chief_admin` (`12`) and `owner` (`13`) may list/review applications.
+- **Contests (`contests` + `entries`)**: Only `owner` (`13`) may create/update contests and award prizes.
 
 ## 2. Dirty Dozen Attack Payloads (Must Return PERMISSION_DENIED)
-1. Unauthenticated read or write on `/users/{uid}`.
-2. Creating `/users/{uid}` with `role: 'owner'` or `role: 'admin'`.
-3. Creating `/users/{uid}` with `money: 999999` or `ownedTanks: ['m1a2sepv3']`.
-4. Creating `/users/{uid}` without an atomic `/nicknames/{nicknameLower}` reservation in the same batch.
-5. Overwriting or deleting an existing `/nicknames/{nicknameLower}` document to steal another player's nickname.
-6. Updating `users/{uid}` to escalate `role` from `'player'` to `'admin'` or `'owner'`.
-7. Updating `users/{uid}` when `emailVerified == false` or `banned == true`.
-8. Spoofing `uid` or `createdAt` on `/users/{uid}` or `/users/{uid}/matchHistory/{matchId}`.
-9. Listing `/users` (`collection(db, 'users')`) from any client, including admins.
-10. Bootstrapping `owner` in `/system/adminBootstrap` from any email other than verified `nikitakorch08@gmail.com`.
-11. Regular `admin` trying to demote/modify `owner`, change any account's `role`, or promote another player to `admin`.
-12. Ghost/shadow field injection (e.g., `{ isSuperUser: true }`) on any collection.
-
-## Online play (friends, parties, matchmaking)
-
-- `friendRequests`: only the recipient can accept or decline. Participants may `get` a not-yet-existing request.
-- `parties`: a non-leader can change only the member list, and only while joining or already being a member.
-- Matches: the host creates the match in the same transaction that claims the queue entries. HP, deaths and score are host-authoritative.
-
-Known limitations (the rules and netcode trust more than they should):
-
-- Any signed-in user can mark another player's `matchmaking` entry as `matched`.
-- Any signed-in user can read `presence`, `parties`, `matches` and `matchmaking`.
-- A non-leader party member (or a joining user) can rewrite the member list.
-- Any match member can read or write every signaling document of that match.
-- The host trusts client positions and shot parameters, and a cheating host controls the whole match.
+1. Player (`rank 0`) creating `/users/{uid}` with `role: 'owner'` or `role: 'chief_admin'`.
+2. Player or Helper (`rank < 5`) updating another user's `mutedPermanent` or `mutedUntil`.
+3. `jr_admin` (`5`) or `sr_admin` (`7`) trying to mute a `helper` or ban a `player`.
+4. `jr_administrator` (`8`) trying to ban a `helper` or `jr_admin`.
+5. `deputy_chief_admin` (`11`) trying to mute, ban, or alter a `chief_admin` or `owner`.
+6. Any muted user (`mutedPermanent: true` or `mutedUntil > request.time`) writing to `/parties/{id}/chat` or `/matches/{id}/chatAll`.
+7. Any admin (`jr_admin`..`owner`) creating a `/staffTasks/{id}` assigned to a user with `role: 'player'` or equal/higher staff rank.
+8. `sr_admin` (`7`) or `jr_helper` (`2`) trying to `create` a document in `/contests/{id}` (Owner-only).
+9. `admin` (`6`) trying to `create` a startup announcement in `/announcements/{id}` (requires `sr_admin` rank >= 7).
+10. `sr_administrator` (`10`) or `deputy_chief_admin` (`11`) trying to approve `/applications/{id}` (requires `chief_admin` >= 12).
+11. Player trying to forge `priority: 'high'` on `/reports/{id}` or fake `[ВЛАДЕЛЕЦ]` role in chat messages.
+12. Ghost/shadow field injection (e.g. `{ extraAdmin: true }`) on any collection or `/users/{uid}` update.

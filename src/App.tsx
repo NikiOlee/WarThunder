@@ -4,6 +4,7 @@ import { createNetHooks } from './net/battleNet';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AccountOverlay } from './components/AccountOverlay';
 import { MultiplayerOverlay } from './components/MultiplayerOverlay';
+import { StartupAnnouncementModal } from './components/StartupAnnouncementModal';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -712,6 +713,7 @@ export default function App() {
 
       <AccountOverlay />
       <MultiplayerOverlay />
+      <StartupAnnouncementModal />
       <div id="err" />
     </ErrorBoundary>
   );

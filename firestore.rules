@@ -27,6 +27,46 @@ service cloud.firestore {
         && nickLower.size() <= 20;
     }
 
+    function isValidRole(r) {
+      return r in [
+        'player',
+        'tester',
+        'jr_helper',
+        'helper',
+        'sr_helper',
+        'jr_admin',
+        'admin',
+        'sr_admin',
+        'jr_administrator',
+        'administrator',
+        'sr_administrator',
+        'deputy_chief_admin',
+        'chief_admin',
+        'owner'
+      ];
+    }
+
+    function isValidStaffRole(r) {
+      return isValidRole(r) && r != 'player';
+    }
+
+    function roleRank(r) {
+      return r == 'owner' ? 13
+        : r == 'chief_admin' ? 12
+        : r == 'deputy_chief_admin' ? 11
+        : r == 'sr_administrator' ? 10
+        : r == 'administrator' ? 9
+        : r == 'jr_administrator' ? 8
+        : r == 'sr_admin' ? 7
+        : r == 'admin' ? 6
+        : r == 'jr_admin' ? 5
+        : r == 'sr_helper' ? 4
+        : r == 'helper' ? 3
+        : r == 'jr_helper' ? 2
+        : r == 'tester' ? 1
+        : 0;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -52,14 +92,54 @@ service cloud.firestore {
         && request.auth.token.email == 'nikitakorch08@gmail.com';
     }
 
-    function isAdmin() {
+    function actorExists() {
       return isEmailVerified()
-        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function actorDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function actorRole() {
+      return actorDoc().role;
+    }
+
+    function actorRank() {
+      return actorExists() ? roleRank(actorRole()) : 0;
+    }
+
+    function isActorActive() {
+      return actorExists() && actorDoc().banned == false;
+    }
+
+    function isStaff() {
+      return isActorActive() && actorRank() >= 1;
     }
 
     function isOwnerRole() {
-      return isAdmin()
-        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'owner';
+      return isActorActive() && actorRole() == 'owner';
+    }
+
+    function isUserNotMuted(uData) {
+      return (!('mutedPermanent' in uData) || uData.mutedPermanent == false)
+        && (!('mutedUntil' in uData) || uData.mutedUntil == null || uData.mutedUntil <= request.time);
+    }
+
+    function canMuteTarget(actorR, targetRole) {
+      return actorR >= 13 ? roleRank(targetRole) < 13
+        : actorR == 12 ? roleRank(targetRole) <= 10
+        : actorR == 11 ? roleRank(targetRole) <= 4
+        : actorR >= 5 ? roleRank(targetRole) == 0
+        : false;
+    }
+
+    function canBanTarget(actorR, targetRole) {
+      return actorR >= 13 ? roleRank(targetRole) < 13
+        : actorR == 12 ? roleRank(targetRole) <= 10
+        : actorR == 11 ? roleRank(targetRole) <= 4
+        : actorR >= 8 ? roleRank(targetRole) == 0
+        : false;
     }
 
     function isValidStats(s) {
@@ -104,6 +184,10 @@ service cloud.firestore {
           'xp',
           'emailVerified',
           'banned',
+          'mutedPermanent',
+          'mutedUntil',
+          'muteReason',
+          'mutedBy',
           'selectedTankId',
           'ownedTanks',
           'stats',
@@ -115,12 +199,16 @@ service cloud.firestore {
         && isValidNickname(data.nickname)
         && isValidNicknameLower(data.nicknameLower)
         && data.nicknameLower == data.nickname.lower()
-        && data.role in ['owner', 'admin', 'player']
+        && isValidRole(data.role)
         && data.money is int && data.money >= 0
         && data.level is int && data.level >= 1 && data.level <= 100
         && data.xp is int && data.xp >= 0 && data.xp <= 1000000000
         && data.emailVerified is bool
         && data.banned is bool
+        && (!('mutedPermanent' in data) || data.mutedPermanent is bool)
+        && (!('mutedUntil' in data) || data.mutedUntil == null || data.mutedUntil is timestamp)
+        && (!('muteReason' in data) || (data.muteReason is string && data.muteReason.size() <= 300))
+        && (!('mutedBy' in data) || (data.mutedBy is string && data.mutedBy.size() <= 128))
         && data.selectedTankId is string
         && data.selectedTankId.size() >= 1
         && data.selectedTankId.size() <= 40
@@ -187,6 +275,16 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSeenAnnouncement(data, annId) {
+      return data.keys().hasAll(['announcementId', 'seenAt'])
+        && data.keys().hasOnly(['announcementId', 'seenAt'])
+        && data.announcementId is string
+        && data.announcementId.size() >= 1
+        && data.announcementId.size() <= 128
+        && data.announcementId == annId
+        && data.seenAt is timestamp;
+    }
+
     function isValidNicknameReservation(data, nickLower) {
       return data.keys().hasAll(['uid', 'nickname', 'createdAt'])
         && data.keys().hasOnly(['uid', 'nickname', 'createdAt'])
@@ -201,7 +299,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'nickname', 'role', 'assignedBy', 'assignedAt'])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId
         && isValidNickname(data.nickname)
-        && data.role in ['owner', 'admin']
+        && isValidStaffRole(data.role)
         && data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128
         && data.assignedAt is timestamp;
     }
@@ -220,9 +318,152 @@ service cloud.firestore {
         && data.keys().hasOnly(['entries', 'updatedAt'])
         && data.entries is list
         && data.entries.size() >= 1
-        && data.entries.size() <= 25
+        && data.entries.size() <= 50
         && data.entries[0] is map
         && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data, annId) {
+      return data.keys().hasAll(['id', 'title', 'body', 'authorUid', 'authorNick', 'authorRole', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'body', 'authorUid', 'authorNick', 'authorRole', 'active', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == annId
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.body is string && data.body.size() >= 5 && data.body.size() <= 1500
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && isValidNickname(data.authorNick)
+        && data.authorRole in ['sr_admin', 'jr_administrator', 'administrator', 'sr_administrator', 'deputy_chief_admin', 'chief_admin', 'owner']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data, reportId) {
+      return data.keys().hasAll(['id', 'reporterUid', 'reporterNick', 'reporterRole', 'targetNick', 'targetRole', 'category', 'description', 'priority', 'escalationLevel', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'reporterUid', 'reporterNick', 'reporterRole', 'targetNick', 'targetRole', 'category', 'description', 'priority', 'escalationLevel', 'status', 'handledByUid', 'handledByNick', 'resolutionNote', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == reportId
+        && data.reporterUid is string && data.reporterUid.size() >= 1 && data.reporterUid.size() <= 128
+        && isValidNickname(data.reporterNick)
+        && isValidRole(data.reporterRole)
+        && isValidNickname(data.targetNick)
+        && isValidRole(data.targetRole)
+        && data.category in ['player_abuse', 'cheat', 'staff_abuse', 'other']
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 800
+        && data.priority in ['normal', 'high']
+        && data.escalationLevel in ['moderation', 'high_command']
+        && data.status in ['open', 'in_review', 'resolved', 'rejected']
+        && (!('handledByUid' in data) || (data.handledByUid is string && data.handledByUid.size() <= 128))
+        && (!('handledByNick' in data) || (data.handledByNick is string && data.handledByNick.size() <= 20))
+        && (!('resolutionNote' in data) || (data.resolutionNote is string && data.resolutionNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTesterReport(data, reportId) {
+      return data.keys().hasAll(['id', 'authorUid', 'authorNick', 'tankId', 'verdict', 'title', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'authorUid', 'authorNick', 'tankId', 'verdict', 'title', 'description', 'status', 'reviewedByNick', 'reviewNote', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == reportId
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && isValidNickname(data.authorNick)
+        && data.tankId is string && data.tankId.size() >= 1 && data.tankId.size() <= 40
+        && data.verdict in ['bug', 'op_imba', 'weak', 'balanced']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 1000
+        && data.status in ['open', 'confirmed', 'fixed', 'closed']
+        && (!('reviewedByNick' in data) || (data.reviewedByNick is string && data.reviewedByNick.size() <= 20))
+        && (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffTask(data, taskId) {
+      return data.keys().hasAll(['id', 'assignerUid', 'assignerNick', 'assignerRole', 'assigneeUid', 'assigneeNick', 'assigneeRole', 'title', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'assignerUid', 'assignerNick', 'assignerRole', 'assigneeUid', 'assigneeNick', 'assigneeRole', 'title', 'description', 'status', 'completionNote', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == taskId
+        && data.assignerUid is string && data.assignerUid.size() >= 1 && data.assignerUid.size() <= 128
+        && isValidNickname(data.assignerNick)
+        && isValidStaffRole(data.assignerRole)
+        && data.assigneeUid is string && data.assigneeUid.size() >= 1 && data.assigneeUid.size() <= 128
+        && isValidNickname(data.assigneeNick)
+        && isValidStaffRole(data.assigneeRole)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 800
+        && data.status in ['pending', 'in_progress', 'done', 'cancelled']
+        && (!('completionNote' in data) || (data.completionNote is string && data.completionNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data, appId) {
+      return data.keys().hasAll(['id', 'applicantUid', 'applicantNick', 'desiredRole', 'experience', 'motivation', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'applicantUid', 'applicantNick', 'desiredRole', 'experience', 'motivation', 'status', 'reviewedByUid', 'reviewedByNick', 'reviewNote', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == appId
+        && data.applicantUid is string && data.applicantUid.size() >= 1 && data.applicantUid.size() <= 128
+        && isValidNickname(data.applicantNick)
+        && data.desiredRole in ['tester', 'jr_helper', 'jr_admin']
+        && data.experience is string && data.experience.size() >= 3 && data.experience.size() <= 400
+        && data.motivation is string && data.motivation.size() >= 5 && data.motivation.size() <= 800
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128))
+        && (!('reviewedByNick' in data) || (data.reviewedByNick is string && data.reviewedByNick.size() <= 20))
+        && (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContest(data, contestId) {
+      return data.keys().hasAll(['id', 'title', 'topic', 'goalType', 'goalLabel', 'goalTarget', 'prizeSilver', 'status', 'startsAtMs', 'endsAtMs', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'topic', 'goalType', 'goalLabel', 'goalTarget', 'prizeSilver', 'status', 'startsAtMs', 'endsAtMs', 'winnerUid', 'winnerNick', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == contestId
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.topic is string && data.topic.size() >= 5 && data.topic.size() <= 1200
+        && data.goalType in ['most_kills', 'most_wins', 'most_damage', 'target_kills', 'target_wins', 'custom_manual']
+        && data.goalLabel is string && data.goalLabel.size() >= 3 && data.goalLabel.size() <= 160
+        && data.goalTarget is int && data.goalTarget >= 0 && data.goalTarget <= 100000000
+        && data.prizeSilver is int && data.prizeSilver >= 1 && data.prizeSilver <= 1000000000
+        && data.status in ['active', 'ended', 'awarded']
+        && data.startsAtMs is int && data.startsAtMs > 0
+        && data.endsAtMs is int && data.endsAtMs >= data.startsAtMs
+        && (!('winnerUid' in data) || (data.winnerUid is string && data.winnerUid.size() <= 128))
+        && (!('winnerNick' in data) || (data.winnerNick is string && data.winnerNick.size() <= 20))
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContestEntry(data, contestId, userId) {
+      return isValidId(contestId)
+        && data.keys().hasAll(['uid', 'nickname', 'contestKills', 'contestWins', 'contestDamage', 'contestMatches', 'goalProgress', 'goalReachedAtMs', 'awarded', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'nickname', 'contestKills', 'contestWins', 'contestDamage', 'contestMatches', 'goalProgress', 'goalReachedAtMs', 'submissionNote', 'awarded', 'awardedAmount', 'joinedAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && isValidNickname(data.nickname)
+        && data.contestKills is int && data.contestKills >= 0
+        && data.contestWins is int && data.contestWins >= 0
+        && data.contestDamage is int && data.contestDamage >= 0
+        && data.contestMatches is int && data.contestMatches >= 0
+        && data.goalProgress is int && data.goalProgress >= 0
+        && data.goalReachedAtMs is int && data.goalReachedAtMs >= 0
+        && (!('submissionNote' in data) || (data.submissionNote is string && data.submissionNote.size() <= 400))
+        && data.awarded is bool
+        && (!('awardedAmount' in data) || (data.awardedAmount is int && data.awardedAmount >= 0))
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorNick', 'actorRole', 'action', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorNick', 'actorRole', 'targetUid', 'targetNick', 'targetRole', 'action', 'reasonCategory', 'reason', 'details', 'createdAt'])
+        && data.id is string && data.id == logId
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && isValidNickname(data.actorNick)
+        && isValidStaffRole(data.actorRole)
+        && (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128))
+        && (!('targetNick' in data) || (data.targetNick is string && data.targetNick.size() <= 20))
+        && (!('targetRole' in data) || isValidRole(data.targetRole))
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 40
+        && (!('reasonCategory' in data) || (data.reasonCategory is string && data.reasonCategory.size() <= 40))
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300
+        && (!('details' in data) || (data.details is string && data.details.size() <= 300))
+        && data.createdAt is timestamp;
     }
 
     function isValidChatMessage(data, userId) {
@@ -230,19 +471,20 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'nickname', 'role', 'text', 'createdAt'])
         && data.uid is string && data.uid == userId && data.uid == request.auth.uid
         && isValidNickname(data.nickname)
-        && data.role in ['owner', 'admin', 'player']
+        && isValidRole(data.role)
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 200
         && data.createdAt == request.time
         && exists(/databases/$(database)/documents/users/$(userId))
         && get(/databases/$(database)/documents/users/$(userId)).data.banned == false
         && get(/databases/$(database)/documents/users/$(userId)).data.emailVerified == true
+        && isUserNotMuted(get(/databases/$(database)/documents/users/$(userId)).data)
         && data.nickname == get(/databases/$(database)/documents/users/$(userId)).data.nickname
         && data.role == get(/databases/$(database)/documents/users/$(userId)).data.role
         && (
-          data.role in ['owner', 'admin']
+          data.role != 'player'
           || (
-            !data.nickname.lower().matches('^(владелец|админ|администратор|модератор|owner|admin|moderator|vlasnik)$')
-            && !data.text.lower().matches('.*\\[ *(владелец|админ|администратор|модератор|owner|admin|moderator|vlasnik)[^\\]]*\\].*')
+            !data.nickname.lower().matches('^(владелец|админ|администратор|модератор|хелпер|тестер|owner|admin|moderator|helper|tester|vlasnik)$')
+            && !data.text.lower().matches('.*\\[ *(владелец|админ|администратор|модератор|хелпер|тестер|owner|admin|moderator|helper|tester|vlasnik)[^\\]]*\\].*')
             && !data.text.matches('.*<[^>]*>.*')
             && !data.text.lower().matches('.*#[0-9a-f]{6}.*')
             && !data.text.lower().matches('.*rgba? *\\(.*')
@@ -252,7 +494,7 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && (isOwner(userId) || actorRank() >= 5);
       allow list: if false;
       allow delete: if false;
 
@@ -265,6 +507,10 @@ service cloud.firestore {
         && incoming().level == 1
         && incoming().xp == 0
         && incoming().banned == false
+        && !('mutedPermanent' in incoming())
+        && !('mutedUntil' in incoming())
+        && !('muteReason' in incoming())
+        && !('mutedBy' in incoming())
         && incoming().emailVerified == (request.auth.token.email_verified == true)
         && incoming().selectedTankId == 't55'
         && incoming().ownedTanks.size() == 1
@@ -300,7 +546,6 @@ service cloud.firestore {
             && incoming().role == existing().role
             && incoming().emailVerified == existing().emailVerified
             && incoming().banned == existing().banned
-            // Players keep the normal 100M ceiling; admin-granted balances above it may only grow by 1M per save.
             && incoming().money <= (existing().money > 100000000 ? existing().money + 1000000 : 100000000)
           )
           ||
@@ -315,35 +560,65 @@ service cloud.firestore {
             && existsAfter(/databases/$(database)/documents/system/adminBootstrap)
           )
           ||
-          // Action 4: Owner admin commands (cannot alter another owner)
+          // Action 4: Mute / unmute with strict 14-tier target scoping & mandatory reason
           (
-            isOwnerRole()
-            && existing().role != 'owner'
-            && incoming().role in ['player', 'admin']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'banned', 'updatedAt'])
+            isActorActive()
+            && !isOwner(userId)
+            && canMuteTarget(actorRank(), existing().role)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['mutedPermanent', 'mutedUntil', 'muteReason', 'mutedBy', 'updatedAt'])
+            && incoming().muteReason is string
+            && incoming().muteReason.size() >= 3
+            && incoming().muteReason.size() <= 300
+            && incoming().mutedBy == request.auth.uid
           )
           ||
-          // Action 4b: Owner applies admin commands to own profile (cannot change own role or ban self)
+          // Action 5: Ban / unban with strict 14-tier target scoping
           (
-            isOwnerRole()
-            && isOwner(userId)
-            && incoming().role == existing().role
-            && incoming().banned == existing().banned
+            isActorActive()
+            && !isOwner(userId)
+            && canBanTarget(actorRank(), existing().role)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['banned', 'updatedAt'])
+          )
+          ||
+          // Action 6: Economy / level / tank / stats commands per role authority
+          (
+            isActorActive()
             && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'updatedAt'])
+            && (
+              (isOwnerRole() && (isOwner(userId) || existing().role != 'owner'))
+              || (actorRank() == 12 && (isOwner(userId) || roleRank(existing().role) <= 11))
+              || (actorRank() == 11 && (isOwner(userId) || roleRank(existing().role) <= 10))
+              || (
+                actorRank() in [9, 10]
+                && (
+                  existing().role == 'tester'
+                  || (
+                    existing().role == 'player'
+                    && incoming().money == existing().money
+                    && incoming().level == existing().level
+                    && incoming().xp == existing().xp
+                    && incoming().ownedTanks == existing().ownedTanks
+                    && incoming().selectedTankId == existing().selectedTankId
+                  )
+                )
+              )
+            )
           )
           ||
-          // Action 5: Regular admin commands (on player/admin accounts, cannot change roles or touch owner)
+          // Action 7: Role assignment by Owner (all non-owner roles) or Chief Admin (up to deputy_chief_admin)
           (
-            isAdmin()
-            && !isOwnerRole()
-            && existing().role in ['player', 'admin']
-            && incoming().role == existing().role
-            && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'banned', 'updatedAt'])
+            isActorActive()
+            && !isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+            && (
+              (isOwnerRole() && existing().role != 'owner' && incoming().role != 'owner')
+              || (actorRank() == 12 && roleRank(existing().role) <= 11 && roleRank(incoming().role) <= 11)
+            )
           )
         );
 
       match /matchHistory/{matchId} {
-        allow get: if isValidId(userId) && isValidId(matchId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(matchId) && (isOwner(userId) || actorRank() >= 9);
         allow list: if isSignedIn() && isValidId(userId) && isEmailVerified() && request.auth.uid == userId;
         allow create: if isSignedIn()
           && isValidId(userId)
@@ -358,6 +633,19 @@ service cloud.firestore {
           && isValidId(matchId)
           && isEmailVerified()
           && isOwner(userId);
+      }
+
+      match /seenAnnouncements/{annId} {
+        allow get: if isValidId(userId) && isValidId(annId) && isOwner(userId) && isEmailVerified();
+        allow list: if isValidId(userId) && isOwner(userId) && isEmailVerified();
+        allow create: if isValidId(userId)
+          && isValidId(annId)
+          && isOwner(userId)
+          && isEmailVerified()
+          && isValidSeenAnnouncement(incoming(), annId)
+          && incoming().seenAt == request.time
+          && exists(/databases/$(database)/documents/announcements/$(annId));
+        allow update, delete: if false;
       }
     }
 
@@ -375,9 +663,9 @@ service cloud.firestore {
     }
 
     match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaff());
       allow list: if false;
-      allow create: if isSignedIn()
+      allow create, update: if isSignedIn()
         && isValidId(userId)
         && isValidAdminRecord(incoming(), userId)
         && (
@@ -390,13 +678,304 @@ service cloud.firestore {
           ||
           (
             isOwnerRole()
-            && incoming().role == 'admin'
+            && incoming().role != 'owner'
+          )
+          ||
+          (
+            isActorActive()
+            && actorRank() == 12
+            && roleRank(incoming().role) <= 11
           )
         );
-      allow update: if false;
       allow delete: if isValidId(userId)
-        && isOwnerRole()
-        && existing().role == 'admin';
+        && isActorActive()
+        && (
+          (isOwnerRole() && existing().role != 'owner')
+          || (actorRank() == 12 && roleRank(existing().role) <= 11)
+        );
+    }
+
+    match /system/{docId} {
+      allow get: if isValidId(docId)
+        && (
+          (docId == 'adminRoster' && isStaff())
+          || (docId == 'adminBootstrap' && isSignedIn())
+        );
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(docId)
+        && (
+          (
+            docId == 'adminBootstrap'
+            && isBootstrappedOwnerAccount()
+            && !exists(/databases/$(database)/documents/system/adminBootstrap)
+            && isValidBootstrapDoc(incoming())
+          )
+          ||
+          (
+            docId == 'adminRoster'
+            && (
+              actorRank() >= 12
+              || (isBootstrappedOwnerAccount() && !exists(/databases/$(database)/documents/system/adminBootstrap))
+            )
+            && isValidAdminRoster(incoming())
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(docId)
+        && docId == 'adminRoster'
+        && isActorActive()
+        && actorRank() >= 12
+        && isValidAdminRoster(incoming());
+      allow delete: if false;
+    }
+
+    match /announcements/{annId} {
+      allow get: if isEmailVerified() && isValidId(annId) && (resource.data.active == true || actorRank() >= 7);
+      allow list: if isEmailVerified() && (resource.data.active == true || actorRank() >= 7);
+      allow create: if isActorActive()
+        && actorRank() >= 7
+        && isValidId(annId)
+        && isValidAnnouncement(incoming(), annId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().authorRole == actorRole()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActorActive()
+        && actorRank() >= 7
+        && isValidId(annId)
+        && isValidAnnouncement(incoming(), annId)
+        && (existing().authorUid == request.auth.uid || actorRank() >= 11)
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'title', 'body', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /reports/{reportId} {
+      allow get: if isEmailVerified()
+        && isValidId(reportId)
+        && (
+          resource.data.reporterUid == request.auth.uid
+          || actorRank() >= 11
+          || (actorRank() >= 8 && resource.data.escalationLevel == 'moderation')
+        );
+      allow list: if isEmailVerified()
+        && (
+          resource.data.reporterUid == request.auth.uid
+          || actorRank() >= 11
+          || (actorRank() >= 8 && resource.data.escalationLevel == 'moderation')
+        );
+      allow create: if isActorActive()
+        && isValidId(reportId)
+        && isValidReport(incoming(), reportId)
+        && incoming().reporterUid == request.auth.uid
+        && incoming().reporterRole == actorRole()
+        && incoming().status == 'open'
+        && incoming().priority == (actorRank() >= 10 ? 'high' : 'normal')
+        && incoming().escalationLevel == ((actorRank() >= 10 || roleRank(incoming().targetRole) >= 8 || incoming().category == 'staff_abuse') ? 'high_command' : 'moderation')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActorActive()
+        && actorRank() >= 8
+        && isValidId(reportId)
+        && isValidReport(incoming(), reportId)
+        && (existing().escalationLevel == 'moderation' || actorRank() >= 11)
+        && (existing().status in ['open', 'in_review'] || actorRank() >= 12)
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().handledByUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'handledByUid', 'handledByNick', 'resolutionNote', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /testerReports/{reportId} {
+      allow get: if isEmailVerified()
+        && isValidId(reportId)
+        && (resource.data.authorUid == request.auth.uid || actorRank() >= 9);
+      allow list: if isEmailVerified()
+        && (resource.data.authorUid == request.auth.uid || actorRank() >= 9);
+      allow create: if isActorActive()
+        && (actorRank() == 1 || actorRank() >= 9)
+        && isValidId(reportId)
+        && isValidTesterReport(incoming(), reportId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActorActive()
+        && actorRank() >= 9
+        && isValidId(reportId)
+        && isValidTesterReport(incoming(), reportId)
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByNick', 'reviewNote', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /staffTasks/{taskId} {
+      allow get: if isEmailVerified()
+        && isValidId(taskId)
+        && (
+          resource.data.assigneeUid == request.auth.uid
+          || resource.data.assignerUid == request.auth.uid
+          || actorRank() >= 8
+        );
+      allow list: if isEmailVerified()
+        && (
+          resource.data.assigneeUid == request.auth.uid
+          || resource.data.assignerUid == request.auth.uid
+          || actorRank() >= 8
+        );
+      allow create: if isActorActive()
+        && actorRank() >= 5
+        && isValidId(taskId)
+        && isValidStaffTask(incoming(), taskId)
+        && incoming().assignerUid == request.auth.uid
+        && incoming().assignerRole == actorRole()
+        && incoming().assigneeRole != 'player'
+        && roleRank(incoming().assigneeRole) >= 2
+        && roleRank(incoming().assigneeRole) < actorRank()
+        && exists(/databases/$(database)/documents/users/$(incoming().assigneeUid))
+        && incoming().assigneeRole == get(/databases/$(database)/documents/users/$(incoming().assigneeUid)).data.role
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActorActive()
+        && isValidId(taskId)
+        && isValidStaffTask(incoming(), taskId)
+        && incoming().assignerUid == existing().assignerUid
+        && incoming().assigneeUid == existing().assigneeUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completionNote', 'updatedAt'])
+        && (
+          (
+            existing().assigneeUid == request.auth.uid
+            && existing().status in ['pending', 'in_progress']
+            && incoming().status in ['in_progress', 'done']
+          )
+          ||
+          (
+            (existing().assignerUid == request.auth.uid || actorRank() >= 8)
+            && (existing().status != 'done' || actorRank() >= 12)
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /applications/{appId} {
+      allow get: if isEmailVerified()
+        && isValidId(appId)
+        && (resource.data.applicantUid == request.auth.uid || actorRank() >= 12);
+      allow list: if isEmailVerified()
+        && (resource.data.applicantUid == request.auth.uid || actorRank() >= 12);
+      allow create: if isActorActive()
+        && isValidId(appId)
+        && isValidApplication(incoming(), appId)
+        && incoming().applicantUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActorActive()
+        && actorRank() >= 12
+        && isValidId(appId)
+        && isValidApplication(incoming(), appId)
+        && (existing().status == 'pending' || isOwnerRole())
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewedByNick', 'reviewNote', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /contests/{contestId} {
+      allow get: if isEmailVerified()
+        && isValidId(contestId)
+        && (resource.data.status in ['active', 'ended', 'awarded'] || isOwnerRole());
+      allow list: if isEmailVerified()
+        && (resource.data.status in ['active', 'ended', 'awarded'] || isOwnerRole());
+      allow create: if isOwnerRole()
+        && isValidId(contestId)
+        && isValidContest(incoming(), contestId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwnerRole()
+        && isValidId(contestId)
+        && isValidContest(incoming(), contestId)
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerUid', 'winnerNick', 'endsAtMs', 'prizeSilver', 'updatedAt']);
+      allow delete: if false;
+
+      match /entries/{userId} {
+        allow get: if isEmailVerified() && isValidId(contestId) && isValidId(userId);
+        allow list: if isEmailVerified() && isValidId(contestId);
+        allow create: if isActorActive()
+          && isValidId(contestId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidContestEntry(incoming(), contestId, userId)
+          && exists(/databases/$(database)/documents/contests/$(contestId))
+          && get(/databases/$(database)/documents/contests/$(contestId)).data.status == 'active'
+          && incoming().uid == request.auth.uid
+          && incoming().contestKills == 0
+          && incoming().contestWins == 0
+          && incoming().contestDamage == 0
+          && incoming().contestMatches == 0
+          && incoming().goalProgress == 0
+          && incoming().goalReachedAtMs == 0
+          && incoming().awarded == false
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isActorActive()
+          && isValidId(contestId)
+          && isValidId(userId)
+          && isValidContestEntry(incoming(), contestId, userId)
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isOwner(userId)
+              && !existing().awarded
+              && get(/databases/$(database)/documents/contests/$(contestId)).data.status == 'active'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['contestKills', 'contestWins', 'contestDamage', 'contestMatches', 'goalProgress', 'goalReachedAtMs', 'submissionNote', 'updatedAt'])
+              && incoming().contestKills >= existing().contestKills
+              && incoming().contestWins >= existing().contestWins
+              && incoming().contestDamage >= existing().contestDamage
+              && incoming().contestMatches >= existing().contestMatches
+            )
+            ||
+            (
+              isOwnerRole()
+              && incoming().diff(existing()).affectedKeys().hasOnly(['awarded', 'awardedAmount', 'updatedAt'])
+            )
+          );
+        allow delete: if false;
+      }
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isEmailVerified()
+        && isValidId(logId)
+        && (resource.data.actorUid == request.auth.uid || actorRank() >= 11);
+      allow list: if isEmailVerified()
+        && (resource.data.actorUid == request.auth.uid || actorRank() >= 11);
+      allow create: if isActorActive()
+        && actorRank() >= 5
+        && isValidId(logId)
+        && isValidAuditLog(incoming(), logId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().actorRole == actorRole()
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
 
     function isValidPresence(data, userId) {
@@ -500,8 +1079,6 @@ service cloud.firestore {
     }
 
     match /friendRequests/{reqId} {
-      // The client checks whether a request exists before creating it, so the
-      // two participants must also be able to get a missing document.
       allow get: if isSignedIn()
         && isValidCompositeId(reqId)
         && (
@@ -521,7 +1098,6 @@ service cloud.firestore {
         && isValidCompositeId(reqId)
         && isValidFriendRequest(incoming(), reqId)
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-        // Only the recipient may accept or decline; the sender cannot self-accept.
         && existing().to == request.auth.uid;
       allow delete: if isSignedIn()
         && isValidCompositeId(reqId)
@@ -542,7 +1118,6 @@ service cloud.firestore {
           existing().leaderUid == request.auth.uid
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['members', 'memberUids', 'updatedAt'])
-            // Outsiders may only touch a party by joining it themselves.
             && (request.auth.uid in existing().memberUids || request.auth.uid in incoming().memberUids)
             && incoming().leaderUid == existing().leaderUid
             && incoming().mode == existing().mode
@@ -691,40 +1266,6 @@ service cloud.firestore {
           && !(request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.teamA);
         allow update, delete: if false;
       }
-    }
-
-    match /system/{docId} {
-      allow get: if isValidId(docId)
-        && (
-          (docId == 'adminRoster' && isAdmin())
-          || (docId == 'adminBootstrap' && isSignedIn())
-        );
-      allow list: if false;
-      allow create: if isSignedIn()
-        && isValidId(docId)
-        && (
-          (
-            docId == 'adminBootstrap'
-            && isBootstrappedOwnerAccount()
-            && !exists(/databases/$(database)/documents/system/adminBootstrap)
-            && isValidBootstrapDoc(incoming())
-          )
-          ||
-          (
-            docId == 'adminRoster'
-            && (
-              isOwnerRole()
-              || (isBootstrappedOwnerAccount() && !exists(/databases/$(database)/documents/system/adminBootstrap))
-            )
-            && isValidAdminRoster(incoming())
-          )
-        );
-      allow update: if isSignedIn()
-        && isValidId(docId)
-        && docId == 'adminRoster'
-        && isOwnerRole()
-        && isValidAdminRoster(incoming());
-      allow delete: if false;
     }
   }
 }

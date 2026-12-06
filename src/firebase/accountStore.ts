@@ -1253,16 +1253,15 @@ export async function setUserRoleByNickname(params: {
     });
   }
 
-  const logRef = doc(collection(db, 'auditLogs'));
-  const batch = writeBatch(db);
-  batch.update(targetUserRef, {
+  const coreBatch = writeBatch(db);
+  coreBatch.update(targetUserRef, {
     role: params.newRole,
     updatedAt: serverTimestamp(),
   });
   if (params.newRole === 'player') {
-    batch.delete(targetAdminRef);
+    coreBatch.delete(targetAdminRef);
   } else {
-    batch.set(targetAdminRef, {
+    coreBatch.set(targetAdminRef, {
       uid: targetUid,
       nickname: targetProfile.nickname,
       role: params.newRole,
@@ -1270,12 +1269,34 @@ export async function setUserRoleByNickname(params: {
       assignedAt: serverTimestamp(),
     });
   }
-  if (rosterSnap.exists()) {
-    batch.update(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
-  } else {
-    batch.set(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
+
+  try {
+    await coreBatch.commit();
+  } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.WRITE, `users_admins/${targetUid}`);
+    }
+    throw new Error(mapFirebaseErrorMessage(err));
   }
-  batch.set(logRef, {
+
+  const rosterBatch = writeBatch(db);
+  if (rosterSnap.exists()) {
+    rosterBatch.update(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
+  } else {
+    rosterBatch.set(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
+  }
+  try {
+    await rosterBatch.commit();
+  } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.WRITE, 'system/adminRoster');
+    }
+    throw new Error(mapFirebaseErrorMessage(err));
+  }
+
+  const logRef = doc(collection(db, 'auditLogs'));
+  const logBatch = writeBatch(db);
+  logBatch.set(logRef, {
     id: logRef.id,
     actorUid: currentUser.uid,
     actorNick: currentProfile.nickname,
@@ -1289,12 +1310,11 @@ export async function setUserRoleByNickname(params: {
     details: `${targetProfile.role} -> ${params.newRole}`,
     createdAt: serverTimestamp(),
   });
-
   try {
-    await batch.commit();
+    await logBatch.commit();
   } catch (err) {
     if (isPermissionError(err)) {
-      handleFirestoreError(err, OperationType.WRITE, `admins/${targetUid}`);
+      handleFirestoreError(err, OperationType.CREATE, `auditLogs/${logRef.id}`);
     }
     throw new Error(mapFirebaseErrorMessage(err));
   }

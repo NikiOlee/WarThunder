@@ -521,17 +521,17 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && isValidId(userId)
-        && isValidUserProfile(incoming(), userId)
         && isEmailVerified()
         && incoming().uid == existing().uid
         && incoming().nickname == existing().nickname
-        && incoming().nicknameLower == existing().nicknameLower
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           // Action 1: Sync emailVerified=true after Firebase Auth email link confirmation
           (
             isOwner(userId)
+            && isValidUserProfile(incoming(), userId)
+            && incoming().nicknameLower == existing().nicknameLower
+            && incoming().createdAt == existing().createdAt
             && existing().emailVerified == false
             && incoming().emailVerified == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['emailVerified', 'updatedAt'])
@@ -540,6 +540,9 @@ service cloud.firestore {
           // Action 2: Verified active player saves progression, tanks, stats, and settings
           (
             isOwner(userId)
+            && isValidUserProfile(incoming(), userId)
+            && incoming().nicknameLower == existing().nicknameLower
+            && incoming().createdAt == existing().createdAt
             && existing().emailVerified == true
             && existing().banned == false
             && incoming().diff(existing()).affectedKeys().hasOnly(['settings', 'selectedTankId', 'money', 'level', 'xp', 'ownedTanks', 'stats', 'updatedAt'])
@@ -552,6 +555,9 @@ service cloud.firestore {
           // Action 3: Safe one-time owner bootstrap by verified primary developer email
           (
             isOwner(userId)
+            && isValidUserProfile(incoming(), userId)
+            && incoming().nicknameLower == existing().nicknameLower
+            && incoming().createdAt == existing().createdAt
             && isBootstrappedOwnerAccount()
             && !exists(/databases/$(database)/documents/system/adminBootstrap)
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
@@ -564,8 +570,10 @@ service cloud.firestore {
           (
             isActorActive()
             && !isOwner(userId)
-            && canMuteTarget(actorRank(), existing().role)
+            && canMuteTarget(actorRank(), existing().get('role', 'player'))
             && incoming().diff(existing()).affectedKeys().hasOnly(['mutedPermanent', 'mutedUntil', 'muteReason', 'mutedBy', 'updatedAt'])
+            && incoming().mutedPermanent is bool
+            && (incoming().mutedUntil == null || incoming().mutedUntil is timestamp)
             && incoming().muteReason is string
             && incoming().muteReason.size() >= 3
             && incoming().muteReason.size() <= 300
@@ -576,27 +584,33 @@ service cloud.firestore {
           (
             isActorActive()
             && !isOwner(userId)
-            && canBanTarget(actorRank(), existing().role)
+            && canBanTarget(actorRank(), existing().get('role', 'player'))
             && incoming().diff(existing()).affectedKeys().hasOnly(['banned', 'updatedAt'])
+            && incoming().banned is bool
           )
           ||
           // Action 6: Economy / level / tank / stats commands per role authority
           (
             isActorActive()
             && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'updatedAt'])
+            && incoming().money is int && incoming().money >= 0
+            && incoming().level is int && incoming().level >= 1 && incoming().level <= 100
+            && incoming().ownedTanks is list && incoming().ownedTanks.size() >= 1 && incoming().ownedTanks.size() <= 30
+            && incoming().selectedTankId is string && (incoming().selectedTankId in incoming().ownedTanks)
+            && isValidStats(incoming().stats)
             && (
-              (isOwnerRole() && (isOwner(userId) || existing().role != 'owner'))
-              || (actorRank() == 12 && (isOwner(userId) || roleRank(existing().role) <= 11))
-              || (actorRank() == 11 && (isOwner(userId) || roleRank(existing().role) <= 10))
+              (isOwnerRole() && (isOwner(userId) || existing().get('role', 'player') != 'owner'))
+              || (actorRank() == 12 && (isOwner(userId) || roleRank(existing().get('role', 'player')) <= 11))
+              || (actorRank() == 11 && (isOwner(userId) || roleRank(existing().get('role', 'player')) <= 10))
               || (
                 actorRank() in [9, 10]
                 && (
-                  existing().role == 'tester'
+                  existing().get('role', 'player') == 'tester'
                   || (
-                    existing().role == 'player'
+                    existing().get('role', 'player') == 'player'
                     && incoming().money == existing().money
                     && incoming().level == existing().level
-                    && incoming().xp == existing().xp
+                    && incoming().get('xp', 0) == existing().get('xp', 0)
                     && incoming().ownedTanks == existing().ownedTanks
                     && incoming().selectedTankId == existing().selectedTankId
                   )
@@ -610,9 +624,10 @@ service cloud.firestore {
             isActorActive()
             && !isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+            && isValidRole(incoming().role)
             && (
-              (isOwnerRole() && existing().role != 'owner' && incoming().role != 'owner')
-              || (actorRank() == 12 && roleRank(existing().role) <= 11 && roleRank(incoming().role) <= 11)
+              (isOwnerRole() && existing().get('role', 'player') != 'owner' && incoming().role != 'owner')
+              || (actorRank() == 12 && roleRank(existing().get('role', 'player')) <= 11 && roleRank(incoming().role) <= 11)
             )
           )
         );

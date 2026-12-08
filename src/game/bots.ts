@@ -436,21 +436,37 @@ export class Bot {
 
     if (tg) {
       const tgtPos = this.targetVisible ? tg.root.position : this.lastSeenPos;
-      const drive = computeEngagementDrive({
-        dx: tgtPos.x - pos.x,
-        dz: tgtPos.z - pos.z,
-        targetHeading: tg.heading,
-        flankSign: this.flankSign,
-        reloadTimer: t.reloadTimer,
-        yawErr: curYawErr,
-        canSeeTarget: this.targetVisible,
-        rushBoss,
-        huntPlayer,
-        botIndex: this.index,
-      });
-      desired = drive.desiredHeading;
-      throttle = drive.throttle;
-      brake = drive.brake;
+      if (t.spec.turretless) {
+        desired = Math.atan2(tgtPos.x - pos.x, tgtPos.z - pos.z);
+        const dist = Math.hypot(tgtPos.x - pos.x, tgtPos.z - pos.z);
+        const headingErr = Math.abs(wrapPi(desired - t.heading));
+        if (this.targetVisible && headingErr > 0.22) {
+          throttle = 0;
+          brake = true;
+        } else if (this.targetVisible && dist < 145) {
+          throttle = 0;
+          brake = true;
+        } else {
+          throttle = 1;
+          brake = false;
+        }
+      } else {
+        const drive = computeEngagementDrive({
+          dx: tgtPos.x - pos.x,
+          dz: tgtPos.z - pos.z,
+          targetHeading: tg.heading,
+          flankSign: this.flankSign,
+          reloadTimer: t.reloadTimer,
+          yawErr: curYawErr,
+          canSeeTarget: this.targetVisible,
+          rushBoss,
+          huntPlayer,
+          botIndex: this.index,
+        });
+        desired = drive.desiredHeading;
+        throttle = drive.throttle;
+        brake = drive.brake;
+      }
     } else {
       const dx = this.obj.x - pos.x;
       const dz = this.obj.z - pos.z;
@@ -480,7 +496,7 @@ export class Bot {
     }
 
     const err = wrapPi(desired - t.heading);
-    steer = clamp(err * 2.6, -1, 1);
+    steer = clamp(err * (t.spec.turretless ? 3.2 : 2.6), -1, 1);
     if (Math.abs(err) > 1.35 && throttle > 0) throttle = 0.65;
 
     // Multi-ray forward obstacle avoidance

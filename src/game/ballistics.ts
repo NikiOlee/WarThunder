@@ -385,6 +385,18 @@ const MAUS_HULL_BOXES: HitBox[] = [
   { part: 'trackL', min: new THREE.Vector3(1.18, 0.03, -4.35), max: new THREE.Vector3(1.88, 0.92, 4.15) },
   { part: 'trackR', min: new THREE.Vector3(-1.88, 0.03, -4.35), max: new THREE.Vector3(-1.18, 0.92, 4.15) },
 ];
+const PT_SAU_HULL_BOXES: HitBox[] = [
+  // Low-profile hull & engine deck
+  { part: 'hull', min: new THREE.Vector3(-1.46, 0.05, -3.52), max: new THREE.Vector3(1.46, 1.32, 3.68) },
+  // Fixed heavy armored casemate (рубка)
+  { part: 'hull', min: new THREE.Vector3(-1.42, 1.32, -2.05), max: new THREE.Vector3(1.42, 2.24, 1.88) },
+  { part: 'trackL', min: new THREE.Vector3(1.5, 0.03, -3.58), max: new THREE.Vector3(2.14, 1.06, 3.62) },
+  { part: 'trackR', min: new THREE.Vector3(-2.14, 0.03, -3.58), max: new THREE.Vector3(-1.5, 1.06, 3.62) },
+  // Vulnerable rear-side fuel cells & rear drums
+  { part: 'fuel', min: new THREE.Vector3(0.92, 0.92, -3.48), max: new THREE.Vector3(1.68, 1.56, -1.65) },
+  { part: 'fuel', min: new THREE.Vector3(-1.68, 0.92, -3.48), max: new THREE.Vector3(-0.92, 1.56, -1.65) },
+  { part: 'fuel', min: new THREE.Vector3(-1.28, 0.92, -3.65), max: new THREE.Vector3(1.28, 1.56, -2.85) },
+];
 // Turret-space hitbox (rotates with turretGroup!)
 const TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.35, 0.0, -1.85), max: new THREE.Vector3(1.35, 1.15, 1.6) };
 const M60_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.42, 0.0, -2.25), max: new THREE.Vector3(1.42, 1.32, 1.85) };
@@ -403,6 +415,8 @@ const M1A2SEP_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.6
 const M1A2SEPV3_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.74, 0.0, -2.96), max: new THREE.Vector3(1.74, 1.16, 2.02) };
 const T14_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.2, 0.0, -2.68), max: new THREE.Vector3(1.2, 1.02, 1.68) };
 const MAUS_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.58, 0.0, -2.72), max: new THREE.Vector3(1.58, 1.44, 1.98) };
+// Casemate gun mantlet embrasure only (fixed casemate hull sits in PT_SAU_HULL_BOXES)
+const PT_SAU_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-0.62, -0.35, -0.42), max: new THREE.Vector3(0.62, 0.42, 0.95) };
 
 function getHullBoxesForTank(id: string): HitBox[] {
   switch (id) {
@@ -438,6 +452,8 @@ function getHullBoxesForTank(id: string): HitBox[] {
       return M1A2SEPV3_HULL_BOXES;
     case 't14armata':
       return T14_HULL_BOXES;
+    case 'pt_sau':
+      return PT_SAU_HULL_BOXES;
     default:
       return HULL_BOXES;
   }
@@ -477,6 +493,8 @@ function getTurretBoxForTank(id: string): HitBox {
       return M1A2SEPV3_TURRET_BOX;
     case 't14armata':
       return T14_TURRET_BOX;
+    case 'pt_sau':
+      return PT_SAU_TURRET_BOX;
     default:
       return TURRET_BOX;
   }

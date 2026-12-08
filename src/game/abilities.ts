@@ -10,7 +10,8 @@ export type TankAbilityType =
   | 'kstam_missile'
   | 'afghanit_shield'
   | 'trophy_reflect'
-  | 'amp_homing';
+  | 'amp_homing'
+  | 'ambush_ap';
 
 export interface TankAbilitySpec {
   type: TankAbilityType;
@@ -59,6 +60,8 @@ export interface ConsumedPrimedShot {
   muzzleVelocity: number;
   ignoreArmor: boolean;
   ignoreAps: boolean;
+  penMult: number;
+  shellType: 'DM63' | 'AMBUSH_AP' | null;
 }
 
 export interface ConsumedKstamLaunch {
@@ -116,7 +119,9 @@ export function canActivateAbility(
   ) {
     return false;
   }
-  if ((spec.type === 'dm63_apfsds' || spec.type === 'kstam_missile') && state.primed) return false;
+  if ((spec.type === 'dm63_apfsds' || spec.type === 'kstam_missile' || spec.type === 'ambush_ap') && state.primed) {
+    return false;
+  }
   return true;
 }
 
@@ -202,16 +207,30 @@ export function consumePrimedShot(
   baseVelocity: number,
   randomFn: () => number = Math.random,
 ): ConsumedPrimedShot {
-  if (!state || !spec || spec.type !== 'dm63_apfsds' || !state.primed) {
+  if (!state || !spec || !state.primed || (spec.type !== 'dm63_apfsds' && spec.type !== 'ambush_ap')) {
     return {
       active: false,
       damage: 0,
       muzzleVelocity: baseVelocity,
       ignoreArmor: false,
       ignoreAps: false,
+      penMult: 1,
+      shellType: null,
     };
   }
   state.primed = false;
+  if (spec.type === 'ambush_ap') {
+    state.cooldownRemaining = spec.cooldown ?? 16;
+    return {
+      active: true,
+      damage: Math.round(spec.damage ?? 130),
+      muzzleVelocity: Math.max(baseVelocity, spec.velocityBoost ?? 1120),
+      ignoreArmor: false,
+      ignoreAps: false,
+      penMult: spec.penMult ?? 1.55,
+      shellType: 'AMBUSH_AP',
+    };
+  }
   state.cooldownRemaining = spec.cooldown ?? 15;
   const minD = spec.damageMin ?? 500;
   const maxD = spec.damageMax ?? 550;
@@ -223,6 +242,8 @@ export function consumePrimedShot(
     muzzleVelocity: Math.max(baseVelocity, spec.velocityBoost ?? 1160),
     ignoreArmor: true,
     ignoreAps: true,
+    penMult: 1,
+    shellType: 'DM63',
   };
 }
 

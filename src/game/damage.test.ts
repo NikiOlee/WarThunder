@@ -6,6 +6,7 @@ import {
   setSelectedTankId,
   DEFAULT_TANK_ID,
   getAllTanks,
+  getVehiclesByCategory,
   getTankPowerRating,
   computeBalancedPrice,
   MIN_PAID_TANK_PRICE,
@@ -14,9 +15,9 @@ import {
 import { BARREL_HITBOX_BOUNDS, SKY_EASTER_MSG, isPointInBarrelZone, isShotIntoSky, resolveHit } from './damage';
 import { computeHullGroundPose, stepTurretAngles } from './tank';
 
-test('All 16 catalog tanks are sorted by Hangar price and balanced tanks match combat power curve', () => {
+test('All 17 catalog vehicles are sorted by Hangar price and balanced tanks match combat power curve', () => {
   const tanks = getAllTanks();
-  assert.equal(tanks.length, 16);
+  assert.equal(tanks.length, 17);
   assert.equal(tanks[0].id, 't55');
   assert.equal(tanks[0].name, 'Т-55');
   assert.equal(tanks[1].id, 'm60a3');
@@ -25,30 +26,32 @@ test('All 16 catalog tanks are sorted by Hangar price and balanced tanks match c
   assert.equal(tanks[2].name, 'Т-62М');
   assert.equal(tanks[3].id, 't72b3');
   assert.equal(tanks[3].name, 'Т-72Б3');
-  assert.equal(tanks[4].id, 'leopard2a4');
-  assert.equal(tanks[4].name, 'Leopard 2A4');
-  assert.equal(tanks[5].id, 'ztz96a');
-  assert.equal(tanks[5].name, 'ZTZ-96A');
-  assert.equal(tanks[6].id, 'm1a1');
-  assert.equal(tanks[6].name, 'M1A1 Abrams');
-  assert.equal(tanks[7].id, 't90m');
-  assert.equal(tanks[7].name, 'Т-90М');
-  assert.equal(tanks[8].id, 'challenger2');
-  assert.equal(tanks[8].name, 'Challenger 2');
-  assert.equal(tanks[9].id, 't14armata');
-  assert.equal(tanks[9].name, 'Т-14 «Армата»');
-  assert.equal(tanks[10].id, 'merkava4');
-  assert.equal(tanks[10].name, 'Merkava Mk.4');
-  assert.equal(tanks[11].id, 'leclerc');
-  assert.equal(tanks[11].name, 'AMX-56 Leclerc');
-  assert.equal(tanks[12].id, 'leopard2a7v');
-  assert.equal(tanks[12].name, 'Leopard 2A7V');
-  assert.equal(tanks[13].id, 'k2');
-  assert.equal(tanks[13].name, 'K2 Black Panther');
-  assert.equal(tanks[14].id, 'm1a2sep');
-  assert.equal(tanks[14].name, 'M1A2 SEP (Abrams)');
-  assert.equal(tanks[15].id, 'm1a2sepv3');
-  assert.equal(tanks[15].name, 'M1A2 SEPv3 Abrams');
+  assert.equal(tanks[4].id, 'pt_sau');
+  assert.equal(tanks[4].name, 'Противотанковая САУ');
+  assert.equal(tanks[5].id, 'leopard2a4');
+  assert.equal(tanks[5].name, 'Leopard 2A4');
+  assert.equal(tanks[6].id, 'ztz96a');
+  assert.equal(tanks[6].name, 'ZTZ-96A');
+  assert.equal(tanks[7].id, 'm1a1');
+  assert.equal(tanks[7].name, 'M1A1 Abrams');
+  assert.equal(tanks[8].id, 't90m');
+  assert.equal(tanks[8].name, 'Т-90М');
+  assert.equal(tanks[9].id, 'challenger2');
+  assert.equal(tanks[9].name, 'Challenger 2');
+  assert.equal(tanks[10].id, 't14armata');
+  assert.equal(tanks[10].name, 'Т-14 «Армата»');
+  assert.equal(tanks[11].id, 'merkava4');
+  assert.equal(tanks[11].name, 'Merkava Mk.4');
+  assert.equal(tanks[12].id, 'leclerc');
+  assert.equal(tanks[12].name, 'AMX-56 Leclerc');
+  assert.equal(tanks[13].id, 'leopard2a7v');
+  assert.equal(tanks[13].name, 'Leopard 2A7V');
+  assert.equal(tanks[14].id, 'k2');
+  assert.equal(tanks[14].name, 'K2 Black Panther');
+  assert.equal(tanks[15].id, 'm1a2sep');
+  assert.equal(tanks[15].name, 'M1A2 SEP (Abrams)');
+  assert.equal(tanks[16].id, 'm1a2sepv3');
+  assert.equal(tanks[16].name, 'M1A2 SEPv3 Abrams');
 
   assert.equal(tanks[0].priceSilver, 0);
   const balancedPaid = tanks.filter((t) => t.id !== 't55' && !t.fixedPrice);
@@ -625,4 +628,92 @@ test('Sky-shot easter egg detects firing into open sky and ignores ground/obstac
   assert.equal(isShotIntoSky(0.26, null, false), true);
   assert.equal(isShotIntoSky(0.26, 250, true), false);
   assert.equal(isShotIntoSky(0.02, 180, false), false);
+});
+
+test('PT-SAU artillery category, sloped casemate armor, vulnerable sides/rear, and ±12° traverse clamp', () => {
+  const tankCat = getVehiclesByCategory('tank');
+  const artyCat = getVehiclesByCategory('artillery');
+  assert.equal(tankCat.length, 16);
+  assert.equal(tankCat.some((v) => v.id === 'pt_sau'), false);
+  assert.deepEqual(
+    artyCat.map((v) => v.id),
+    ['pt_sau'],
+  );
+
+  const ptSau = getTankSpec('pt_sau');
+  assert.equal(ptSau.priceSilver, 6500);
+  assert.equal(ptSau.fixedPrice, true);
+  assert.equal(ptSau.turretless, true);
+  assert.equal(ptSau.camoNetting, true);
+  assert.equal(ptSau.gunDamage, 70);
+  assert.equal(ptSau.reload, 7.0);
+  assert.equal(ptSau.maxHp, 90);
+  assert.equal(ptSau.maxSpeedKmh, 62);
+  assert.equal(ptSau.sideRearDamageMult, 1.35);
+
+  const leo = getTankSpec('leopard2a4');
+  const leoShell = { muzzleVelocity: leo.muzzleVelocity, penetrationMm: leo.penetrationMm, gunDamage: leo.gunDamage };
+  const t55 = getTankSpec('t55');
+  const t55Shell = { muzzleVelocity: t55.muzzleVelocity, penetrationMm: t55.penetrationMm, gunDamage: t55.gunDamage };
+
+  // Strong sloped casemate reduces frontal hit to 15..22 HP, while old 100mm bounces/fails
+  const frontVsLeo = resolveHit('turret', { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: -1 }, leoShell, 645, 'turret', ptSau);
+  assert.equal(frontVsLeo.result, 'pen');
+  assert.ok(frontVsLeo.damage >= 15 && frontVsLeo.damage <= 22);
+
+  const frontVsT55 = resolveHit('hull', { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: -1 }, t55Shell, 495, 'hull', ptSau);
+  assert.notEqual(frontVsT55.result, 'pen');
+
+  // Fragile side and rear armor takes 1.35x multiplier damage (70 * 1.35 = 95, 60 * 1.35 = 81)
+  const sideVsT55 = resolveHit('hull', { x: 1, y: 0, z: 0 }, { x: -1, y: 0, z: 0 }, t55Shell, 450, 'hull', ptSau);
+  assert.equal(sideVsT55.result, 'pen');
+  assert.equal(sideVsT55.damage, Math.round(t55.gunDamage * 1.35));
+
+  const rearVsLeo = resolveHit('hull', { x: 0, y: 0, z: -1 }, { x: 0, y: 0, z: 1 }, leoShell, 600, 'hull', ptSau);
+  assert.equal(rearVsLeo.result, 'pen');
+  assert.equal(rearVsLeo.damage, Math.round(leo.gunDamage * 1.35));
+
+  // Casemate traverse clamp stays strictly within +-12 deg without 180 deg wrap-around
+  const limit = ptSau.casemateTraverseRad ?? 0.21;
+  let yaw = 0;
+  for (let i = 0; i < 60; i++) {
+    const res = stepTurretAngles({
+      turretYaw: yaw,
+      gunElev: 0,
+      heading: 0,
+      pitchUp: 0,
+      rollLeftUp: 0,
+      aimYaw: Math.PI * 0.75,
+      aimElev: 0,
+      traverseRate: ptSau.traverseRate,
+      elevMin: -0.09,
+      elevMax: 0.28,
+      elevRate: 0.4,
+      dt: 0.05,
+      alive: true,
+      yawMin: -limit,
+      yawMax: limit,
+    });
+    yaw = res.turretYaw;
+  }
+  assert.ok(yaw <= limit + 1e-6 && yaw >= limit - 0.01, `expected clamped positive yaw near ${limit}, got ${yaw}`);
+
+  const behindStep = stepTurretAngles({
+    turretYaw: 0,
+    gunElev: 0,
+    heading: 0,
+    pitchUp: 0,
+    rollLeftUp: 0,
+    aimYaw: -Math.PI + 0.05,
+    aimElev: 0,
+    traverseRate: ptSau.traverseRate,
+    elevMin: -0.09,
+    elevMax: 0.28,
+    elevRate: 0.4,
+    dt: 0.5,
+    alive: true,
+    yawMin: -limit,
+    yawMax: limit,
+  });
+  assert.ok(behindStep.turretYaw >= -limit - 1e-6 && behindStep.turretYaw <= limit + 1e-6);
 });

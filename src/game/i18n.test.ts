@@ -131,6 +131,7 @@ test('Tank model names remain canonical while roles, countries, and descriptions
     'M60A3 Patton',
     'Т-62М',
     'Т-72Б3',
+    'Противотанковая САУ',
     'Leopard 2A4',
     'ZTZ-96A',
     'M1A1 Abrams',

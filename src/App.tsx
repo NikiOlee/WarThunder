@@ -489,8 +489,32 @@ export default function App() {
         <div id="hangarScreen" className="hidden">
           <div className="hangar-top">
             <div className="hangar-title-wrap">
-              <h2 className="hangar-title">АНГАР</h2>
-              <span className="hangar-sub">БОЕВАЯ ТЕХНИКА</span>
+              <div className="hangar-title-block">
+                <h2 className="hangar-title">АНГАР</h2>
+                <span className="hangar-sub">БОЕВАЯ ТЕХНИКА</span>
+              </div>
+              <div className="hangar-cat-tabs" id="hangarCategoryTabs" role="tablist" aria-label="Категория техники">
+                <button
+                  type="button"
+                  className="hangar-cat-tab active"
+                  id="bHangarTabTanks"
+                  data-category="tank"
+                  role="tab"
+                  aria-selected="true"
+                >
+                  Танки
+                </button>
+                <button
+                  type="button"
+                  className="hangar-cat-tab"
+                  id="bHangarTabArtillery"
+                  data-category="artillery"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  Артиллерия
+                </button>
+              </div>
             </div>
             <div className="hangar-top-actions">
               <div className="hangar-silver" id="hangarSilver" data-testid="hangar-silver">

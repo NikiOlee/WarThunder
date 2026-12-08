@@ -3,6 +3,7 @@ export const SERVER_TANK_PRICES: Record<string, number> = {
   m60a3: 1500,
   t62m: 2300,
   t72b3: 4500,
+  pt_sau: 6500,
   leopard2a4: 11500,
   ztz96a: 12300,
   m1a1: 12500,

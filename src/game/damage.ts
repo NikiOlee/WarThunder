@@ -147,7 +147,7 @@ export function resolveHit(
     ny /= len;
     nz /= len;
   } else if (isFront && part === 'turret') {
-    ny += spec.id === 'leopard2a4' ? 0.05 : 0.25;
+    ny += spec.turretless ? 0.42 : spec.id === 'leopard2a4' ? 0.05 : 0.25;
     const len = Math.hypot(nx, ny, nz) || 1;
     nx /= len;
     ny /= len;
@@ -187,8 +187,9 @@ export function resolveHit(
     };
   }
 
-  // Side / rear / roof penetration: full base damage from the attacker's gun (reduced on unmanned turrets)
-  const rawSideDmg = Math.round(baseGunDamage);
+  // Side / rear / roof penetration: full base damage from the attacker's gun (boosted on fragile SPG flanks, reduced on unmanned turrets)
+  const flankMult = !isTop || isRear ? (spec.sideRearDamageMult ?? 1) : 1;
+  const rawSideDmg = Math.round(baseGunDamage * flankMult);
   const finalDmg = turretMult < 1 ? Math.max(10, Math.round(rawSideDmg * turretMult)) : rawSideDmg;
   return {
     result: 'pen',

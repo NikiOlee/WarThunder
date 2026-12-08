@@ -433,9 +433,32 @@ const TANK_SUSPENSION_CHECKS: Array<{
       mudguardRearZ: -3.4,
     },
   },
+  {
+    id: 'pt_sau',
+    hullHalfWidth: 1.46,
+    fenderBottomY: 1.115,
+    spec: {
+      trackX: 1.82,
+      trackWidth: 0.56,
+      beltThickness: 0.055,
+      wheelY: 0.49,
+      wheelR: 0.41,
+      wheelPositionsZ: [-2.74, -1.66, -0.58, 0.5, 1.54, 2.54],
+      idlerZ: 3.3,
+      idlerY: 0.72,
+      idlerR: 0.28,
+      sprocketZ: -3.34,
+      sprocketY: 0.69,
+      sprocketR: 0.3,
+      sprocketTeeth: 12,
+      fenderY: 1.15,
+      mudguardFrontZ: 3.62,
+      mudguardRearZ: -3.58,
+    },
+  },
 ];
 
-test('buildTrackContour and createTrackBeltGeometry satisfy clearances and closed outward geometry for all 17 tanks', () => {
+test('buildTrackContour and createTrackBeltGeometry satisfy clearances and closed outward geometry for all 18 vehicles', () => {
   for (const entry of TANK_SUSPENSION_CHECKS) {
     const contour = buildTrackContour(entry.spec);
     assert.equal(contour.outerPts.length, contour.innerPts.length);

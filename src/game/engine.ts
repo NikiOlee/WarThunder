@@ -769,10 +769,18 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     syncVisualGrade();
   }
 
+  function clampShowcaseYaw(tk: Tank, desiredYaw: number, scale = 0.78): number {
+    const lim = tk.spec.casemateTraverseRad;
+    return lim ? clamp(desiredYaw, -lim * scale, lim * scale) : desiredYaw;
+  }
+
   function syncMenuTank(tankId: string) {
     menuTank.reset(0, 0, 0.22, tankId);
     menuTank.setDetailLevel('high', !isSoftwareGl);
-    menuTank.turretYaw = 0.28 + Math.sin(menuTime * 0.42) * 0.14;
+    const lim = menuTank.spec.casemateTraverseRad;
+    menuTank.turretYaw = lim
+      ? clampShowcaseYaw(menuTank, Math.sin(menuTime * 0.42) * 0.16)
+      : 0.28 + Math.sin(menuTime * 0.42) * 0.14;
     menuTank.root.updateMatrixWorld(true);
   }
 
@@ -1476,7 +1484,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     onSelectTank: (tankId: string) => {
       previewTank.reset(0, 0, 0, tankId);
       previewTank.setDetailLevel('high', !isSoftwareGl);
-      previewTank.turretYaw = Math.sin(menuAngle * 0.55) * 0.24;
+      previewTank.turretYaw = clampShowcaseYaw(previewTank, Math.sin(menuAngle * 0.55) * 0.24);
       previewTank.root.updateMatrixWorld(true);
       syncMenuTank(tankId);
       if (!battleStarted) {
@@ -1491,7 +1499,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     onPreviewTank: (tankId: string) => {
       previewTank.reset(0, 0, 0, tankId);
       previewTank.setDetailLevel('high', !isSoftwareGl);
-      previewTank.turretYaw = Math.sin(menuAngle * 0.55) * 0.24;
+      previewTank.turretYaw = clampShowcaseYaw(previewTank, Math.sin(menuAngle * 0.55) * 0.24);
       previewTank.root.updateMatrixWorld(true);
       if (engineReady && hangarOpen) {
         menuCamera(0);
@@ -1507,7 +1515,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         menuAngle = 0.52;
         previewTank.reset(0, 0, 0, getSelectedTankId());
         previewTank.setDetailLevel('high', !isSoftwareGl);
-        previewTank.turretYaw = Math.sin(menuAngle * 0.55) * 0.24;
+        previewTank.turretYaw = clampShowcaseYaw(previewTank, Math.sin(menuAngle * 0.55) * 0.24);
         previewTank.root.updateMatrixWorld(true);
         syncVisualGrade();
         if (engineReady) {
@@ -1691,6 +1699,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     } else if (res.type === 'kstam_missile' && res.primed) {
       audio.play('dm63', tank.root.position, 0.55, true);
       showMsg(t('msgKstamPrimed'), '#ffd27a');
+    } else if (res.type === 'ambush_ap' && res.primed) {
+      audio.play('dm63', tank.root.position, 0.65, true);
+      showMsg(t('msgAmbushApPrimed'), '#ffd27a');
     } else if (res.primed) {
       audio.play('dm63', tank.root.position, 0.65, true);
       showMsg(t('msgDm63Primed'), '#ffd27a');
@@ -2118,7 +2129,10 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     return out.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
   }
   function activePlayerMuzzleVelocity(): number {
-    if (tank.abilityState?.primed && tank.stats.ability?.type === 'dm63_apfsds') {
+    if (
+      tank.abilityState?.primed &&
+      (tank.stats.ability?.type === 'dm63_apfsds' || tank.stats.ability?.type === 'ambush_ap')
+    ) {
       return Math.max(tank.stats.muzzleVelocity, tank.stats.ability.velocityBoost ?? 1160);
     }
     return tank.stats.muzzleVelocity;
@@ -2805,7 +2819,10 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       } else if (abSpec.type === 'trophy_reflect' && abSt.activeRemaining > 0.01) {
         abMode = 'active';
         abStateShort = t('hudAbilityTrophyReflectActive', { t: abSt.activeRemaining.toFixed(1) });
-      } else if ((abSpec.type === 'dm63_apfsds' || abSpec.type === 'kstam_missile') && abSt.primed) {
+      } else if (
+        (abSpec.type === 'dm63_apfsds' || abSpec.type === 'kstam_missile' || abSpec.type === 'ambush_ap') &&
+        abSt.primed
+      ) {
         abMode = 'primed';
         abStateShort = t('hudAbilityPrimed');
       } else if (abSt.cooldownRemaining > 0.01) {
@@ -2826,7 +2843,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
                 ? t('hudAbilityAfghanit', { key: abKeyStr })
                 : abSpec.type === 'trophy_reflect'
                   ? t('hudAbilityTrophyReflect', { key: abKeyStr })
-                  : t('hudAbilityDm63', { key: abKeyStr });
+                  : abSpec.type === 'ambush_ap'
+                    ? t('hudAbilityAmbushAp', { key: abKeyStr })
+                    : t('hudAbilityDm63', { key: abKeyStr });
       if (abLbl !== hudCache.abilityLbl) {
         hudCache.abilityLbl = abLbl;
         el.abilityBadgeLbl.textContent = abLbl;
@@ -3031,7 +3050,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
                   ? t('tBtnAbilityAfghanit', { state: abStateShort })
                   : abSpec.type === 'trophy_reflect'
                     ? t('tBtnAbilityTrophyReflect', { state: abStateShort })
-                    : t('tBtnAbilityDm63', { state: abStateShort });
+                    : abSpec.type === 'ambush_ap'
+                      ? t('tBtnAbilityAmbushAp', { state: abStateShort })
+                      : t('tBtnAbilityDm63', { state: abStateShort });
         if (tAbTxt !== hudCache.tAbilityTxt) {
           hudCache.tAbilityTxt = tAbTxt;
           el.tBtnAbility.textContent = tAbTxt;
@@ -4336,14 +4357,17 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (state === 'menu') {
       if (hangarOpen) {
         previewTank.update(dt, { throttle: 0, steer: 0, brake: true }, null);
-        previewTank.turretYaw = Math.sin(menuAngle * 0.55) * 0.24;
+        previewTank.turretYaw = clampShowcaseYaw(previewTank, Math.sin(menuAngle * 0.55) * 0.24);
         previewTank.root.updateMatrixWorld(true);
         menuCamera(dt);
         vis.updateFromCamera(camera);
       } else {
         menuTime += dt;
         menuTank.update(dt, { throttle: 0, steer: 0, brake: true }, null);
-        menuTank.turretYaw = 0.28 + Math.sin(menuTime * 0.42) * 0.14;
+        const menuLim = menuTank.spec.casemateTraverseRad;
+        menuTank.turretYaw = menuLim
+          ? clampShowcaseYaw(menuTank, Math.sin(menuTime * 0.42) * 0.16)
+          : 0.28 + Math.sin(menuTime * 0.42) * 0.14;
         menuTank.root.updateMatrixWorld(true);
         menuShowcase.update(dt, menuTime);
         menuCamera(dt);
@@ -4962,6 +4986,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         if (netActive) netHooks.onLocalShot?.(readShotNetData(shot), false);
         if (shot.type === 'DM63') {
           showMsg(t('msgDm63Fired'), '#78f0ff');
+        } else if (shot.type === 'AMBUSH_AP') {
+          showMsg(t('msgAmbushApFired'), '#ffd27a');
         }
         kick += mode === 'third' ? 0.018 : 0.0035;
         shake = mode === 'third' ? 0.18 : 0;

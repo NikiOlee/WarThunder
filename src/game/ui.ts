@@ -13,7 +13,16 @@ import {
   type SupportedLanguage,
 } from './settings';
 import { audio } from './audio';
-import { getAllTanks, getSelectedTankId, getTankPowerRating, getTankSpec, setSelectedTankId, type TankSpec } from './tanks';
+import {
+  getAllTanks,
+  getSelectedTankId,
+  getTankPowerRating,
+  getTankSpec,
+  getVehiclesByCategory,
+  setSelectedTankId,
+  type TankSpec,
+  type VehicleCategory,
+} from './tanks';
 import { getSilver, isTankOwned, purchaseTank } from './economy';
 import { getAllModes, getModeDef } from './modes';
 import { isLondonMap, isModeOptionLocked } from './bombardment';
@@ -265,6 +274,7 @@ export function createUI(h: UIHandlers) {
 
   let tab = 'sound';
   let inspectedTankId: string | null = null;
+  let hangarCategory: VehicleCategory = 'tank';
 
   function applyControlChoice(nextMode: ControlMode): void {
     setSetting('controlMode', nextMode);
@@ -370,6 +380,10 @@ export function createUI(h: UIHandlers) {
     if (hHint) hHint.textContent = t('hangarHint');
     const bHSelect = $('bHangarSelect');
     if (bHSelect) bHSelect.textContent = t('hangarBtnSelect');
+    const bTabTanks = $('bHangarTabTanks');
+    if (bTabTanks) bTabTanks.textContent = t('hangarTabTanks');
+    const bTabArty = $('bHangarTabArtillery');
+    if (bTabArty) bTabArty.textContent = t('hangarTabArtillery');
 
     // Map & Mode Panels
     const mapH2 = document.querySelector('#mapPanel h2');
@@ -580,6 +594,7 @@ export function createUI(h: UIHandlers) {
   }
 
   function show(which: string | null): void {
+    const prevScreen = ui.currentScreen;
     ui.currentScreen = which;
     h.onHangarToggle(which === 'hangar');
     if (!which) {
@@ -642,6 +657,16 @@ export function createUI(h: UIHandlers) {
         infoEl.innerHTML = `${activeModeText.shortDesc}<br />${extra}<br />${ctrlTip}`;
       }
     } else if (which === 'hangar') {
+      if (prevScreen !== 'hangar') {
+        hangarCategory = 'tank';
+        const tanksList = getVehiclesByCategory('tank');
+        const curSelected = getSelectedTankId();
+        const match = tanksList.find((v) => v.id === curSelected) ?? tanksList[0];
+        inspectedTankId = match ? match.id : null;
+        if (inspectedTankId && inspectedTankId !== curSelected) {
+          h.onPreviewTank?.(inspectedTankId);
+        }
+      }
       renderHangar();
     } else if (which === 'history') {
       renderHistory();
@@ -736,11 +761,38 @@ export function createUI(h: UIHandlers) {
     click();
     show('main');
   };
+  function switchHangarCategory(nextCategory: VehicleCategory): void {
+    if (hangarCategory === nextCategory) return;
+    click();
+    hangarCategory = nextCategory;
+    const categoryVehicles = getVehiclesByCategory(hangarCategory);
+    const selectedId = getSelectedTankId();
+    const preferred = categoryVehicles.find((v) => v.id === selectedId) ?? categoryVehicles[0];
+    inspectedTankId = preferred ? preferred.id : null;
+    if (inspectedTankId) {
+      h.onPreviewTank?.(inspectedTankId);
+    }
+    renderHangar();
+  }
+
+  const bHangarTabTanks = document.getElementById('bHangarTabTanks');
+  if (bHangarTabTanks) {
+    bHangarTabTanks.onclick = () => switchHangarCategory('tank');
+  }
+  const bHangarTabArtillery = document.getElementById('bHangarTabArtillery');
+  if (bHangarTabArtillery) {
+    bHangarTabArtillery.onclick = () => switchHangarCategory('artillery');
+  }
+
   $('bHangar').onclick = () => {
     audio.init();
     audio.music('menu');
     click();
-    inspectedTankId = getSelectedTankId();
+    hangarCategory = 'tank';
+    const tanksList = getVehiclesByCategory('tank');
+    const selectedId = getSelectedTankId();
+    const match = tanksList.find((v) => v.id === selectedId) ?? tanksList[0];
+    inspectedTankId = match ? match.id : null;
     show('hangar');
   };
   $('bHangarBack').onclick = () => {
@@ -965,6 +1017,8 @@ export function createUI(h: UIHandlers) {
     | 'trophy_aps'
     | 'suspension'
     | 'unmanned_turret'
+    | 'casemate_armor'
+    | 'camo_netting'
     | 'galix_overdrive'
     | 'dm63_apfsds'
     | 'thermal_sight'
@@ -972,7 +1026,8 @@ export function createUI(h: UIHandlers) {
     | 'ap_barrage'
     | 'afghanit_shield'
     | 'trophy_reflect'
-    | 'amp_homing';
+    | 'amp_homing'
+    | 'ambush_ap';
 
   const ABILITY_SVGS: Record<AbilityIconId, string> = {
     trophy_aps:
@@ -981,6 +1036,10 @@ export function createUI(h: UIHandlers) {
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 18 18-5"/><path d="M6 12.5 17.5 9l1.5 2.5-11.5 3.5z"/><circle cx="7.5" cy="15.5" r="1.3"/><circle cx="12.5" cy="14" r="1.3"/><circle cx="17.5" cy="12.5" r="1.3"/></svg>',
     unmanned_turret:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17h16l-1.5 3h-13z"/><path d="M7 17v-3.5l3-2.5h4l3 2.5V17"/><path d="M12 4v5"/><path d="m9.5 6.5 2.5 2.5 2.5-2.5"/></svg>',
+    casemate_armor:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16h16l2 3H3z"/><path d="M4 16 9 9h7l2 7"/><path d="M13 11.5h9"/><path d="m4.5 6 4 2M4.5 10l3.2 1.6"/></svg>',
+    camo_netting:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7c4 2 8-2 12 0s4 1 4 1v8c-4-2-8 2-12 0s-4-1-4-1z"/><path d="M4 12c4 1.5 8-1.5 12 0s4 .5 4 .5"/><path d="M9 7v9M15 7v9"/></svg>',
     galix_overdrive:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 14a3.5 3.5 0 0 1 2.2-6.2A4.5 4.5 0 0 1 15.8 7 3.5 3.5 0 0 1 19 14H5z"/><path d="m7 19 3-2.5L7 14"/><path d="m13 19 3-2.5L13 14"/></svg>',
     dm63_apfsds:
@@ -997,6 +1056,8 @@ export function createUI(h: UIHandlers) {
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.8 3 8.5 7 10 4-1.5 7-5.2 7-10V6z"/><path d="M8 13c1.5-2.5 4.5-2.5 7-1"/><path d="m13 9 2.5 2.8-3.2.8"/></svg>',
     amp_homing:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.2 4.5 4.8.7-3.5 3.4.8 4.8L12 14.2 7.7 16.4l.8-4.8L5 8.2l4.8-.7z"/><circle cx="12" cy="19.5" r="1.5" fill="currentColor"/></svg>',
+    ambush_ap:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h13"/><path d="m13 8 8 4-8 4v-2.5L9 12l4-1.5z"/><path d="M5 6l2.5 3M5 18l2.5-3"/></svg>',
   };
 
   interface HangarAbilityCard {
@@ -1061,6 +1122,27 @@ export function createUI(h: UIHandlers) {
         badge: t('hangarAbBadgePassive'),
         desc: t('hangarAbUnmannedTurretDesc', { pct: Math.round((1 - spec.turretDamageMult) * 100) }),
         accent: 'cyan',
+      });
+    }
+    if (spec.turretless) {
+      passiveCards.push({
+        icon: 'casemate_armor',
+        title: t('hangarAbCasemateTitle'),
+        badge: t('hangarAbBadgePassive'),
+        desc: t('hangarAbCasemateDesc', {
+          deg: Math.round(((spec.casemateTraverseRad ?? 0.21) * 180) / Math.PI),
+          pct: Math.round(((spec.sideRearDamageMult ?? 1) - 1) * 100),
+        }),
+        accent: 'amber',
+      });
+    }
+    if (spec.camoNetting) {
+      passiveCards.push({
+        icon: 'camo_netting',
+        title: t('hangarAbCamoNetTitle'),
+        badge: t('hangarAbBadgePassive'),
+        desc: t('hangarAbCamoNetDesc'),
+        accent: 'emerald',
       });
     }
 
@@ -1139,6 +1221,15 @@ export function createUI(h: UIHandlers) {
             accent: 'amber',
           });
           break;
+        case 'ambush_ap':
+          activeCards.push({
+            icon: 'ambush_ap',
+            title: t('hangarAbAmbushApTitle'),
+            badge: t('hangarAbBadgeKeyCd', { key: keyStr, cd: ab.cooldown }),
+            desc: t('hangarAbAmbushApDesc'),
+            accent: 'amber',
+          });
+          break;
       }
     };
 
@@ -1166,6 +1257,20 @@ export function createUI(h: UIHandlers) {
     container.classList.remove('hidden');
   }
 
+  function syncHangarCategoryTabs(): void {
+    const bTanks = document.getElementById('bHangarTabTanks');
+    const bArty = document.getElementById('bHangarTabArtillery');
+    const isTankTab = hangarCategory === 'tank';
+    if (bTanks) {
+      bTanks.classList.toggle('active', isTankTab);
+      bTanks.setAttribute('aria-selected', isTankTab ? 'true' : 'false');
+    }
+    if (bArty) {
+      bArty.classList.toggle('active', !isTankTab);
+      bArty.setAttribute('aria-selected', !isTankTab ? 'true' : 'false');
+    }
+  }
+
   function renderHangar(): void {
     const listEl = $('hangarList');
     const infoEl = $('hangarInfo');
@@ -1173,9 +1278,18 @@ export function createUI(h: UIHandlers) {
     const selectedId = getSelectedTankId();
     const balance = getSilver();
     $('hangarSilverVal').textContent = String(balance);
+    syncHangarCategoryTabs();
+
+    const categoryVehicles = getVehiclesByCategory(hangarCategory);
+    if (!inspectedTankId || !categoryVehicles.some((v) => v.id === inspectedTankId)) {
+      inspectedTankId = categoryVehicles[0]?.id ?? null;
+      if (inspectedTankId) {
+        h.onPreviewTank?.(inspectedTankId);
+      }
+    }
 
     listEl.innerHTML = '';
-    for (const spec of getAllTanks()) {
+    for (const spec of categoryVehicles) {
       const owned = isTankOwned(spec.id);
       const badge =
         spec.id === selectedId
@@ -1228,6 +1342,19 @@ export function createUI(h: UIHandlers) {
     const allTanks = getAllTanks();
     const minGun = Math.min(...allTanks.map((item) => item.gunDamage));
     const maxGun = Math.max(...allTanks.map((item) => item.gunDamage));
+    const maxHpAll = Math.max(...allTanks.map((item) => item.maxHp));
+    const maxSpeedAll = Math.max(...allTanks.map((item) => item.maxSpeedKmh));
+    const minReloadAll = Math.min(...allTanks.map((item) => item.reload));
+    const maxReloadAll = Math.max(...allTanks.map((item) => item.reload));
+
+    const clampBarPct = (v: number): number => Math.round(Math.max(12, Math.min(100, v)));
+    const hpPct = clampBarPct((spec.maxHp / maxHpAll) * 100);
+    const dmgPct = clampBarPct((spec.gunDamage / maxGun) * 100);
+    const reloadPct = clampBarPct(
+      maxReloadAll > minReloadAll ? 24 + ((maxReloadAll - spec.reload) / (maxReloadAll - minReloadAll)) * 76 : 100,
+    );
+    const speedPct = clampBarPct((spec.maxSpeedKmh / maxSpeedAll) * 100);
+
     const frontDmgVals = allTanks.map((item) => computeFrontDamage(item.gunDamage, item.penetrationMm, spec));
     const minFrontDmg = Math.min(...frontDmgVals);
     const maxFrontDmg = Math.max(...frontDmgVals);
@@ -1235,10 +1362,14 @@ export function createUI(h: UIHandlers) {
       minFrontDmg === maxFrontDmg
         ? t('unitDamage', { dmg: minFrontDmg })
         : t('unitDamageRange', { min: minFrontDmg, max: maxFrontDmg });
+
+    const srMult = spec.sideRearDamageMult ?? 1;
+    const minSrDmg = Math.round(minGun * srMult);
+    const maxSrDmg = Math.round(maxGun * srMult);
     const sideRearDmgLabel =
-      minGun === maxGun
-        ? t('unitDamage', { dmg: minGun })
-        : `${minGun}–${maxGun} ${t('unitDamageFull', { dmg: '' }).trim()}`;
+      minSrDmg === maxSrDmg
+        ? t('unitDamage', { dmg: minSrDmg })
+        : `${minSrDmg}–${maxSrDmg} ${t('unitDamageFull', { dmg: '' }).trim()}`;
 
     const frontArmorLabel =
       spec.armor.turretFront !== spec.armor.hullFront
@@ -1249,6 +1380,24 @@ export function createUI(h: UIHandlers) {
       spec.priceSilver === 0 ? t('hstatPriceBase') : t('hstatPriceSilver', { n: spec.priceSilver });
 
     $('hangarStats').innerHTML = `
+      <div class="hstat-bars">
+        <div class="hstat-bar-row">
+          <div class="hstat-bar-head"><span>${t('hangarBarHp')}</span><b>${t('unitDamage', { dmg: spec.maxHp })}</b></div>
+          <div class="hstat-bar-track"><div class="hstat-bar-fill hp" style="width:${hpPct}%"></div></div>
+        </div>
+        <div class="hstat-bar-row">
+          <div class="hstat-bar-head"><span>${t('hangarBarDamage')}</span><b>${t('unitDamage', { dmg: spec.gunDamage })}</b></div>
+          <div class="hstat-bar-track"><div class="hstat-bar-fill dmg" style="width:${dmgPct}%"></div></div>
+        </div>
+        <div class="hstat-bar-row">
+          <div class="hstat-bar-head"><span>${t('hangarBarReload')}</span><b>${t('unitSec', { sec: spec.reload.toFixed(1) })}</b></div>
+          <div class="hstat-bar-track"><div class="hstat-bar-fill reload" style="width:${reloadPct}%"></div></div>
+        </div>
+        <div class="hstat-bar-row">
+          <div class="hstat-bar-head"><span>${t('hangarBarSpeed')}</span><b>${t('unitSpeedKmh', { spd: spec.maxSpeedKmh })}</b></div>
+          <div class="hstat-bar-track"><div class="hstat-bar-fill speed" style="width:${speedPct}%"></div></div>
+        </div>
+      </div>
       <div class="hstat"><span>${t('hstatDamage')}</span><b>${t('unitDamage', { dmg: spec.gunDamage })}</b></div>
       <div class="hstat"><span>${t('hstatMaxSpeed')}</span><b>${t('unitSpeedKmh', { spd: spec.maxSpeedKmh })}</b></div>
       <div class="hstat"><span>${t('hstatReload')}</span><b>${t('unitSec', { sec: spec.reload.toFixed(1) })}</b></div>
@@ -1258,7 +1407,7 @@ export function createUI(h: UIHandlers) {
       <div class="hstat"><span>${t('hstatMg', { mag: spec.mg.magSize, total: spec.mg.totalAmmo })}</span><b>${tText.mgName} · ${t('unitDamage', { dmg: spec.mg.damage.toFixed(2) })}</b></div>
       <div class="hstat"><span>${t('hstatFrontArmor')}</span><b>${frontArmorLabel}</b></div>
       <div class="hstat"><span>${t('hstatFrontDmg')}</span><b>${frontDmgLabel}</b></div>
-      <div class="hstat"><span>${t('hstatSideRearDmg')}</span><b>${sideRearDmgLabel}</b></div>
+      <div class="hstat${srMult > 1 ? ' hstat-warn' : ''}"><span>${t('hstatSideRearDmg')}</span><b>${sideRearDmgLabel}</b></div>
       <div class="hstat hstat-warn"><span>${t('hstatWeakspot')}</span><b>${t('hstatWeakspotVal')}</b></div>
       <div class="hstat"><span>${t('hstatPowerRating')}</span><b>${t('unitPowerRating', { score: getTankPowerRating(spec) })}</b></div>
       <div class="hstat"><span>${t('hstatPrice')}</span><b>${priceText}</b></div>

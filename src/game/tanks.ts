@@ -16,6 +16,8 @@ export interface TankArmorSpec {
   turretTop: number;
 }
 
+export type VehicleCategory = 'tank' | 'artillery';
+
 export interface TankSpec {
   id: string;
   name: string;
@@ -23,6 +25,11 @@ export interface TankSpec {
   country: string;
   gunName: string;
   description: string;
+  category?: VehicleCategory;
+  turretless?: boolean;
+  casemateTraverseRad?: number;
+  sideRearDamageMult?: number;
+  camoNetting?: boolean;
   priceSilver: number;
   maxSpeedKmh: number;
   maxSpeed: number; // m/s
@@ -999,6 +1006,74 @@ export const TANK_CATALOG: Record<string, TankSpec> = {
       spread: 0.0038,
     },
   },
+  pt_sau: {
+    id: 'pt_sau',
+    name: 'Противотанковая САУ',
+    role: 'Противотанковая САУ',
+    country: 'СССР / РФ',
+    gunName: '130-мм противотанковая пушка М-68М',
+    description:
+      'Безбашенный истребитель танков с приземистым корпусом, массивной наклонной рубкой, длинным 130-мм орудием под маскировочной сеткой и быстрым разворотом корпуса на месте. Мощный урон (70 ед.), крепкий лоб рубки, но медленная перезарядка (7 с), ограниченный угол наводки (±12°) и уязвимые борта с кормой.',
+    category: 'artillery',
+    turretless: true,
+    casemateTraverseRad: 12 * DEG,
+    sideRearDamageMult: 1.35,
+    camoNetting: true,
+    priceSilver: 6500,
+    fixedPrice: true,
+    maxSpeedKmh: 62,
+    maxSpeed: 62 / 3.6,
+    maxReverse: 8.5,
+    traverseRate: 30 * DEG,
+    elevRate: 18 * DEG,
+    elevMin: -6 * DEG,
+    elevMax: 16 * DEG,
+    reload: 7.0,
+    muzzleVelocity: 820,
+    maxRange: 850,
+    caliber: 0.13,
+    penetrationMm: 335,
+    maxHp: 90,
+    gunDamage: 70,
+    frontDamageReduction: 35,
+    frontDamageRange: [15, 22],
+    bossDamageCoef: 1.8,
+    accelBoost: 1.35,
+    pivotBoost: 2.1,
+    ability: {
+      type: 'ambush_ap',
+      cooldown: 16,
+      damage: 130,
+      velocityBoost: 1120,
+      penMult: 1.55,
+    },
+    armor: {
+      hullFront: 265,
+      hullSide: 28,
+      hullRear: 18,
+      deck: 16,
+      turretFront: 265,
+      turretSide: 30,
+      turretRear: 18,
+      turretTop: 16,
+    },
+    damage: {
+      front: 18,
+      sideRear: 70,
+      fuel: 999,
+    },
+    mg: {
+      name: '12.7-мм пулемёт НСВТ',
+      damage: 0.96,
+      fireRate: 11,
+      magSize: 150,
+      totalAmmo: 600,
+      reloadTime: 2.8,
+      muzzleVelocity: 890,
+      maxRange: 480,
+      spread: 0.0055,
+    },
+  },
 };
 
 export const BOSS_TANK_ID = 'maus';
@@ -1118,6 +1193,8 @@ export function getTankPowerBreakdown(spec: TankSpec): TankPowerBreakdown {
         return 165;
       case 'ap_barrage':
         return 135;
+      case 'ambush_ap':
+        return 120;
       case 'thermal_sight':
         return 90;
       default:
@@ -1188,10 +1265,18 @@ function applyBalancedCatalogPrices(catalog: Record<string, TankSpec>): void {
 
 applyBalancedCatalogPrices(TANK_CATALOG);
 
+export function getVehicleCategory(spec?: TankSpec | null): VehicleCategory {
+  return spec?.category === 'artillery' ? 'artillery' : 'tank';
+}
+
 export function getAllTanks(): TankSpec[] {
   return Object.values(TANK_CATALOG).sort(
     (a, b) => a.priceSilver - b.priceSilver || getTankPowerRating(a) - getTankPowerRating(b),
   );
+}
+
+export function getVehiclesByCategory(category: VehicleCategory): TankSpec[] {
+  return getAllTanks().filter((spec) => getVehicleCategory(spec) === category);
 }
 
 export function getTankSpec(id?: string | null): TankSpec {

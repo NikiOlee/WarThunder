@@ -389,3 +389,33 @@ describe('M1A2 SEPv3 Trophy Reflect [E] & AMP Homing [G] abilities', () => {
 function ridgeOrHillY(fn: (x: number, z: number) => number, x: number, z: number): number {
   return fn(x, z);
 }
+
+describe('PT-SAU Ambush AP ability', () => {
+  it('primes next shot with 130 dmg, 1120 m/s, 1.55x pen multiplier, and 16s cooldown while respecting armor/APS', () => {
+    const ptSau = getTankSpec('pt_sau');
+    assert.equal(ptSau.ability?.type, 'ambush_ap');
+    const s = createAbilityState();
+    assert.equal(canActivateAbility(s, ptSau.ability), true);
+
+    const act = activateAbility(s, ptSau.ability);
+    assert.equal(act.activated, true);
+    assert.equal(act.primed, true);
+    assert.equal(s.cooldownRemaining, 0);
+    assert.equal(canActivateAbility(s, ptSau.ability), false);
+
+    const shot = consumePrimedShot(s, ptSau.ability, ptSau.muzzleVelocity);
+    assert.equal(shot.active, true);
+    assert.equal(shot.shellType, 'AMBUSH_AP');
+    assert.equal(shot.damage, 130);
+    assert.equal(shot.muzzleVelocity, 1120);
+    assert.equal(shot.penMult, 1.55);
+    assert.equal(shot.ignoreArmor, false);
+    assert.equal(shot.ignoreAps, false);
+    assert.equal(s.primed, false);
+    assert.equal(s.cooldownRemaining, 16);
+
+    const nextShot = consumePrimedShot(s, ptSau.ability, ptSau.muzzleVelocity);
+    assert.equal(nextShot.active, false);
+    assert.equal(nextShot.penMult, 1);
+  });
+});

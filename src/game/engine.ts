@@ -3957,8 +3957,14 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         tank.reset(world.spawnPlayer.x, world.spawnPlayer.z, 0, nextSelected);
         tank.name = getPlayerTankDisplayName();
         if (hangarOpen) {
-          previewTank.reset(0, 0, 0, nextSelected);
-          previewTank.setDetailLevel('high', !isSoftwareGl);
+          const targetPreview =
+            ui.currentScreen === 'hangar' ? ui.getInspectedTankId() || nextSelected : nextSelected;
+          if (previewTank.spec.id !== targetPreview) {
+            previewTank.reset(0, 0, 0, targetPreview);
+            previewTank.setDetailLevel('high', !isSoftwareGl);
+            previewTank.turretYaw = clampShowcaseYaw(previewTank, Math.sin(menuAngle * 0.55) * 0.24);
+            previewTank.root.updateMatrixWorld(true);
+          }
         }
       }
       if (state === 'menu' && ui.currentScreen) {

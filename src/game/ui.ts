@@ -270,6 +270,9 @@ export function createUI(h: UIHandlers) {
     updateAllStaticTexts() {},
     renderLanguageCards() {},
     syncAuthUi() {},
+    getInspectedTankId(): string | null {
+      return null;
+    },
   };
 
   let tab = 'sound';
@@ -593,10 +596,14 @@ export function createUI(h: UIHandlers) {
     }
   }
 
+  ui.getInspectedTankId = () => inspectedTankId;
+
   function show(which: string | null): void {
     const prevScreen = ui.currentScreen;
     ui.currentScreen = which;
-    h.onHangarToggle(which === 'hangar');
+    if ((prevScreen === 'hangar') !== (which === 'hangar')) {
+      h.onHangarToggle(which === 'hangar');
+    }
     if (!which) {
       menu.classList.add('hidden');
       menu.classList.remove('hangar-mode', 'main-showcase');
@@ -1433,12 +1440,15 @@ export function createUI(h: UIHandlers) {
           void purchaseTankViaServer(spec.id)
             .then(() => {
               audio.ui('silver');
+              h.onSelectTank(spec.id);
               renderHangar();
             })
             .catch((err) => {
               selectBtn.disabled = false;
               selectBtn.textContent = t('hangarBtnBuy', { price: spec.priceSilver });
-              statusEl.textContent = err instanceof Error ? err.message : t('hangarNotEnoughSilver');
+              const rawMsg = err instanceof Error ? err.message : '';
+              statusEl.textContent =
+                rawMsg && !rawMsg.startsWith('{') ? rawMsg : t('fbErrPermDenied');
             });
           return;
         }

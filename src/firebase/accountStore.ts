@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -335,27 +336,160 @@ export function isProfileMutedNow(profile: Pick<PlayerProfile, 'mutedPermanent' 
   return profile.mutedUntilMs > Date.now();
 }
 
+const STAT_KEYS: (keyof PlayerStats)[] = [
+  'shots',
+  'hits',
+  'pens',
+  'kills',
+  'deaths',
+  'damageDealt',
+  'matches',
+  'wins',
+];
+
+const ALLOWED_USER_DOC_KEYS = new Set([
+  'uid',
+  'nickname',
+  'nicknameLower',
+  'role',
+  'money',
+  'level',
+  'xp',
+  'emailVerified',
+  'banned',
+  'mutedPermanent',
+  'mutedUntil',
+  'muteReason',
+  'mutedBy',
+  'selectedTankId',
+  'ownedTanks',
+  'stats',
+  'settings',
+  'createdAt',
+  'updatedAt',
+]);
+
+function isNonNegSafeInt(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && Number.isSafeInteger(v) && v >= 0;
+}
+
+function buildSchemaRepairPatch(raw: Record<string, unknown>, user?: User | null): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  const nickname = String(raw.nickname || 'Player');
+  const expectedNickLower = nickname.toLowerCase();
+
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_USER_DOC_KEYS.has(key)) {
+      patch[key] = deleteField();
+    }
+  }
+
+  if (user && (typeof raw.uid !== 'string' || raw.uid !== user.uid)) {
+    patch.uid = user.uid;
+  }
+  if (typeof raw.role !== 'string' || !ALL_ROLES.includes(raw.role as AccountRole)) {
+    patch.role = 'player';
+  }
+  if (user?.emailVerified && raw.emailVerified !== true) {
+    patch.emailVerified = true;
+  }
+  if (typeof raw.nicknameLower !== 'string' || raw.nicknameLower !== expectedNickLower) {
+    patch.nicknameLower = expectedNickLower;
+  }
+  if (typeof raw.banned !== 'boolean') {
+    patch.banned = false;
+  }
+  if (!(raw.createdAt instanceof Timestamp)) {
+    patch.createdAt = serverTimestamp();
+  }
+  if (!isNonNegSafeInt(raw.money)) {
+    patch.money = Math.max(0, Math.floor(Number(raw.money) || 0));
+  }
+  if (typeof raw.level !== 'number' || !Number.isInteger(raw.level) || raw.level < 1 || raw.level > 100) {
+    patch.level = Math.max(1, Math.min(100, Math.floor(Number(raw.level) || 1)));
+  }
+  if (!isNonNegSafeInt(raw.xp) || raw.xp > 1_000_000_000) {
+    patch.xp = Math.max(0, Math.min(1_000_000_000, Math.floor(Number(raw.xp) || 0)));
+  }
+
+  const rawOwned = Array.isArray(raw.ownedTanks)
+    ? raw.ownedTanks.filter((x): x is string => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(x))
+    : [];
+  const cleanOwned = Array.from(new Set(rawOwned.length > 0 ? rawOwned : ['t55'])).slice(0, 30);
+  if (
+    !Array.isArray(raw.ownedTanks) ||
+    raw.ownedTanks.length === 0 ||
+    raw.ownedTanks.length > 30 ||
+    raw.ownedTanks.length !== cleanOwned.length ||
+    raw.ownedTanks.some((x) => typeof x !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(x))
+  ) {
+    patch.ownedTanks = cleanOwned;
+  }
+
+  const rawSel = typeof raw.selectedTankId === 'string' ? raw.selectedTankId : '';
+  if (!rawSel || !/^[a-zA-Z0-9_-]{1,40}$/.test(rawSel) || !cleanOwned.includes(rawSel)) {
+    patch.selectedTankId = cleanOwned[0];
+  }
+
+  const rawStats = raw.stats && typeof raw.stats === 'object' && !Array.isArray(raw.stats)
+    ? (raw.stats as Record<string, unknown>)
+    : null;
+  const statsKeys = rawStats ? Object.keys(rawStats) : [];
+  const statsValid =
+    rawStats !== null &&
+    statsKeys.length === STAT_KEYS.length &&
+    STAT_KEYS.every((k) => k in rawStats && isNonNegSafeInt(rawStats[k]));
+  if (!statsValid) {
+    patch.stats = {
+      shots: Math.max(0, Math.floor(Number(rawStats?.shots) || 0)),
+      hits: Math.max(0, Math.floor(Number(rawStats?.hits) || 0)),
+      pens: Math.max(0, Math.floor(Number(rawStats?.pens) || 0)),
+      kills: Math.max(0, Math.floor(Number(rawStats?.kills) || 0)),
+      deaths: Math.max(0, Math.floor(Number(rawStats?.deaths) || 0)),
+      damageDealt: Math.max(0, Math.floor(Number(rawStats?.damageDealt) || 0)),
+      matches: Math.max(0, Math.floor(Number(rawStats?.matches) || 0)),
+      wins: Math.max(0, Math.floor(Number(rawStats?.wins) || 0)),
+    };
+  }
+
+  const rawSettings = raw.settings;
+  if (
+    !rawSettings ||
+    typeof rawSettings !== 'object' ||
+    Array.isArray(rawSettings) ||
+    Object.keys(rawSettings as Record<string, unknown>).length > 40
+  ) {
+    patch.settings = getSerializableSettings();
+  }
+
+  return patch;
+}
+
 function normalizeProfileData(uid: string, raw: Record<string, unknown>): PlayerProfile {
   const role: AccountRole = normalizeRole(raw.role);
   const rawStats = (raw.stats || {}) as Record<string, unknown>;
+  const rawOwned = Array.isArray(raw.ownedTanks)
+    ? raw.ownedTanks.filter((x): x is string => typeof x === 'string')
+    : [];
+  const ownedTanks = rawOwned.length > 0 ? Array.from(new Set(rawOwned)).slice(0, 30) : ['t55'];
+  const rawSelected = String(raw.selectedTankId || ownedTanks[0] || 't55');
+  const selectedTankId = ownedTanks.includes(rawSelected) ? rawSelected : ownedTanks[0];
   return {
     uid: String(raw.uid || uid),
     nickname: String(raw.nickname || 'Player'),
     nicknameLower: String(raw.nicknameLower || String(raw.nickname || 'player').toLowerCase()),
     role,
     money: Math.max(0, Math.floor(Number(raw.money) || 0)),
-    level: Math.max(1, Math.floor(Number(raw.level) || 1)),
-    xp: Math.max(0, Math.floor(Number(raw.xp) || 0)),
+    level: Math.max(1, Math.min(100, Math.floor(Number(raw.level) || 1))),
+    xp: Math.max(0, Math.min(1_000_000_000, Math.floor(Number(raw.xp) || 0))),
     emailVerified: Boolean(raw.emailVerified),
     banned: Boolean(raw.banned),
     mutedPermanent: Boolean(raw.mutedPermanent),
     mutedUntilMs: parseOptionalMs(raw.mutedUntil),
     muteReason: typeof raw.muteReason === 'string' ? raw.muteReason : '',
     mutedBy: typeof raw.mutedBy === 'string' ? raw.mutedBy : '',
-    selectedTankId: String(raw.selectedTankId || 't55'),
-    ownedTanks: Array.isArray(raw.ownedTanks)
-      ? raw.ownedTanks.filter((x): x is string => typeof x === 'string')
-      : ['t55'],
+    selectedTankId,
+    ownedTanks,
     stats: {
       shots: Math.max(0, Math.floor(Number(rawStats.shots) || 0)),
       hits: Math.max(0, Math.floor(Number(rawStats.hits) || 0)),
@@ -505,13 +639,16 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
     return;
   }
 
-  let profile = normalizeProfileData(user.uid, initialSnap.data() as Record<string, unknown>);
+  const rawData = initialSnap.data() as Record<string, unknown>;
+  let profile = normalizeProfileData(user.uid, rawData);
 
-  // Sync Firebase Auth email verification status into Firestore profile automatically
+  // Sync Firebase Auth email verification status and heal any legacy schema drift
   if (user.emailVerified && !profile.emailVerified) {
     await user.getIdToken(true);
+    const repairPatch = buildSchemaRepairPatch(rawData, user);
     try {
       await updateDoc(userRef, {
+        ...repairPatch,
         emailVerified: true,
         updatedAt: serverTimestamp(),
       });
@@ -521,6 +658,22 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
         handleFirestoreError(err, OperationType.UPDATE, userPath);
       }
       throw err;
+    }
+  } else if (user.emailVerified && profile.emailVerified && !profile.banned) {
+    const repairPatch = buildSchemaRepairPatch(rawData, user);
+    if (Object.keys(repairPatch).length > 0) {
+      await user.getIdToken(true);
+      try {
+        await updateDoc(userRef, {
+          ...repairPatch,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        if (isPermissionError(err)) {
+          handleFirestoreError(err, OperationType.UPDATE, userPath);
+        }
+        throw err;
+      }
     }
   }
 
@@ -590,11 +743,26 @@ export function initAccountStore(): void {
 
   onSettings(() => {
     if (hydratingFromCloud) return;
-    if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) return;
+    if (
+      currentStatus !== 'authenticated' ||
+      !currentUser ||
+      !currentProfile ||
+      !currentProfile.emailVerified ||
+      currentProfile.banned
+    ) {
+      return;
+    }
     if (settingsSaveTimer) clearTimeout(settingsSaveTimer);
     const uid = currentUser.uid;
     settingsSaveTimer = setTimeout(() => {
-      if (currentStatus !== 'authenticated' || currentUser?.uid !== uid) return;
+      if (
+        currentStatus !== 'authenticated' ||
+        currentUser?.uid !== uid ||
+        !currentProfile?.emailVerified ||
+        currentProfile?.banned
+      ) {
+        return;
+      }
       const path = `users/${uid}`;
       void updateDoc(doc(db, 'users', uid), {
         settings: getSerializableSettings(),
@@ -845,13 +1013,32 @@ export async function deleteUnfinishedAccount(): Promise<void> {
 }
 
 export async function saveSelectedTankToCloud(tankId: string): Promise<void> {
-  if (currentStatus !== 'authenticated' || !currentUser) return;
+  if (
+    currentStatus !== 'authenticated' ||
+    !currentUser ||
+    !currentProfile ||
+    !currentProfile.emailVerified ||
+    currentProfile.banned
+  ) {
+    return;
+  }
+  if (!(tankId in TANK_CATALOG)) return;
+
+  const updates: Record<string, unknown> = {
+    selectedTankId: tankId,
+    updatedAt: serverTimestamp(),
+  };
+  if (!currentProfile.ownedTanks.includes(tankId)) {
+    if (getTankSpec(tankId).priceSilver <= 0 && currentProfile.ownedTanks.length < 30) {
+      updates.ownedTanks = Array.from(new Set([...currentProfile.ownedTanks, tankId]));
+    } else {
+      return;
+    }
+  }
+
   const path = `users/${currentUser.uid}`;
   try {
-    await updateDoc(doc(db, 'users', currentUser.uid), {
-      selectedTankId: tankId,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'users', currentUser.uid), updates);
   } catch (err) {
     if (isPermissionError(err)) {
       handleFirestoreError(err, OperationType.UPDATE, path);
@@ -889,19 +1076,30 @@ export async function purchaseTankViaServer(tankId: string): Promise<{
     throw new Error(t('storeErrProfileMissing'));
   }
 
-  const fresh = normalizeProfileData(currentUser.uid, snap.data() as Record<string, unknown>);
+  const rawData = snap.data() as Record<string, unknown>;
+  const fresh = normalizeProfileData(currentUser.uid, rawData);
   if (fresh.ownedTanks.includes(tankId)) {
     throw new Error(t('storeErrAlreadyOwned'));
+  }
+  if (fresh.ownedTanks.length >= 30) {
+    throw new Error(t('storeErrAdminLimit'));
   }
   if (fresh.money < spec.priceSilver) {
     throw new Error(t('storeErrNoSilver'));
   }
 
-  const nextMoney = fresh.money - spec.priceSilver;
-  const nextOwned = [...fresh.ownedTanks, tankId];
+  const repairPatch = buildSchemaRepairPatch(rawData, currentUser);
+  if (repairPatch.emailVerified === true) {
+    await currentUser.getIdToken(true);
+  } else {
+    delete repairPatch.emailVerified;
+  }
+  const nextMoney = Math.max(0, Math.floor(fresh.money - spec.priceSilver));
+  const nextOwned = Array.from(new Set([...fresh.ownedTanks, tankId])).slice(0, 30);
 
   try {
     await updateDoc(userRef, {
+      ...repairPatch,
       money: nextMoney,
       ownedTanks: nextOwned,
       selectedTankId: tankId,
@@ -965,11 +1163,14 @@ export async function recordMatchViaServer(payload: {
   try {
     const snap = await getDoc(userRef);
     if (!snap.exists()) return;
-    const fresh = normalizeProfileData(uid, snap.data() as Record<string, unknown>);
+    const rawData = snap.data() as Record<string, unknown>;
+    const fresh = normalizeProfileData(uid, rawData);
+    const repairPatch = buildSchemaRepairPatch(rawData, currentUser);
+    delete repairPatch.emailVerified;
 
-    const nextMoney = fresh.money + reward.silverEarned;
-    const nextXp = fresh.xp + reward.xpEarned;
-    const nextLevel = Math.max(fresh.level, computeLevelFromXp(nextXp));
+    const nextMoney = Math.max(0, Math.floor(fresh.money + reward.silverEarned));
+    const nextXp = Math.min(1_000_000_000, Math.max(0, Math.floor(fresh.xp + reward.xpEarned)));
+    const nextLevel = Math.min(100, Math.max(1, Math.max(fresh.level, computeLevelFromXp(nextXp))));
     const nextStats: PlayerStats = {
       shots: fresh.stats.shots + shotsDelta,
       hits: fresh.stats.hits + hitsDelta,
@@ -983,6 +1184,7 @@ export async function recordMatchViaServer(payload: {
 
     const batch = writeBatch(db);
     batch.update(userRef, {
+      ...repairPatch,
       money: nextMoney,
       xp: nextXp,
       level: nextLevel,
@@ -1376,7 +1578,8 @@ export async function runAdminCommand(payload: {
     throw new Error(t('storeErrTargetProfileMissing'));
   }
 
-  const target = normalizeProfileData(targetUid, targetSnap.data() as Record<string, unknown>);
+  const rawTargetData = targetSnap.data() as Record<string, unknown>;
+  const target = normalizeProfileData(targetUid, rawTargetData);
   const isSelf = targetUid === currentUser.uid;
 
   if (payload.action === 'lookup_player') {
@@ -1472,12 +1675,22 @@ export async function runAdminCommand(payload: {
       }
     }
 
+    const canRepairEconFields = getRoleRank(currentProfile.role) >= 11 || target.role === 'tester';
+    if (canRepairEconFields) {
+      const repair = buildSchemaRepairPatch(rawTargetData, null);
+      for (const key of ['money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats'] as const) {
+        if (key in repair) {
+          updates[key] = repair[key];
+        }
+      }
+    }
+
     if (payload.action === 'grant_silver') {
       const amount = Math.floor(Number(payload.amount));
       if (!Number.isFinite(amount) || amount === 0) {
         throw new Error(t('storeErrNonZeroSilver'));
       }
-      nextMoney = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, target.money + amount));
+      nextMoney = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(target.money + amount)));
       updates.money = nextMoney;
       actionDetails = `${amount >= 0 ? '+' : ''}${amount}`;
     } else if (payload.action === 'set_level') {
@@ -1494,6 +1707,9 @@ export async function runAdminCommand(payload: {
         throw new Error(t('storeErrUnknownTankId'));
       }
       if (!nextOwnedTanks.includes(tankId)) {
+        if (nextOwnedTanks.length >= 30) {
+          throw new Error(t('storeErrAdminLimit'));
+        }
         nextOwnedTanks.push(tankId);
       }
       updates.ownedTanks = nextOwnedTanks;

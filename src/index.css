@@ -244,26 +244,27 @@ body.cutscene-active #spectatorBar {
 
 #bossBar {
   left: 50%;
-  top: 96px;
+  top: 52px;
   transform: translateX(-50%);
-  width: min(560px, 50vw);
+  width: min(340px, 34vw);
   z-index: 9;
   text-align: center;
+  pointer-events: none;
 }
 #bossBar .boss-name {
-  font-size: 20px;
+  font-size: 11px;
   font-weight: bold;
-  letter-spacing: 8px;
+  letter-spacing: 3.5px;
   color: #ff6a4a;
-  text-shadow: 0 0 10px rgba(0, 0, 0, 0.9);
-  margin-bottom: 4px;
+  text-shadow: 0 0 8px rgba(0, 0, 0, 0.92);
+  margin-bottom: 2px;
 }
 #bossBar .boss-track {
   position: relative;
-  height: 26px;
-  background: rgba(10, 8, 8, 0.85);
-  border: 2px solid #ff6a4a;
-  box-shadow: 0 0 22px rgba(0, 0, 0, 0.8);
+  height: 15px;
+  background: rgba(10, 8, 8, 0.82);
+  border: 1px solid #ff6a4a;
+  box-shadow: 0 0 14px rgba(0, 0, 0, 0.72);
 }
 #bossFill {
   height: 100%;
@@ -274,19 +275,19 @@ body.cutscene-active #spectatorBar {
 #bossBar .boss-hp {
   position: absolute;
   inset: 0;
-  line-height: 26px;
-  font-size: 15px;
+  line-height: 15px;
+  font-size: 10.5px;
   font-weight: bold;
   color: #fff;
   text-shadow: 0 0 4px #000;
 }
 .boss-flame-wrap {
   position: relative;
-  height: 14px;
-  margin-top: 5px;
-  background: rgba(10, 8, 8, 0.85);
+  height: 9px;
+  margin-top: 3px;
+  background: rgba(10, 8, 8, 0.82);
   border: 1px solid #d9822b;
-  box-shadow: 0 0 12px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.65);
 }
 #bossFlameFill {
   height: 100%;
@@ -300,10 +301,10 @@ body.cutscene-active #spectatorBar {
 .boss-flame-txt {
   position: absolute;
   inset: 0;
-  line-height: 14px;
-  font-size: 10px;
+  line-height: 9px;
+  font-size: 7.5px;
   font-weight: bold;
-  letter-spacing: 2px;
+  letter-spacing: 1.2px;
   color: #fff;
   text-shadow: 0 0 3px #000;
 }
@@ -2997,8 +2998,9 @@ body.play[data-control="touch"] #modeScore.bombardment-mode #survivalTimerHud {
 }
 
 body.play[data-control="touch"] #bossBar {
-  top: calc(max(6px, env(safe-area-inset-top)) + 44px);
-  width: min(300px, 42vw);
+  top: calc(max(6px, env(safe-area-inset-top)) + 28px);
+  left: 53%;
+  width: min(220px, 28vw);
 }
 
 body.play[data-control="touch"] #rangeBox {
@@ -3777,6 +3779,13 @@ body.play[data-control="touch"] #weakspotHud {
     padding: 5px 8px;
     font-size: 9.5px;
   }
+
+  body.play[data-control="pc"] #bossBar {
+    left: 8px;
+    top: calc(max(6px, env(safe-area-inset-top)) + 34px);
+    transform: none;
+    width: min(210px, 52vw);
+  }
 }
 
 @media (max-width: 640px) {
@@ -3802,7 +3811,7 @@ body.play[data-control="touch"] #weakspotHud {
   }
 
   .main-hud {
-    padding: 6px 8px max(78px, calc(env(safe-area-inset-bottom) + 74px));
+    padding: 6px 8px max(88px, calc(env(safe-area-inset-bottom) + 84px));
     gap: 4px;
   }
 
@@ -4063,6 +4072,13 @@ body.play[data-control="touch"] #weakspotHud {
     top: calc(max(6px, env(safe-area-inset-top)) + 144px);
     max-width: 44vw;
     font-size: 9px;
+  }
+
+  body.play[data-control="touch"] #bossBar {
+    left: 50%;
+    top: calc(max(6px, env(safe-area-inset-top)) + 124px);
+    transform: translateX(-50%);
+    width: min(208px, 54vw);
   }
 
   body.play[data-control="touch"] #hitcam {
@@ -4640,6 +4656,7 @@ body.benchmark-active #dead {
   top: 14px;
   right: 18px;
   z-index: 25;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -4648,7 +4665,7 @@ body.benchmark-active #dead {
   border: 1px solid rgba(154, 140, 96, 0.55);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58);
   pointer-events: auto;
-  max-width: calc(100vw - 36px);
+  max-width: calc(100vw - 24px);
 }
 
 .account-chip-info {
@@ -4665,6 +4682,9 @@ body.benchmark-active #dead {
   letter-spacing: 1px;
   color: #ffd27a;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
 }
 
 .account-chip-meta {
@@ -4700,7 +4720,9 @@ body.benchmark-active #dead {
 .account-chip-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
 }
 
 .account-chip-btn {
@@ -5104,6 +5126,7 @@ body.benchmark-active #dead {
     right: 8px;
     padding: 5px 8px;
     gap: 6px;
+    max-width: calc(100vw - 16px);
   }
 
   .account-chip-meta {
@@ -5117,17 +5140,21 @@ body.benchmark-active #dead {
     right: auto;
     top: 6px;
     bottom: auto;
-    max-width: 34vw;
-    padding: 4px 8px;
-    gap: 8px;
+    flex-direction: column;
+    align-items: stretch;
+    max-width: calc(50vw - 96px);
+    padding: 4px 7px;
+    gap: 4px;
   }
 
   .account-chip-info {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
+    gap: 6px;
   }
 
   .account-chip-nick {
     font-size: 10px;
+    max-width: 140px;
   }
 
   .account-hud-chip .account-role-tag,
@@ -5135,9 +5162,15 @@ body.benchmark-active #dead {
     display: none;
   }
 
+  .account-chip-actions {
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+
   .account-chip-btn {
-    padding: 4px 8px;
-    font-size: 9.5px;
+    padding: 3px 6px;
+    font-size: 8.5px;
+    letter-spacing: 0.3px;
   }
 }
 
@@ -5161,12 +5194,53 @@ body.benchmark-active #dead {
     right: 8px;
     top: auto;
     bottom: max(6px, env(safe-area-inset-bottom));
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 5px 7px;
+    max-width: calc(100vw - 16px);
+  }
+
+  .account-chip-info {
     justify-content: space-between;
-    padding: 4px 8px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .account-chip-nick {
+    font-size: 11px;
+    max-width: 58%;
+  }
+
+  .account-role-tag {
+    font-size: 8.5px;
+    letter-spacing: 0.6px;
+    padding: 1px 5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 40%;
+  }
+
+  .account-chip-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    gap: 4px;
+    width: 100%;
+  }
+
+  .account-chip-btn {
+    width: 100%;
+    min-height: 28px;
+    padding: 4px 3px;
+    font-size: 9px;
+    letter-spacing: 0.3px;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .main-hud {
-    padding-bottom: max(78px, calc(env(safe-area-inset-bottom) + 74px));
+    padding-bottom: max(88px, calc(env(safe-area-inset-bottom) + 84px));
   }
 }
 

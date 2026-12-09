@@ -74,6 +74,32 @@ export interface TankSpec {
   fixedPrice?: boolean;
   /** Множитель входящего урона по необитаемой башне (например 0.65 = -35% урона). */
   turretDamageMult?: number;
+  /** Заменяет ли прицел на Shift/ПКМ стратегическим видом сверху для навесной стрельбы. */
+  artillerySight?: boolean;
+  /** Диапазон высоты камеры [мин, макс] в артиллерийском прицеле (метры). */
+  artilleryHeightRange?: [number, number];
+  /** Базовый радиус разброса снаряда (метры) на 500м в артиллерийском прицеле. */
+  artillerySpread?: number;
+  /** Осколочно-фугасный сплеш-урон основного снаряда. */
+  splashDamage?: number;
+  /** Радиус осколочно-фугасного сплеш-урона (метры). */
+  splashRadius?: number;
+  /** Множитель урона от фугасов/сплэша по открытой сверху рубке (Marder II). */
+  openTopHeMult?: number;
+  /** Множитель дальности обзора и обнаружения врагов (например 1.25 = +25%). */
+  visionRangeMult?: number;
+  /** Машина скрыта на вражеской миникарте и дальних маркерах до выстрела вблизи. */
+  ambushStealth?: boolean;
+  /** Пассивное ускорение после выстрела («Выстрелил и уехал»). */
+  shootAndScoot?: {
+    duration: number;
+    speedMult: number;
+    turnMult: number;
+  };
+  /** Колёсная формула 6×6 без гусениц (САУ Archer). */
+  wheeled6x6?: boolean;
+  /** Набор окраски и опознавательного знака по эпохе и стране. */
+  paintScheme?: 'ussr_4bo' | 'germany_grey' | 'france_nato' | 'russia_modern' | 'sweden_m90' | 'usa_carc_tan';
 }
 
 export const DEFAULT_TANK_ID = 't55';
@@ -1074,6 +1100,415 @@ export const TANK_CATALOG: Record<string, TankSpec> = {
       spread: 0.0055,
     },
   },
+  marder_ii: {
+    id: 'marder_ii',
+    name: 'САУ «Мардер» II',
+    role: 'Лёгкая ПТ-САУ (засадная)',
+    country: 'Германия (ВМВ)',
+    gunName: '75-мм противотанковая пушка PaK 40/2',
+    description:
+      'Компактный и подвижный истребитель танков ВМВ на базе Pz.Kpfw. II с открытой сверху и сзади высокой рубкой, длинной 75-мм пушкой PaK 40/2 в тёмно-серой окраске Dunkelgrau. Обладает высоким обзором (+25%) и скрытностью до выстрела, быстрой перезарядкой (3.4 с), но уязвима к фугасам (80 ХП).',
+    category: 'artillery',
+    turretless: true,
+    casemateTraverseRad: 14 * DEG,
+    sideRearDamageMult: 1.25,
+    openTopHeMult: 1.45,
+    visionRangeMult: 1.25,
+    ambushStealth: true,
+    paintScheme: 'germany_grey',
+    priceSilver: 55000,
+    fixedPrice: true,
+    maxSpeedKmh: 58,
+    maxSpeed: 58 / 3.6,
+    maxReverse: 8.5,
+    traverseRate: 28 * DEG,
+    elevRate: 20 * DEG,
+    elevMin: -8 * DEG,
+    elevMax: 22 * DEG,
+    reload: 3.4,
+    muzzleVelocity: 780,
+    maxRange: 750,
+    caliber: 0.075,
+    penetrationMm: 270,
+    maxHp: 80,
+    gunDamage: 60,
+    frontDamageReduction: 0,
+    bossDamageCoef: 1.45,
+    accelBoost: 1.45,
+    pivotBoost: 1.65,
+    armor: {
+      hullFront: 35,
+      hullSide: 18,
+      hullRear: 15,
+      deck: 8,
+      turretFront: 20,
+      turretSide: 14,
+      turretRear: 8,
+      turretTop: 6,
+    },
+    damage: {
+      front: 60,
+      sideRear: 60,
+      fuel: 999,
+    },
+    mg: {
+      name: '7.92-мм пулемёт MG 34',
+      damage: 0.45,
+      fireRate: 14,
+      magSize: 150,
+      totalAmmo: 600,
+      reloadTime: 2.8,
+      muzzleVelocity: 840,
+      maxRange: 400,
+      spread: 0.0068,
+    },
+  },
+  su14_2: {
+    id: 'su14_2',
+    name: 'СУ-14-2',
+    role: 'Тяжёлая штурмовая САУ',
+    country: 'СССР (ВМВ)',
+    gunName: '152-мм/203-мм гаубица Бр-2 / Б-4',
+    description:
+      'Гигантский «бронесарай» на удлинённом шасси тяжёлого танка Т-35 в советской окраске 4БО с красной звездой. Обладает чудовищным фугасным уроном (85 ХП прямым + 45 ХП сплэш в радиусе 8 м), но очень долгой перезарядкой (12 с), слабой бронёй и низкой подвижностью.',
+    category: 'artillery',
+    turretless: true,
+    casemateTraverseRad: 10 * DEG,
+    artillerySight: true,
+    artilleryHeightRange: [34, 145],
+    artillerySpread: 11,
+    splashDamage: 45,
+    splashRadius: 8,
+    paintScheme: 'ussr_4bo',
+    priceSilver: 95000,
+    fixedPrice: true,
+    maxSpeedKmh: 28,
+    maxSpeed: 28 / 3.6,
+    maxReverse: 4.0,
+    traverseRate: 14 * DEG,
+    elevRate: 18 * DEG,
+    elevMin: -2 * DEG,
+    elevMax: 65 * DEG,
+    reload: 12.0,
+    muzzleVelocity: 360,
+    maxRange: 1450,
+    caliber: 0.152,
+    penetrationMm: 165,
+    maxHp: 90,
+    gunDamage: 85,
+    frontDamageReduction: 0,
+    bossDamageCoef: 2.25,
+    accelBoost: 0.85,
+    pivotBoost: 0.78,
+    armor: {
+      hullFront: 55,
+      hullSide: 35,
+      hullRear: 25,
+      deck: 16,
+      turretFront: 55,
+      turretSide: 35,
+      turretRear: 25,
+      turretTop: 16,
+    },
+    damage: {
+      front: 85,
+      sideRear: 85,
+      fuel: 999,
+    },
+    mg: {
+      name: '7.62-мм курсовой пулемёт ДТ',
+      damage: 0.42,
+      fireRate: 10,
+      magSize: 120,
+      totalAmmo: 480,
+      reloadTime: 3.1,
+      muzzleVelocity: 820,
+      maxRange: 380,
+      spread: 0.0078,
+    },
+  },
+  m109a6_paladin: {
+    id: 'm109a6_paladin',
+    name: 'M109A6 «Paladin»',
+    role: 'Мобильная гаубичная САУ',
+    country: 'США',
+    gunName: '155-мм гаубица M284',
+    description:
+      'Классическая американская САУ с алюминиевым корпусом, башней 360° в пустынной окраске CARC Tan и белой звездой. Пассивно ускоряется на 3 с после каждого выстрела («Выстрелил и уехал»), а по [E] выпускает высокоточный GPS-снаряд Excalibur на 135 ХП.',
+    category: 'artillery',
+    artillerySight: true,
+    artilleryHeightRange: [34, 145],
+    artillerySpread: 8.5,
+    splashDamage: 35,
+    splashRadius: 5,
+    shootAndScoot: {
+      duration: 3.0,
+      speedMult: 1.2,
+      turnMult: 1.2,
+    },
+    paintScheme: 'usa_carc_tan',
+    priceSilver: 145000,
+    fixedPrice: true,
+    maxSpeedKmh: 56,
+    maxSpeed: 56 / 3.6,
+    maxReverse: 7.5,
+    traverseRate: 26 * DEG,
+    elevRate: 22 * DEG,
+    elevMin: -3 * DEG,
+    elevMax: 72 * DEG,
+    reload: 5.5,
+    muzzleVelocity: 430,
+    maxRange: 1500,
+    caliber: 0.155,
+    penetrationMm: 195,
+    maxHp: 115,
+    gunDamage: 75,
+    frontDamageReduction: 0,
+    bossDamageCoef: 2.0,
+    accelBoost: 1.2,
+    pivotBoost: 1.12,
+    ability: {
+      type: 'paladin_excalibur',
+      cooldown: 20,
+      damage: 135,
+      splashDamage: 50,
+      splashRadius: 5,
+      pinpoint: true,
+    },
+    armor: {
+      hullFront: 45,
+      hullSide: 32,
+      hullRear: 25,
+      deck: 16,
+      turretFront: 50,
+      turretSide: 34,
+      turretRear: 26,
+      turretTop: 16,
+    },
+    damage: {
+      front: 75,
+      sideRear: 75,
+      fuel: 999,
+    },
+    mg: {
+      name: '12.7-мм пулемёт Browning M2HB',
+      damage: 0.85,
+      fireRate: 11,
+      magSize: 150,
+      totalAmmo: 600,
+      reloadTime: 2.8,
+      muzzleVelocity: 890,
+      maxRange: 480,
+      spread: 0.0055,
+    },
+  },
+  gct_auf1: {
+    id: 'gct_auf1',
+    name: 'GCT AUF1 (AMX-30 AuF1)',
+    role: 'Скорострельная гаубичная САУ',
+    country: 'Франция (НАТО)',
+    gunName: '155-мм гаубица CN 155 F1',
+    description:
+      'Французская самоходная гаубица на шасси AMX-30 с огромной вращающейся на 360° башней-автоматом заряжания в 3-цветном камуфляже НАТО. Высокий темп навесного огня (5.7 с) и 85 ХП + 35 сплэша без сложных спецспособностей.',
+    category: 'artillery',
+    artillerySight: true,
+    artilleryHeightRange: [34, 145],
+    artillerySpread: 8.2,
+    splashDamage: 35,
+    splashRadius: 5,
+    paintScheme: 'france_nato',
+    priceSilver: 195000,
+    fixedPrice: true,
+    maxSpeedKmh: 58,
+    maxSpeed: 58 / 3.6,
+    maxReverse: 8.0,
+    traverseRate: 28 * DEG,
+    elevRate: 22 * DEG,
+    elevMin: -4 * DEG,
+    elevMax: 66 * DEG,
+    reload: 5.7,
+    muzzleVelocity: 450,
+    maxRange: 1500,
+    caliber: 0.155,
+    penetrationMm: 205,
+    maxHp: 130,
+    gunDamage: 85,
+    frontDamageReduction: 0,
+    bossDamageCoef: 2.15,
+    accelBoost: 1.22,
+    pivotBoost: 1.15,
+    armor: {
+      hullFront: 75,
+      hullSide: 40,
+      hullRear: 30,
+      deck: 18,
+      turretFront: 65,
+      turretSide: 38,
+      turretRear: 28,
+      turretTop: 18,
+    },
+    damage: {
+      front: 85,
+      sideRear: 85,
+      fuel: 999,
+    },
+    mg: {
+      name: '12.7-мм зенитный пулемёт M2HB',
+      damage: 0.88,
+      fireRate: 11,
+      magSize: 160,
+      totalAmmo: 640,
+      reloadTime: 2.7,
+      muzzleVelocity: 900,
+      maxRange: 500,
+      spread: 0.0052,
+    },
+  },
+  koalitsiya_sv: {
+    id: 'koalitsiya_sv',
+    name: '2С35 «Коалиция-СВ»',
+    role: 'Новейшая автоматизированная САУ',
+    country: 'Россия',
+    gunName: '152-мм пушка-гаубица 2А88',
+    description:
+      'Современная российская САУ в тёмно-зелёном камуфляже на базе Т-90 с необитаемой башней (-20% урона в башню), ДЗ и сверхдлинной 152-мм 2А88. По [E] даёт режим «Шквал огня» — 3 выстрела с интервалом 0.8 с в одну зону.',
+    category: 'artillery',
+    artillerySight: true,
+    artilleryHeightRange: [34, 150],
+    artillerySpread: 7.8,
+    splashDamage: 40,
+    splashRadius: 5.5,
+    turretDamageMult: 0.8,
+    paintScheme: 'russia_modern',
+    priceSilver: 265000,
+    fixedPrice: true,
+    maxSpeedKmh: 62,
+    maxSpeed: 62 / 3.6,
+    maxReverse: 8.5,
+    traverseRate: 30 * DEG,
+    elevRate: 24 * DEG,
+    elevMin: -3 * DEG,
+    elevMax: 70 * DEG,
+    reload: 4.8,
+    muzzleVelocity: 480,
+    maxRange: 1600,
+    caliber: 0.152,
+    penetrationMm: 225,
+    maxHp: 145,
+    gunDamage: 90,
+    frontDamageReduction: 5,
+    bossDamageCoef: 2.3,
+    accelBoost: 1.25,
+    pivotBoost: 1.18,
+    ability: {
+      type: 'coalition_barrage',
+      cooldown: 20,
+      burstCount: 3,
+      burstInterval: 0.8,
+      damage: 50,
+      splashDamage: 30,
+      splashRadius: 5,
+    },
+    armor: {
+      hullFront: 110,
+      hullSide: 55,
+      hullRear: 32,
+      deck: 20,
+      turretFront: 80,
+      turretSide: 42,
+      turretRear: 30,
+      turretTop: 20,
+    },
+    damage: {
+      front: 85,
+      sideRear: 90,
+      fuel: 999,
+    },
+    mg: {
+      name: '12.7-мм дистанционный модуль «Корд»',
+      damage: 0.92,
+      fireRate: 13,
+      magSize: 180,
+      totalAmmo: 720,
+      reloadTime: 2.5,
+      muzzleVelocity: 920,
+      maxRange: 540,
+      spread: 0.0046,
+    },
+  },
+  archer: {
+    id: 'archer',
+    name: 'САУ «Archer» FH77BW L52',
+    role: 'Сверхмобильная колёсная САУ 6×6',
+    country: 'Швеция',
+    gunName: '155-мм гаубица L52',
+    description:
+      'Скоростная шведская колёсная САУ 6×6 в осколочном камуфляже M90 с бронированной кабиной и задним необитаемым орудийным модулем (-10% урона по модулю). По [E] выполняет залп MRSI: 4 снаряда с разной дугой ложатся в цель почти одновременно.',
+    category: 'artillery',
+    wheeled6x6: true,
+    artillerySight: true,
+    artilleryHeightRange: [34, 155],
+    artillerySpread: 7.4,
+    splashDamage: 50,
+    splashRadius: 5,
+    turretDamageMult: 0.9,
+    paintScheme: 'sweden_m90',
+    priceSilver: 320000,
+    fixedPrice: true,
+    maxSpeedKmh: 76,
+    maxSpeed: 76 / 3.6,
+    maxReverse: 10.5,
+    traverseRate: 34 * DEG,
+    elevRate: 25 * DEG,
+    elevMin: 0 * DEG,
+    elevMax: 70 * DEG,
+    reload: 5.9,
+    muzzleVelocity: 500,
+    maxRange: 1650,
+    caliber: 0.155,
+    penetrationMm: 235,
+    maxHp: 125,
+    gunDamage: 100,
+    frontDamageReduction: 0,
+    bossDamageCoef: 2.45,
+    accelBoost: 1.45,
+    pivotBoost: 1.28,
+    ability: {
+      type: 'archer_mrsi',
+      cooldown: 22,
+      burstCount: 4,
+      burstInterval: 0.5,
+      damage: 80,
+      splashDamage: 40,
+      splashRadius: 10,
+    },
+    armor: {
+      hullFront: 48,
+      hullSide: 30,
+      hullRear: 22,
+      deck: 16,
+      turretFront: 52,
+      turretSide: 32,
+      turretRear: 24,
+      turretTop: 16,
+    },
+    damage: {
+      front: 100,
+      sideRear: 100,
+      fuel: 999,
+    },
+    mg: {
+      name: '12.7-мм дистанционный модуль Protector',
+      damage: 0.95,
+      fireRate: 13,
+      magSize: 200,
+      totalAmmo: 800,
+      reloadTime: 2.4,
+      muzzleVelocity: 930,
+      maxRange: 550,
+      spread: 0.0044,
+    },
+  },
 };
 
 export const BOSS_TANK_ID = 'maus';
@@ -1195,14 +1630,25 @@ export function getTankPowerBreakdown(spec: TankSpec): TankPowerBreakdown {
         return 135;
       case 'ambush_ap':
         return 120;
+      case 'coalition_barrage':
+        return 195;
+      case 'archer_mrsi':
+        return 225;
+      case 'paladin_excalibur':
+        return 175;
       case 'thermal_sight':
         return 90;
       default:
         return 0;
     }
   };
+  const splashBonus = (spec.splashDamage ?? 0) * 1.4 + (spec.splashRadius ?? 0) * 6;
   const abilities =
-    abilityContribution(spec.ability?.type) + abilityContribution(spec.secondaryAbility?.type);
+    abilityContribution(spec.ability?.type) +
+    abilityContribution(spec.secondaryAbility?.type) +
+    (spec.ambushStealth ? 70 : 0) +
+    (spec.shootAndScoot ? 55 : 0) +
+    splashBonus;
 
   const total = Math.round(survivability + firepower + mobility + abilities);
   return {

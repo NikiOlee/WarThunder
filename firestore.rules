@@ -533,15 +533,22 @@ service cloud.firestore {
           // Action 1: Sync emailVerified=true after Firebase Auth email link confirmation
           (
             isOwner(userId)
-            && isValidUserProfile(incoming(), userId)
-            && (((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time) || incoming().createdAt == existing().createdAt)
+            && (incoming().get('createdAt', null) == existing().get('createdAt', null) || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().get('createdAt', null) == request.time))
             && (!('emailVerified' in existing()) || !(existing().emailVerified is bool) || existing().emailVerified == false)
             && incoming().emailVerified == true
+            && (!('uid' in existing()) ? incoming().uid == userId : incoming().uid == existing().uid)
             && (!('role' in existing()) ? incoming().role == 'player' : incoming().role == existing().role)
             && ((!('banned' in existing()) || !(existing().banned is bool)) ? incoming().banned == false : incoming().banned == existing().banned)
             && ((!('money' in existing()) || !(existing().money is number)) ? incoming().money == 0 : incoming().money <= existing().money)
             && ((!('level' in existing()) || !(existing().level is number)) ? incoming().level == 1 : incoming().level <= existing().level)
             && ((!('xp' in existing()) || !(existing().xp is number)) ? incoming().xp == 0 : incoming().xp <= existing().xp)
+            && incoming().money is int && incoming().money >= 0
+            && incoming().level is int && incoming().level >= 1 && incoming().level <= 100
+            && incoming().get('xp', 0) is int && incoming().get('xp', 0) >= 0 && incoming().get('xp', 0) <= 1000000000
+            && incoming().selectedTankId is string && incoming().selectedTankId.size() >= 1 && incoming().selectedTankId.size() <= 40 && incoming().selectedTankId.matches('^[a-zA-Z0-9_-]+$')
+            && incoming().ownedTanks is list && incoming().ownedTanks.size() >= 1 && incoming().ownedTanks.size() <= 30 && incoming().ownedTanks[0] is string && (incoming().selectedTankId in incoming().ownedTanks)
+            && isValidStats(incoming().stats)
+            && incoming().settings is map && incoming().settings.keys().size() <= 40
             && incoming().diff(existing()).addedKeys().hasOnly(['uid', 'role', 'emailVerified', 'nicknameLower', 'banned', 'money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'settings', 'createdAt', 'updatedAt'])
             && incoming().diff(existing()).changedKeys().hasOnly(['emailVerified', 'nicknameLower', 'banned', 'money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'settings', 'createdAt', 'updatedAt'])
             && !incoming().diff(existing()).removedKeys().hasAny(allowedUserProfileKeys())
@@ -550,17 +557,21 @@ service cloud.firestore {
           // Action 2: Verified active player saves progression, tanks, stats, and settings
           (
             isOwner(userId)
-            && isValidUserProfile(incoming(), userId)
-            && (((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time) || incoming().createdAt == existing().createdAt)
-            && existing().get('emailVerified', false) == true
+            && (incoming().get('createdAt', null) == existing().get('createdAt', null) || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().get('createdAt', null) == request.time))
             && (!('banned' in existing()) || !(existing().banned is bool) || existing().banned == false)
-            && incoming().diff(existing()).addedKeys().hasOnly(['uid', 'role', 'settings', 'selectedTankId', 'money', 'level', 'xp', 'ownedTanks', 'stats', 'nicknameLower', 'banned', 'createdAt', 'updatedAt'])
-            && incoming().diff(existing()).changedKeys().hasOnly(['settings', 'selectedTankId', 'money', 'level', 'xp', 'ownedTanks', 'stats', 'nicknameLower', 'banned', 'createdAt', 'updatedAt'])
+            && (!('banned' in incoming()) || incoming().banned == false)
+            && (!('emailVerified' in incoming()) || incoming().emailVerified == true)
+            && incoming().diff(existing()).addedKeys().hasOnly(['uid', 'role', 'emailVerified', 'settings', 'selectedTankId', 'money', 'level', 'xp', 'ownedTanks', 'stats', 'nicknameLower', 'banned', 'createdAt', 'updatedAt'])
+            && incoming().diff(existing()).changedKeys().hasOnly(['emailVerified', 'settings', 'selectedTankId', 'money', 'level', 'xp', 'ownedTanks', 'stats', 'nicknameLower', 'banned', 'createdAt', 'updatedAt'])
             && !incoming().diff(existing()).removedKeys().hasAny(allowedUserProfileKeys())
+            && (!('uid' in existing()) ? incoming().uid == userId : incoming().uid == existing().uid)
             && (!('role' in existing()) ? incoming().role == 'player' : incoming().role == existing().role)
-            && incoming().emailVerified == true
-            && incoming().banned == false
-            && incoming().money <= (existing().get('money', 0) is number ? (existing().get('money', 0) > 100000000 ? existing().get('money', 0) + 1000000 : 100000000) : 100000000)
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['money']) || (incoming().money is int && incoming().money >= 0 && incoming().money <= (existing().get('money', 0) is number ? (existing().get('money', 0) > 100000000 ? existing().get('money', 0) + 1000000 : 100000000) : 100000000)))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['level']) || (incoming().level is int && incoming().level >= 1 && incoming().level <= 100))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['xp']) || (incoming().xp is int && incoming().xp >= 0 && incoming().xp <= 1000000000))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['selectedTankId', 'ownedTanks']) || (incoming().selectedTankId is string && incoming().selectedTankId.size() >= 1 && incoming().selectedTankId.size() <= 40 && incoming().selectedTankId.matches('^[a-zA-Z0-9_-]+$') && incoming().ownedTanks is list && incoming().ownedTanks.size() >= 1 && incoming().ownedTanks.size() <= 30 && incoming().ownedTanks[0] is string && (incoming().selectedTankId in incoming().ownedTanks)))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['stats']) || isValidStats(incoming().stats))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['settings']) || (incoming().settings is map && incoming().settings.keys().size() <= 40))
           )
           ||
           // Action 3: Safe one-time owner bootstrap by verified primary developer email

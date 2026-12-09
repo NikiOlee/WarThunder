@@ -332,6 +332,12 @@ export function readShotNetData(shot: {
   ignoreAps?: boolean;
   type?: string;
   mgDamage?: number;
+  isHe?: boolean;
+  splashDamage?: number;
+  splashRadius?: number;
+  maxFlightTime?: number;
+  customGravity?: number;
+  pinpoint?: boolean;
 }): ShotNetData {
   return {
     x: shot.pos.x,
@@ -350,6 +356,12 @@ export function readShotNetData(shot: {
     ignoreAps: shot.ignoreAps,
     type: shot.type,
     mgDamage: shot.mgDamage,
+    isHe: shot.isHe,
+    splashDamage: shot.splashDamage,
+    splashRadius: shot.splashRadius,
+    maxFlightTime: shot.maxFlightTime,
+    customGravity: shot.customGravity,
+    pinpoint: shot.pinpoint,
     kind: 'ballistic',
   };
 }
@@ -440,6 +452,11 @@ export function shotFromNetData(data: ShotNetData, isMg: boolean) {
     ignoreAps: data.ignoreAps,
     type: data.type,
     mgDamage: data.mgDamage,
+    isHe: data.isHe,
+    splashDamage: data.splashDamage,
+    splashRadius: data.splashRadius,
+    maxFlightTime: data.maxFlightTime,
+    customGravity: data.customGravity,
     isMg,
   };
 }

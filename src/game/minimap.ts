@@ -1,6 +1,7 @@
 import type { GameWorld } from './world';
 import type { Tank } from './tank';
 import { t } from './i18n';
+import { isVehicleVisibleToObserver } from './abilities';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -134,10 +135,32 @@ export class Minimap {
 
     // Draw other tanks first, then player & boss on top
     for (let i = 0; i < tanks.length; i++) {
-      const t = tanks[i];
-      if (!t.alive || t.isPlayer || t.isBoss) continue;
-      const p = worldToMinimap(t.root.position.x, t.root.position.z, this.limit, S);
-      g.fillStyle = t.team === player.team ? '#8fe36a' : '#ff6a4a';
+      const unit = tanks[i];
+      if (!unit.alive || unit.isPlayer || unit.isBoss) continue;
+      if (unit.team !== player.team && unit.spec.ambushStealth) {
+        let spotted = false;
+        for (let j = 0; j < tanks.length; j++) {
+          const obs = tanks[j];
+          if (!obs.alive || obs.team !== player.team) continue;
+          if (
+            isVehicleVisibleToObserver({
+              observerX: obs.root.position.x,
+              observerZ: obs.root.position.z,
+              observerVisionMult: obs.spec.visionRangeMult ?? 1,
+              targetX: unit.root.position.x,
+              targetZ: unit.root.position.z,
+              targetAmbushStealth: true,
+              targetRecentlyFired: unit.recentShotT > 0,
+            })
+          ) {
+            spotted = true;
+            break;
+          }
+        }
+        if (!spotted) continue;
+      }
+      const p = worldToMinimap(unit.root.position.x, unit.root.position.z, this.limit, S);
+      g.fillStyle = unit.team === player.team ? '#8fe36a' : '#ff6a4a';
       g.strokeStyle = '#0b0e09';
       g.lineWidth = 1.2;
       g.beginPath();

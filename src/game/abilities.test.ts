@@ -24,9 +24,13 @@ import {
   pruneSmokeClouds,
   isTankConcealedBySmoke,
   isLineBlockedBySmoke,
+  computeHeSplashDamage,
+  isVehicleVisibleToObserver,
+  solveArtilleryVelocity,
   type TankAbilitySpec,
 } from './abilities.ts';
 import { getTankSpec } from './tanks.ts';
+import { pickRandomBotTankId } from './bots.ts';
 import { heightAt } from './world.ts';
 
 const GALIX_SPEC: TankAbilitySpec = {
@@ -419,3 +423,130 @@ describe('PT-SAU Ambush AP ability', () => {
     assert.equal(nextShot.penMult, 1);
   });
 });
+
+describe('SPG Artillery abilities, HE splash, ambush stealth, solver & bot pool', () => {
+  it('primes and consumes coalition_barrage, archer_mrsi, and paladin_excalibur cleanly', () => {
+    const koalitsiya = getTankSpec('koalitsiya_sv');
+    const archer = getTankSpec('archer');
+    const paladin = getTankSpec('m109a6_paladin');
+
+    const s1 = createAbilityState();
+    assert.equal(activateAbility(s1, koalitsiya.ability).primed, true);
+    const shot1 = consumePrimedShot(s1, koalitsiya.ability, koalitsiya.muzzleVelocity);
+    assert.equal(shot1.shellType, 'COALITION_BARRAGE');
+    assert.equal(shot1.burstCount, 3);
+    assert.equal(shot1.burstInterval, 0.8);
+    assert.equal(shot1.damage, 50);
+    assert.equal(shot1.splashDamage, 30);
+    assert.equal(shot1.splashRadius, 5);
+    assert.equal(s1.cooldownRemaining, 20);
+
+    const s2 = createAbilityState();
+    assert.equal(activateAbility(s2, archer.ability).primed, true);
+    const shot2 = consumePrimedShot(s2, archer.ability, archer.muzzleVelocity);
+    assert.equal(shot2.shellType, 'ARCHER_MRSI');
+    assert.equal(shot2.burstCount, 4);
+    assert.equal(shot2.burstInterval, 0.5);
+    assert.equal(shot2.damage, 80);
+    assert.equal(shot2.splashDamage, 40);
+    assert.equal(shot2.splashRadius, 10);
+    assert.equal(s2.cooldownRemaining, 22);
+
+    const s3 = createAbilityState();
+    assert.equal(activateAbility(s3, paladin.ability).primed, true);
+    const shot3 = consumePrimedShot(s3, paladin.ability, paladin.muzzleVelocity);
+    assert.equal(shot3.shellType, 'PALADIN_EXCALIBUR');
+    assert.equal(shot3.damage, 135);
+    assert.equal(shot3.pinpoint, true);
+    assert.equal(shot3.penMult, 1.35);
+    assert.equal(shot3.splashDamage, 50);
+    assert.equal(shot3.splashRadius, 5);
+    assert.equal(s3.cooldownRemaining, 20);
+  });
+
+  it('computes HE splash with smooth falloff, open-top bonus, and zero friendly fire', () => {
+    assert.equal(computeHeSplashDamage(1.5, 8, 45, false, 1), 45);
+    const edgeDmg = computeHeSplashDamage(8, 8, 45, false, 1);
+    assert.ok(edgeDmg > 0 && edgeDmg < 45);
+    assert.equal(computeHeSplashDamage(8.2, 8, 45, false, 1), 0);
+    assert.equal(computeHeSplashDamage(1.0, 8, 45, true, 1), 0);
+    assert.equal(computeHeSplashDamage(1.0, 8, 45, false, 1.45), Math.round(45 * 1.45));
+  });
+
+  it('enforces Marder II ambush stealth based on proximity, firing exposure, and observer vision', () => {
+    assert.equal(
+      isVehicleVisibleToObserver({
+        observerX: 0,
+        observerZ: 0,
+        targetX: 0,
+        targetZ: 220,
+        targetAmbushStealth: true,
+        targetRecentlyFired: false,
+        hasDirectLos: true,
+      }),
+      false,
+    );
+    assert.equal(
+      isVehicleVisibleToObserver({
+        observerX: 0,
+        observerZ: 0,
+        targetX: 0,
+        targetZ: 55,
+        targetAmbushStealth: true,
+        targetRecentlyFired: false,
+        hasDirectLos: true,
+      }),
+      true,
+    );
+    assert.equal(
+      isVehicleVisibleToObserver({
+        observerX: 0,
+        observerZ: 0,
+        targetX: 0,
+        targetZ: 110,
+        targetAmbushStealth: true,
+        targetRecentlyFired: true,
+        hasDirectLos: true,
+      }),
+      true,
+    );
+  });
+
+  it('solves drag-compensated high-arc trajectories hitting target accurately at requested flightTime', () => {
+    const grav = 18;
+    const dragK = 6e-5;
+    const target = { x: 240, y: 12, z: -180 };
+    const start = { x: 0, y: 3, z: 0 };
+    const T = 3.2;
+    const sol = solveArtilleryVelocity(start.x, start.y, start.z, target.x, target.y, target.z, T, grav, dragK);
+    let px = start.x;
+    let py = start.y;
+    let pz = start.z;
+    let vx = sol.vx;
+    let vy = sol.vy;
+    let vz = sol.vz;
+    const steps = 128;
+    const dt = T / steps;
+    for (let i = 0; i < steps; i++) {
+      const sp = Math.hypot(vx, vy, vz);
+      const damp = Math.max(0, 1 - dragK * sp * dt);
+      vx *= damp;
+      vy = vy * damp - grav * dt;
+      vz *= damp;
+      px += vx * dt;
+      py += vy * dt;
+      pz += vz * dt;
+    }
+    const err = Math.hypot(px - target.x, py - target.y, pz - target.z);
+    assert.ok(err < 1.2, `expected artillery trajectory error < 1.2m, got ${err}`);
+  });
+
+  it('restricts bot tank pool to standard tanks and PT-SAU (never spawning bots in new SPGs)', () => {
+    const forbidden = new Set(['marder_ii', 'su14_2', 'm109a6_paladin', 'gct_auf1', 'koalitsiya_sv', 'archer']);
+    for (let i = 0; i < 400; i++) {
+      const id = pickRandomBotTankId();
+      assert.equal(forbidden.has(id), false, `bot pool must not pick ${id}`);
+    }
+  });
+});
+

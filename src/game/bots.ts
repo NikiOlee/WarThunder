@@ -18,7 +18,7 @@ import {
   type TargetCandidate,
 } from './botTactics';
 import type { GameWorld } from './world';
-import { isLineBlockedBySmoke, isTankConcealedBySmoke, type SmokeCloud } from './abilities';
+import { isLineBlockedBySmoke, isTankConcealedBySmoke, isVehicleVisibleToObserver, type SmokeCloud } from './abilities';
 
 const wrapPi = (a: number) => {
   a = (a + Math.PI) % (Math.PI * 2);
@@ -75,9 +75,9 @@ export function getEffectiveBotSkill(
 }
 
 export function pickRandomBotTankId(): string {
-  const all = getAllTanks();
-  if (all.length === 0) return DEFAULT_TANK_ID;
-  const pick = all[Math.floor(Math.random() * all.length)];
+  const pool = getAllTanks().filter((v) => v.category !== 'artillery' || v.id === 'pt_sau');
+  if (pool.length === 0) return DEFAULT_TANK_ID;
+  const pick = pool[Math.floor(Math.random() * pool.length)];
   return pick ? pick.id : DEFAULT_TANK_ID;
 }
 
@@ -282,6 +282,17 @@ export class Bot {
       const range = Math.hypot(dx, dz);
       if (range > maxSight) continue;
       const los = this._hasLineOfSight(e, smokeClouds, simTime);
+      const stealthVisible = isVehicleVisibleToObserver({
+        observerX: pos.x,
+        observerZ: pos.z,
+        observerVisionMult: t.spec.visionRangeMult ?? 1,
+        targetX: e.root.position.x,
+        targetZ: e.root.position.z,
+        targetAmbushStealth: Boolean(e.spec.ambushStealth),
+        targetRecentlyFired: e.recentShotT > 0,
+        hasDirectLos: los,
+      });
+      if (!stealthVisible) continue;
       candidates.push({
         id: e.name,
         x: e.root.position.x,

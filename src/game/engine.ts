@@ -86,6 +86,7 @@ import {
   findNearestEnemyIndex,
   isThermalActive,
   pruneSmokeClouds,
+  solveArtilleryVelocity,
   stepKstamLock,
   type SmokeCloud,
 } from './abilities';
@@ -113,6 +114,11 @@ import { VisibilityController, resolveTankLod } from './visibility';
 const DEG = Math.PI / 180;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+const wrapPi = (a: number) => {
+  a = (a + Math.PI) % (Math.PI * 2);
+  if (a < 0) a += Math.PI * 2;
+  return a - Math.PI;
+};
 
 function detectSoftwareGl(): boolean {
   try {
@@ -232,7 +238,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       menuTank.setDetailLevel('high', !isSoftwareGl);
       return;
     }
-    const playerInSniper = state === 'play' && !spectating && mode === 'sniper';
+    const playerInSniper = state === 'play' && !spectating && mode === 'sniper' && !tank.spec.artillerySight;
     for (let i = 0; i < allTanksList.length; i++) {
       const tk = allTanksList[i];
       if (tk === tank && !spectating) {
@@ -591,6 +597,62 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   let kstamTickAcc = 0;
   let lastThermalOn = false;
   let touchCtl: ReturnType<typeof attachTouchControls> | null = null;
+  const isArtilleryMode = () => mode === 'sniper' && Boolean(tank.spec.artillerySight);
+  let artyAlt = 78;
+  const artyTarget = new THREE.Vector3();
+  let artyViewYaw = 0;
+  let artyLastFlightT = 0;
+  let artyLastSpread = 0;
+  const artyAimGroup = new THREE.Group();
+  const artySpreadGeo = new THREE.RingGeometry(0.88, 1.0, 48);
+  artySpreadGeo.rotateX(-Math.PI / 2);
+  const artySpreadMat = new THREE.MeshBasicMaterial({
+    color: 0xffd27a,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    depthTest: false,
+  });
+  const artySpreadRing = new THREE.Mesh(artySpreadGeo, artySpreadMat);
+  const artySplashGeo = new THREE.RingGeometry(0.92, 1.0, 48);
+  artySplashGeo.rotateX(-Math.PI / 2);
+  const artySplashMat = new THREE.MeshBasicMaterial({
+    color: 0xff6a4a,
+    transparent: true,
+    opacity: 0.52,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    depthTest: false,
+  });
+  const artySplashRing = new THREE.Mesh(artySplashGeo, artySplashMat);
+  const artyCenterGeo = new THREE.CircleGeometry(0.65, 20);
+  artyCenterGeo.rotateX(-Math.PI / 2);
+  const artyCenterDot = new THREE.Mesh(artyCenterGeo, artySpreadMat);
+  artyAimGroup.add(artySpreadRing, artySplashRing, artyCenterDot);
+  artyAimGroup.renderOrder = 950;
+  artyAimGroup.visible = false;
+  scene.add(artyAimGroup);
+  interface PendingArtilleryBurst {
+    fireAt: number;
+    owner: Tank;
+    targetPos: THREE.Vector3;
+    flightTime: number;
+    spreadRad: number;
+    shot: {
+      speed: number;
+      caliber: number;
+      penetrationMm: number;
+      maxRange: number;
+      type: string;
+      gunDamage?: number;
+      isHe?: boolean;
+      splashDamage?: number;
+      splashRadius?: number;
+      pinpoint?: boolean;
+    };
+  }
+  const pendingArtilleryBursts: PendingArtilleryBurst[] = [];
 
   const hitcam = new HitCam($<HTMLCanvasElement>('hitcam'));
   const minimap = new Minimap($<HTMLCanvasElement>('minimap'));
@@ -986,6 +1048,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     const activeMode = getModeDef(currentModeId);
     const chosenTankId = netTankIdOverride || getSelectedTankId();
     ballistics.clear();
+    pendingArtilleryBursts.length = 0;
+    artyAimGroup.visible = false;
     smokeClouds.length = 0;
     clearGalixGrenades();
     smokeEmitAcc = 0;
@@ -1367,6 +1431,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     $('msg').textContent = '';
     hitcam.hide();
     mode = 'third';
+    artyAimGroup.visible = false;
+    pendingArtilleryBursts.length = 0;
     zoomIdx = 0;
     binocFrozen = false;
     fovCur = settings.fov;
@@ -1702,6 +1768,18 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     } else if (res.type === 'ambush_ap' && res.primed) {
       audio.play('dm63', tank.root.position, 0.65, true);
       showMsg(t('msgAmbushApPrimed'), '#ffd27a');
+    } else if (
+      res.primed &&
+      (res.type === 'coalition_barrage' || res.type === 'archer_mrsi' || res.type === 'paladin_excalibur')
+    ) {
+      audio.play('dm63', tank.root.position, 0.7, true);
+      const msgKey =
+        res.type === 'coalition_barrage'
+          ? 'msgCoalitionBarragePrimed'
+          : res.type === 'archer_mrsi'
+            ? 'msgArcherMrsiPrimed'
+            : 'msgPaladinExcaliburPrimed';
+      showMsg(t(msgKey), '#ffd27a');
     } else if (res.primed) {
       audio.play('dm63', tank.root.position, 0.65, true);
       showMsg(t('msgDm63Primed'), '#ffd27a');
@@ -1838,6 +1916,122 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     kstamTickAcc = 0;
   }
 
+  const _artyProbeOrig = new THREE.Vector3();
+  const _artyDownDir = new THREE.Vector3(0, -1, 0);
+  function sampleGroundSurfaceY(wx: number, wz: number): number {
+    const gy = world.heightAt(wx, wz);
+    _artyProbeOrig.set(wx, gy + 110, wz);
+    const hit = world.raycast(_artyProbeOrig, _artyDownDir, 125);
+    return hit ? Math.max(gy, hit.point.y) : gy;
+  }
+
+  function initArtilleryTarget() {
+    const [minH, maxH] = tank.spec.artilleryHeightRange ?? [34, 145];
+    artyAlt = clamp(artyAlt || (minH + maxH) * 0.5, minH, maxH);
+    artyViewYaw = cam.yaw;
+    const dist0 = clamp(aim.range ?? 190, 35, Math.max(80, tank.stats.maxRange * 0.85));
+    const tx = tank.root.position.x + Math.sin(artyViewYaw) * dist0;
+    const tz = tank.root.position.z + Math.cos(artyViewYaw) * dist0;
+    const lim = Math.max(60, world.limit - 10);
+    artyTarget.x = clamp(tx, -lim, lim);
+    artyTarget.z = clamp(tz, -lim, lim);
+    artyTarget.y = sampleGroundSurfaceY(artyTarget.x, artyTarget.z);
+  }
+
+  function panArtilleryCursor(dxScreen: number, dyScreen: number) {
+    const scale = artyAlt * 0.0021 * settings.sens;
+    const rightX = -Math.cos(artyViewYaw);
+    const rightZ = Math.sin(artyViewYaw);
+    const fwdX = Math.sin(artyViewYaw);
+    const fwdZ = Math.cos(artyViewYaw);
+    const nx = artyTarget.x + rightX * dxScreen * scale - fwdX * dyScreen * scale;
+    const nz = artyTarget.z + rightZ * dxScreen * scale - fwdZ * dyScreen * scale;
+    const lim = Math.max(60, world.limit - 10);
+    let cx = clamp(nx, -lim, lim);
+    let cz = clamp(nz, -lim, lim);
+    const relX = cx - tank.root.position.x;
+    const relZ = cz - tank.root.position.z;
+    const dist = Math.hypot(relX, relZ);
+    const maxR = Math.max(60, tank.stats.maxRange - 6);
+    if (dist > maxR && dist > 1e-4) {
+      cx = tank.root.position.x + (relX / dist) * maxR;
+      cz = tank.root.position.z + (relZ / dist) * maxR;
+    }
+    artyTarget.x = cx;
+    artyTarget.z = cz;
+    artyTarget.y = sampleGroundSurfaceY(cx, cz);
+  }
+
+  const _artyShotPos = new THREE.Vector3();
+  const _artyShotDir = new THREE.Vector3();
+  function fireSolvedArtilleryRound(
+    ownerTank: Tank,
+    targetPos: THREE.Vector3,
+    flightTime: number,
+    spreadRad: number,
+    shotSpec: {
+      speed: number;
+      caliber: number;
+      penetrationMm: number;
+      maxRange: number;
+      type: string;
+      gunDamage?: number;
+      isHe?: boolean;
+      splashDamage?: number;
+      splashRadius?: number;
+      pinpoint?: boolean;
+    },
+    suppressMissVoice = true,
+  ) {
+    ownerTank.muzzleWorld(_artyShotPos);
+    let tx = targetPos.x;
+    let tz = targetPos.z;
+    if (spreadRad > 0.05 && !shotSpec.pinpoint) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = Math.sqrt(Math.random()) * spreadRad;
+      tx += Math.cos(ang) * rad;
+      tz += Math.sin(ang) * rad;
+    }
+    const ty = sampleGroundSurfaceY(tx, tz);
+    const sol = solveArtilleryVelocity(
+      _artyShotPos.x,
+      _artyShotPos.y,
+      _artyShotPos.z,
+      tx,
+      ty,
+      tz,
+      flightTime,
+      G,
+      DRAG_K,
+    );
+    _artyShotDir.set(sol.vx, sol.vy, sol.vz).normalize();
+    const fired = {
+      pos: _artyShotPos.clone(),
+      dir: _artyShotDir.clone(),
+      speed: sol.speed,
+      caliber: shotSpec.caliber,
+      penetrationMm: shotSpec.penetrationMm,
+      maxRange: Math.max(shotSpec.maxRange * 1.65, 2200),
+      type: shotSpec.type,
+      gunDamage: shotSpec.gunDamage,
+      isHe: shotSpec.isHe ?? false,
+      splashDamage: shotSpec.splashDamage ?? 0,
+      splashRadius: shotSpec.splashRadius ?? 0,
+      maxFlightTime: 24,
+      customGravity: G,
+      pinpoint: shotSpec.pinpoint,
+    };
+    ballistics.fire({
+      ...fired,
+      owner: ownerTank,
+      suppressMissVoice,
+      visualOnly: netActive && !netIsHost,
+    });
+    if (netActive && ownerTank === tank) {
+      netHooks.onLocalShot?.(readShotNetData(fired), false);
+    }
+  }
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (ui.rebinding) return;
     if (
@@ -1922,6 +2116,10 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   };
   const onMouseMove = (e: MouseEvent) => {
     if (settings.controlMode === 'touch' || !locked || state !== 'play' || cutsceneActive) return;
+    if (isArtilleryMode()) {
+      panArtilleryCursor(e.movementX, e.movementY);
+      return;
+    }
     const s = 0.0022 * clamp(fovCur / 60, 0.06, 1) * settings.sens * (mode === 'third' || spectating ? 1 : settings.sensSniper);
     cam.yaw -= e.movementX * s;
     cam.pitch -= e.movementY * s * (settings.invertY ? -1 : 1);
@@ -1951,6 +2149,10 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       kstamLockTarget = null;
       kstamLockedAnnounced = false;
       kstamTickAcc = 0;
+      return;
+    }
+    if (e.button === 2 && tank.alive && mode !== 'binoc' && !scoreboardOpen && tank.spec.artillerySight) {
+      setMode(mode === 'sniper' ? 'third' : 'sniper');
       return;
     }
     if (e.button !== 0) return;
@@ -2005,6 +2207,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
     if (state !== 'play' || consoleOpen) return;
     const dir = Math.sign(e.deltaY);
+    if (isArtilleryMode()) {
+      const [minH, maxH] = tank.spec.artilleryHeightRange ?? [34, 145];
+      artyAlt = clamp(artyAlt * (dir > 0 ? 1.12 : 0.89), minH, maxH);
+      return;
+    }
     if (mode === 'third') camDist = clamp(camDist * (dir > 0 ? 1.1 : 0.9), 7, 32);
     else {
       const n = (mode === 'sniper' ? SNIPER_FOV : BINOC_FOV).length;
@@ -2029,6 +2236,10 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     isTouchGameplayActive: () => state === 'play' && settings.controlMode === 'touch' && !consoleOpen && !matchEnded,
     onLookDelta: (dx, dy) => {
       if (scoreboardOpen) return;
+      if (isArtilleryMode()) {
+        panArtilleryCursor(dx * 1.4, dy * 1.4);
+        return;
+      }
       const s = 0.0042 * clamp(fovCur / 60, 0.06, 1) * settings.touchSens * (mode === 'third' || spectating ? 1 : settings.sensSniper);
       cam.yaw -= dx * s;
       cam.pitch -= dy * s * (settings.invertY ? -1 : 1);
@@ -2050,6 +2261,12 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     },
     onCycleZoom: () => {
       if (spectating || scoreboardOpen || mode === 'third') return;
+      if (isArtilleryMode()) {
+        const [minH, maxH] = tank.spec.artilleryHeightRange ?? [34, 145];
+        const midH = Math.round((minH + maxH) * 0.5);
+        artyAlt = Math.abs(artyAlt - minH) < 8 ? midH : Math.abs(artyAlt - midH) < 12 ? maxH : minH;
+        return;
+      }
       const n = (mode === 'sniper' ? SNIPER_FOV : BINOC_FOV).length;
       zoomIdx = (zoomIdx + 1) % n;
     },
@@ -2111,6 +2328,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     mode = m;
     zoomIdx = 0;
     binocFrozen = m === 'binoc';
+    if (m === 'sniper' && tank.spec.artillerySight) {
+      initArtilleryTarget();
+    } else {
+      artyAimGroup.visible = false;
+    }
   }
   function snapTurretToView() {
     binocFrozen = false;
@@ -2143,6 +2365,40 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   }
 
   function computeAim(force: boolean) {
+    if (isArtilleryMode()) {
+      aim.point.copy(artyTarget);
+      tank.gunPivotWorld(_g);
+      _t.subVectors(artyTarget, _g);
+      const horiz = Math.hypot(_t.x, _t.z);
+      const dist = _t.length();
+      aim.range = dist;
+      const flightT = clamp(dist / 72 + 2.4, 2.5, 9.2);
+      artyLastFlightT = flightT;
+      const isPinpoint = Boolean(
+        tank.abilityState?.primed && tank.spec.ability?.type === 'paladin_excalibur',
+      );
+      artyLastSpread = isPinpoint
+        ? 1.2
+        : Math.max(2.5, (tank.spec.artillerySpread ?? 14) * clamp(dist / 500, 0.35, 1.45));
+      if (horiz > 3) {
+        aim.yaw = Math.atan2(_t.x, _t.z);
+        const sol = solveArtilleryVelocity(
+          _g.x,
+          _g.y,
+          _g.z,
+          artyTarget.x,
+          artyTarget.y,
+          artyTarget.z,
+          flightT,
+          G,
+          DRAG_K,
+        );
+        aim.elev = Math.atan2(sol.vy, Math.max(1, Math.hypot(sol.vx, sol.vz)));
+      }
+      mgAim.yaw = aim.yaw;
+      mgAim.elev = 0;
+      return;
+    }
     if (binocFrozen && !force) return;
     const hit = world.raycast(camOrigin, _dir, 2500);
     const p = aim.point;
@@ -2172,12 +2428,50 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
 
   function updateCamera(dt: number) {
     const activeCamMode = spectating ? 'third' : mode;
-    const fovTarget = activeCamMode === 'third' ? settings.fov : (activeCamMode === 'sniper' ? SNIPER_FOV : BINOC_FOV)[zoomIdx];
+    const artyActive = activeCamMode === 'sniper' && Boolean(tank.spec.artillerySight);
+    const fovTarget =
+      activeCamMode === 'third'
+        ? settings.fov
+        : artyActive
+          ? 58
+          : (activeCamMode === 'sniper' ? SNIPER_FOV : BINOC_FOV)[zoomIdx];
     fovCur += (fovTarget - fovCur) * Math.min(1, dt * 10);
     if (Math.abs(camera.fov - fovCur) > 1e-3) {
       camera.fov = fovCur;
       camera.updateProjectionMatrix();
     }
+
+    if (artyActive) {
+      artyTarget.y = sampleGroundSurfaceY(artyTarget.x, artyTarget.z);
+      camOrigin.set(
+        artyTarget.x - Math.sin(artyViewYaw) * artyAlt * 0.24,
+        artyTarget.y + artyAlt,
+        artyTarget.z - Math.cos(artyViewYaw) * artyAlt * 0.24,
+      );
+      tank.root.visible = true;
+      computeAim(false);
+      artyAimGroup.visible = true;
+      artyAimGroup.position.set(artyTarget.x, artyTarget.y + 0.38, artyTarget.z);
+      artySpreadRing.scale.setScalar(artyLastSpread);
+      const splashRad =
+        tank.abilityState?.primed && tank.spec.ability?.type === 'paladin_excalibur'
+          ? (tank.spec.ability.splashRadius ?? 5)
+          : tank.abilityState?.primed && tank.spec.ability?.type === 'archer_mrsi'
+            ? (tank.spec.ability.splashRadius ?? 10)
+            : (tank.spec.splashRadius ?? 6);
+      artySplashRing.visible = splashRad > 0.5;
+      if (artySplashRing.visible) artySplashRing.scale.setScalar(splashRad);
+      camera.position.copy(camOrigin);
+      if (shake > 0.001) {
+        camera.position.add(_t.set(Math.random() - 0.5, 0, Math.random() - 0.5).multiplyScalar(shake * 0.6));
+      }
+      camera.up.set(0, 1, 0);
+      camera.lookAt(artyTarget.x, artyTarget.y, artyTarget.z);
+      kick *= Math.exp(-6 * dt);
+      shake *= Math.exp(-8 * dt);
+      return;
+    }
+    artyAimGroup.visible = false;
 
     const lo = activeCamMode === 'third' ? -0.95 : -0.58;
     const hi = activeCamMode === 'third' ? 1.35 : activeCamMode === 'sniper' ? 0.65 : 1.35;
@@ -2303,9 +2597,78 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   function drawScope() {
     const W = innerWidth;
     const H = innerHeight;
+    const g = sctx;
     const scopeBroken = tank.gunDownT > 0;
     const scopeFracPct = Math.round(tank.reloadFraction * 100);
     const rLabel = scopeBroken ? Math.ceil(tank.gunDownT) + t('hudSecShort') : tank.ready ? t('hudGunReady') : tank.reloadTimer.toFixed(1);
+    if (isArtilleryMode()) {
+      const distRound = Math.round(aim.range ?? 0);
+      const altRound = Math.round(artyAlt);
+      const flightRound = artyLastFlightT.toFixed(1);
+      const needAlign = tank.spec.turretless && Math.abs(wrapPi(aim.yaw - tank.turretWorldYaw)) > 0.24 ? 1 : 0;
+      const key = `ARTY|${W}x${H}|${altRound}|${distRound}|${flightRound}|${scopeBroken ? 1 : 0}|${scopeFracPct}|${rLabel}|${needAlign}`;
+      if (key === scopeState.key) return;
+      scopeState.key = key;
+      g.clearRect(0, 0, W, H);
+      const cx = W / 2;
+      const cy = H / 2;
+      const br = Math.min(W, H) * 0.28;
+      g.strokeStyle = 'rgba(255, 210, 122, 0.72)';
+      g.lineWidth = 2;
+      const arm = 22;
+      const corners: Array<[number, number, number, number]> = [
+        [cx - br, cy - br, 1, 1],
+        [cx + br, cy - br, -1, 1],
+        [cx - br, cy + br, 1, -1],
+        [cx + br, cy + br, -1, -1],
+      ];
+      for (const [x0, y0, sx, sy] of corners) {
+        g.beginPath();
+        g.moveTo(x0, y0 + sy * arm);
+        g.lineTo(x0, y0);
+        g.lineTo(x0 + sx * arm, y0);
+        g.stroke();
+      }
+      g.fillStyle = 'rgba(12, 16, 14, 0.78)';
+      g.fillRect(18, 86, 252, needAlign ? 102 : 82);
+      g.strokeStyle = 'rgba(255, 210, 122, 0.45)';
+      g.lineWidth = 1;
+      g.strokeRect(18, 86, 252, needAlign ? 102 : 82);
+      g.font = 'bold 12px Consolas, monospace';
+      g.fillStyle = '#ffd27a';
+      g.textAlign = 'left';
+      g.textBaseline = 'top';
+      g.fillText(t('hudArtilleryMode').toUpperCase(), 28, 95);
+      g.font = '12px Consolas, monospace';
+      g.fillStyle = '#e5ece8';
+      g.fillText(`${t('hudArtyDist')} ${distRound} ${t('hudMetersUnit')} · ${t('hudArtyFlight')} ${flightRound}${t('hudSecShort')}`, 28, 117);
+      g.fillText(`${t('hudArtyAlt')} ${altRound} ${t('hudMetersUnit')} · ${t('hudArtyWheelHint')}`, 28, 137);
+      if (needAlign) {
+        g.fillStyle = '#ff9c42';
+        g.fillText(t('hudArtyTurnHull'), 28, 158);
+      }
+
+      const rx = cx;
+      const ry = H - 72;
+      const rr = 19;
+      const frac = tank.reloadFraction;
+      g.lineWidth = 4;
+      g.strokeStyle = 'rgba(255,255,255,0.22)';
+      g.beginPath();
+      g.arc(rx, ry, rr, 0, Math.PI * 2);
+      g.stroke();
+      g.strokeStyle = scopeBroken ? '#ff4a3a' : tank.ready ? '#8fe36a' : '#ffb43c';
+      g.beginPath();
+      g.arc(rx, ry, rr, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (scopeBroken ? 1 : frac));
+      g.stroke();
+      g.fillStyle = '#fff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.font = 'bold 12px Consolas, monospace';
+      g.fillText(rLabel, rx, ry);
+      return;
+    }
+
     const fovRound = Math.round(fovCur * 20);
     const key = `${W}x${H}|${mode}|${fovRound}|${scopeBroken ? 1 : 0}|${scopeFracPct}|${rLabel}`;
     if (key === scopeState.key) return;
@@ -2313,7 +2676,6 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     const cx = W / 2;
     const cy = H / 2;
     const R = Math.min(W, H) * 0.47;
-    const g = sctx;
     g.clearRect(0, 0, W, H);
     g.fillStyle = '#000';
     g.beginPath();
@@ -2663,7 +3025,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       el.range.textContent = rangeTxt;
     }
 
-    const zoomTxt = 'x' + (mode === 'third' ? 1 : 60 / fovCur).toFixed(1);
+    const zoomTxt = isArtilleryMode()
+      ? Math.round(artyAlt) + t('hudMetersUnit')
+      : 'x' + (mode === 'third' ? 1 : 60 / fovCur).toFixed(1);
     if (zoomTxt !== hudCache.zoom) {
       hudCache.zoom = zoomTxt;
       el.zoom.textContent = zoomTxt;
@@ -2684,11 +3048,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     const modeTxt =
       mode === 'third'
         ? t('hudThirdPerson')
-        : mode === 'sniper'
-          ? t('hudSniper')
-          : binocFrozen
-            ? t('hudBinocAim')
-            : t('hudBinoc');
+        : isArtilleryMode()
+          ? t('hudArtilleryMode')
+          : mode === 'sniper'
+            ? t('hudSniper')
+            : binocFrozen
+              ? t('hudBinocAim')
+              : t('hudBinoc');
     if (modeTxt !== hudCache.mode) {
       hudCache.mode = modeTxt;
       el.mode.textContent = modeTxt;
@@ -2820,7 +3186,12 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         abMode = 'active';
         abStateShort = t('hudAbilityTrophyReflectActive', { t: abSt.activeRemaining.toFixed(1) });
       } else if (
-        (abSpec.type === 'dm63_apfsds' || abSpec.type === 'kstam_missile' || abSpec.type === 'ambush_ap') &&
+        (abSpec.type === 'dm63_apfsds' ||
+          abSpec.type === 'kstam_missile' ||
+          abSpec.type === 'ambush_ap' ||
+          abSpec.type === 'coalition_barrage' ||
+          abSpec.type === 'archer_mrsi' ||
+          abSpec.type === 'paladin_excalibur') &&
         abSt.primed
       ) {
         abMode = 'primed';
@@ -2845,7 +3216,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
                   ? t('hudAbilityTrophyReflect', { key: abKeyStr })
                   : abSpec.type === 'ambush_ap'
                     ? t('hudAbilityAmbushAp', { key: abKeyStr })
-                    : t('hudAbilityDm63', { key: abKeyStr });
+                    : abSpec.type === 'coalition_barrage'
+                      ? t('hudAbilityCoalitionBarrage', { key: abKeyStr })
+                      : abSpec.type === 'archer_mrsi'
+                        ? t('hudAbilityArcherMrsi', { key: abKeyStr })
+                        : abSpec.type === 'paladin_excalibur'
+                          ? t('hudAbilityPaladinExcalibur', { key: abKeyStr })
+                          : t('hudAbilityDm63', { key: abKeyStr });
       if (abLbl !== hudCache.abilityLbl) {
         hudCache.abilityLbl = abLbl;
         el.abilityBadgeLbl.textContent = abLbl;
@@ -3052,7 +3429,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
                     ? t('tBtnAbilityTrophyReflect', { state: abStateShort })
                     : abSpec.type === 'ambush_ap'
                       ? t('tBtnAbilityAmbushAp', { state: abStateShort })
-                      : t('tBtnAbilityDm63', { state: abStateShort });
+                      : abSpec.type === 'coalition_barrage'
+                        ? t('tBtnAbilityCoalitionBarrage', { state: abStateShort })
+                        : abSpec.type === 'archer_mrsi'
+                          ? t('tBtnAbilityArcherMrsi', { state: abStateShort })
+                          : abSpec.type === 'paladin_excalibur'
+                            ? t('tBtnAbilityPaladinExcalibur', { state: abStateShort })
+                            : t('tBtnAbilityDm63', { state: abStateShort });
         if (tAbTxt !== hudCache.tAbilityTxt) {
           hudCache.tAbilityTxt = tAbTxt;
           el.tBtnAbility.textContent = tAbTxt;
@@ -3098,7 +3481,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       }
     }
 
-    if (spectating) {
+    if (spectating || isArtilleryMode()) {
       if (hudCache.gunDisplay !== 'none') {
         hudCache.gunDisplay = 'none';
         el.gun.style.display = 'none';
@@ -4522,6 +4905,18 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
 
     pruneSmokeClouds(smokeClouds, simTime);
+    for (let i = pendingArtilleryBursts.length - 1; i >= 0; i--) {
+      const b = pendingArtilleryBursts[i];
+      if (!b.owner.alive) {
+        pendingArtilleryBursts.splice(i, 1);
+        continue;
+      }
+      if (simTime >= b.fireAt) {
+        b.owner.recoil = 0.85;
+        fireSolvedArtilleryRound(b.owner, b.targetPos, b.flightTime, b.spreadRad, b.shot, true);
+        pendingArtilleryBursts.splice(i, 1);
+      }
+    }
     if (smokeClouds.length > 0) {
       smokeEmitAcc += dt;
       if (smokeEmitAcc >= 0.085) {
@@ -4985,22 +5380,80 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (!isPausedOnline && !spectating && firingPrimary && (locked || touchActive) && mode !== 'binoc' && !consoleOpen && !scoreboardOpen) {
       const shot = tank.fire();
       if (shot) {
-        const isSkyShot = shot.dir.y > 0.08 && isShotIntoSky(shot.dir.y, aim.range, !!world.raycast(shot.pos, shot.dir, 650));
         recordPlayerShot();
         matchShots++;
-        ballistics.fire({ ...shot, owner: tank, suppressMissVoice: isSkyShot, visualOnly: netActive && !netIsHost });
-        if (netActive) netHooks.onLocalShot?.(readShotNetData(shot), false);
-        if (shot.type === 'DM63') {
-          showMsg(t('msgDm63Fired'), '#78f0ff');
-        } else if (shot.type === 'AMBUSH_AP') {
-          showMsg(t('msgAmbushApFired'), '#ffd27a');
-        }
-        kick += mode === 'third' ? 0.018 : 0.0035;
-        shake = mode === 'third' ? 0.18 : 0;
-        if (isSkyShot) {
-          showMsg(t('skyEaster'), '#ffd27a');
-          lastSkyMsgTime = simTime;
-          audio.playVoice('skyEaster');
+        const isArtyBurst = shot.type === 'COALITION_BARRAGE' || shot.type === 'ARCHER_MRSI';
+        const useSolvedArc = isArtilleryMode() || isArtyBurst || shot.type === 'PALADIN_EXCALIBUR';
+        if (useSolvedArc) {
+          const targetPt = (isArtilleryMode() ? artyTarget : aim.point).clone();
+          if (isArtilleryMode() && tank.spec.turretless && Math.abs(wrapPi(aim.yaw - tank.turretWorldYaw)) > 0.28) {
+            const dHoriz = Math.hypot(targetPt.x - shot.pos.x, targetPt.z - shot.pos.z);
+            targetPt.x = shot.pos.x + Math.sin(tank.turretWorldYaw) * dHoriz;
+            targetPt.z = shot.pos.z + Math.cos(tank.turretWorldYaw) * dHoriz;
+            targetPt.y = sampleGroundSurfaceY(targetPt.x, targetPt.z);
+          }
+          const dist = Math.hypot(targetPt.x - shot.pos.x, targetPt.z - shot.pos.z);
+          const baseFlight = clamp(dist / 72 + 2.4, 2.5, 9.2);
+          const spreadRad = shot.pinpoint
+            ? 0
+            : (tank.spec.artillerySpread ?? 12) * clamp(dist / 500, 0.35, 1.45);
+          if (shot.type === 'ARCHER_MRSI') {
+            const count = shot.burstCount ?? 4;
+            const interval = shot.burstInterval ?? 0.5;
+            const totalOffset = (count - 1) * interval;
+            fireSolvedArtilleryRound(tank, targetPt, baseFlight + totalOffset, spreadRad, shot, true);
+            for (let k = 1; k < count; k++) {
+              pendingArtilleryBursts.push({
+                fireAt: simTime + k * interval,
+                owner: tank,
+                targetPos: targetPt.clone(),
+                flightTime: baseFlight + (count - 1 - k) * interval,
+                spreadRad,
+                shot,
+              });
+            }
+            showMsg(t('msgArcherMrsiFired'), '#78f0ff');
+          } else if (shot.type === 'COALITION_BARRAGE') {
+            const count = shot.burstCount ?? 3;
+            const interval = shot.burstInterval ?? 0.8;
+            fireSolvedArtilleryRound(tank, targetPt, baseFlight, spreadRad * 1.15, shot, true);
+            for (let k = 1; k < count; k++) {
+              pendingArtilleryBursts.push({
+                fireAt: simTime + k * interval,
+                owner: tank,
+                targetPos: targetPt.clone(),
+                flightTime: baseFlight,
+                spreadRad: spreadRad * 1.15,
+                shot,
+              });
+            }
+            showMsg(t('msgCoalitionBarrageFired'), '#ffd27a');
+          } else {
+            fireSolvedArtilleryRound(tank, targetPt, baseFlight, spreadRad, shot, true);
+            if (shot.type === 'PALADIN_EXCALIBUR') {
+              showMsg(t('msgPaladinExcaliburFired'), '#66f4d4');
+            }
+          }
+          kick += mode === 'third' ? 0.018 : 0.004;
+          shake = mode === 'third' ? 0.18 : 0.08;
+        } else {
+          const isSkyShot = shot.dir.y > 0.08 && isShotIntoSky(shot.dir.y, aim.range, !!world.raycast(shot.pos, shot.dir, 650));
+          ballistics.fire({ ...shot, owner: tank, suppressMissVoice: isSkyShot, visualOnly: netActive && !netIsHost });
+          if (netActive) netHooks.onLocalShot?.(readShotNetData(shot), false);
+          if (shot.type === 'DM63') {
+            showMsg(t('msgDm63Fired'), '#78f0ff');
+          } else if (shot.type === 'AMBUSH_AP') {
+            showMsg(t('msgAmbushApFired'), '#ffd27a');
+          } else if (shot.type === 'PALADIN_EXCALIBUR') {
+            showMsg(t('msgPaladinExcaliburFired'), '#66f4d4');
+          }
+          kick += mode === 'third' ? 0.018 : 0.0035;
+          shake = mode === 'third' ? 0.18 : 0;
+          if (isSkyShot) {
+            showMsg(t('skyEaster'), '#ffd27a');
+            lastSkyMsgTime = simTime;
+            audio.playVoice('skyEaster');
+          }
         }
       }
     }
@@ -5905,6 +6358,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     audio.engineSilence();
     audio.music('off');
     clearGalixGrenades();
+    pendingArtilleryBursts.length = 0;
+    scene.remove(artyAimGroup);
+    artySpreadGeo.dispose();
+    artySpreadMat.dispose();
+    artySplashGeo.dispose();
+    artySplashMat.dispose();
+    artyCenterGeo.dispose();
     galixCanisterGeo.dispose();
     galixCanisterMat.dispose();
     if (boss) boss.dispose();

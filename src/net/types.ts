@@ -170,6 +170,10 @@ export interface ShotNetData {
   targetZ?: number;
   splashRadius?: number;
   splashDamage?: number;
+  isHe?: boolean;
+  maxFlightTime?: number;
+  customGravity?: number;
+  pinpoint?: boolean;
 }
 
 export interface RaidPlaneNetState {

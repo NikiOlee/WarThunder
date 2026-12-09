@@ -69,7 +69,7 @@ import {
   type MuteDurationId,
 } from '../firebase/roles';
 import { t } from '../game/i18n';
-import { getAllTanks } from '../game/tanks';
+import { getVehiclesByCategory } from '../game/tanks';
 import { formatRoleBadge, formatRoleLabel, roleTagStyle } from './roleFormat';
 
 export interface ModerationCenterOverlayProps {
@@ -248,7 +248,8 @@ export function ModerationCenterOverlay({
   const [roleNew, setRoleNew] = useState<AccountRole>('jr_helper');
   const [roleReason, setRoleReason] = useState('');
 
-  const allTanks = useMemo(() => getAllTanks(), []);
+  const tankCategoryVehicles = useMemo(() => getVehiclesByCategory('tank'), []);
+  const artyCategoryVehicles = useMemo(() => getVehiclesByCategory('artillery'), []);
   const rank = getRoleRank(profile.role);
 
   useEffect(() => {
@@ -1096,9 +1097,16 @@ export function ModerationCenterOverlay({
                   <label className="auth-field">
                     <span>{t('authCmdGrantTank')}</span>
                     <select value={trTankId} onChange={(e) => setTrTankId(e.target.value)} disabled={busy}>
-                      {allTanks.map((tank) => (
-                        <option key={tank.id} value={tank.id}>{tank.name}</option>
-                      ))}
+                      <optgroup label={t('hangarTabTanks')}>
+                        {tankCategoryVehicles.map((tank) => (
+                          <option key={tank.id} value={tank.id}>{tank.name}</option>
+                        ))}
+                      </optgroup>
+                      <optgroup label={t('hangarTabArtillery')}>
+                        {artyCategoryVehicles.map((tank) => (
+                          <option key={tank.id} value={tank.id}>{tank.name}</option>
+                        ))}
+                      </optgroup>
                     </select>
                   </label>
                   <label className="auth-field">
@@ -1438,11 +1446,21 @@ export function ModerationCenterOverlay({
                   <label className="auth-field">
                     <span>{t('authCmdGrantTank')}</span>
                     <select value={cmdTankId} onChange={(e) => setCmdTankId(e.target.value)} disabled={busy}>
-                      {allTanks.map((tank) => (
-                        <option key={tank.id} value={tank.id}>
-                          {tank.name} ({tank.id})
-                        </option>
-                      ))}
+                      <option value="__all_artillery__">{t('authCmdOptAllArtillery')}</option>
+                      <optgroup label={t('hangarTabTanks')}>
+                        {tankCategoryVehicles.map((tank) => (
+                          <option key={tank.id} value={tank.id}>
+                            {tank.name} ({tank.id})
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label={t('hangarTabArtillery')}>
+                        {artyCategoryVehicles.map((tank) => (
+                          <option key={tank.id} value={tank.id}>
+                            {tank.name} ({tank.id})
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                   </label>
                 )}

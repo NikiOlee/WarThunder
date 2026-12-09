@@ -69,6 +69,7 @@ import {
 import {
   clearPrivateSelectedTank,
   getTankSpec,
+  getVehiclesByCategory,
   hydrateSelectedTankFromAccount,
   setSelectedTankPersistence,
   TANK_CATALOG,
@@ -617,6 +618,18 @@ async function createProfileDocsAtomically(user: User, nickname: string): Promis
   }
 }
 
+async function ensureVerifiedJwtClaim(user: User, force = false): Promise<void> {
+  if (!user.emailVerified) return;
+  if (force) {
+    await user.getIdToken(true);
+    return;
+  }
+  const tokenRes = await user.getIdTokenResult();
+  if (!tokenRes.claims.email_verified) {
+    await user.getIdToken(true);
+  }
+}
+
 async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<void> {
   detachProfileListener();
   const userPath = `users/${user.uid}`;
@@ -643,36 +656,59 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
   let profile = normalizeProfileData(user.uid, rawData);
 
   // Sync Firebase Auth email verification status and heal any legacy schema drift
+  if (user.emailVerified) {
+    await ensureVerifiedJwtClaim(user);
+  }
+
   if (user.emailVerified && !profile.emailVerified) {
-    await user.getIdToken(true);
     const repairPatch = buildSchemaRepairPatch(rawData, user);
+    const payload = {
+      ...repairPatch,
+      emailVerified: true,
+      updatedAt: serverTimestamp(),
+    };
     try {
-      await updateDoc(userRef, {
-        ...repairPatch,
-        emailVerified: true,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(userRef, payload);
       profile = { ...profile, emailVerified: true };
     } catch (err) {
       if (isPermissionError(err)) {
-        handleFirestoreError(err, OperationType.UPDATE, userPath);
+        await ensureVerifiedJwtClaim(user, true);
+        try {
+          await updateDoc(userRef, payload);
+          profile = { ...profile, emailVerified: true };
+        } catch (retryErr) {
+          if (isPermissionError(retryErr)) {
+            handleFirestoreError(retryErr, OperationType.UPDATE, userPath);
+          }
+          throw retryErr;
+        }
+      } else {
+        throw err;
       }
-      throw err;
     }
   } else if (user.emailVerified && profile.emailVerified && !profile.banned) {
     const repairPatch = buildSchemaRepairPatch(rawData, user);
     if (Object.keys(repairPatch).length > 0) {
-      await user.getIdToken(true);
+      const payload = {
+        ...repairPatch,
+        updatedAt: serverTimestamp(),
+      };
       try {
-        await updateDoc(userRef, {
-          ...repairPatch,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(userRef, payload);
       } catch (err) {
         if (isPermissionError(err)) {
-          handleFirestoreError(err, OperationType.UPDATE, userPath);
+          await ensureVerifiedJwtClaim(user, true);
+          try {
+            await updateDoc(userRef, payload);
+          } catch (retryErr) {
+            if (isPermissionError(retryErr)) {
+              handleFirestoreError(retryErr, OperationType.UPDATE, userPath);
+            }
+            throw retryErr;
+          }
+        } else {
+          throw err;
         }
-        throw err;
       }
     }
   }
@@ -764,12 +800,22 @@ export function initAccountStore(): void {
         return;
       }
       const path = `users/${uid}`;
-      void updateDoc(doc(db, 'users', uid), {
+      const userRef = doc(db, 'users', uid);
+      const settingsPayload = {
         settings: getSerializableSettings(),
         updatedAt: serverTimestamp(),
-      }).catch((err) => {
-        if (isPermissionError(err)) {
-          handleFirestoreError(err, OperationType.UPDATE, path);
+      };
+      void updateDoc(userRef, settingsPayload).catch(async (err) => {
+        if (!isPermissionError(err)) return;
+        const activeUser = currentUser;
+        if (!activeUser || activeUser.uid !== uid) return;
+        try {
+          await ensureVerifiedJwtClaim(activeUser, true);
+          await updateDoc(userRef, settingsPayload);
+        } catch (retryErr) {
+          if (isPermissionError(retryErr)) {
+            handleFirestoreError(retryErr, OperationType.UPDATE, path);
+          }
         }
       });
     }, 900);
@@ -1037,11 +1083,30 @@ export async function saveSelectedTankToCloud(tankId: string): Promise<void> {
   }
 
   const path = `users/${currentUser.uid}`;
+  const userRef = doc(db, 'users', currentUser.uid);
   try {
-    await updateDoc(doc(db, 'users', currentUser.uid), updates);
+    await ensureVerifiedJwtClaim(currentUser);
+    await updateDoc(userRef, updates);
   } catch (err) {
     if (isPermissionError(err)) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      try {
+        await ensureVerifiedJwtClaim(currentUser, true);
+        const snap = await getDoc(userRef);
+        const repairPatch = snap.exists()
+          ? buildSchemaRepairPatch(snap.data() as Record<string, unknown>, currentUser)
+          : {};
+        if (!currentUser.emailVerified) {
+          delete repairPatch.emailVerified;
+        }
+        await updateDoc(userRef, {
+          ...repairPatch,
+          ...updates,
+        });
+      } catch (retryErr) {
+        if (isPermissionError(retryErr)) {
+          handleFirestoreError(retryErr, OperationType.UPDATE, path);
+        }
+      }
     }
   }
 }
@@ -1088,28 +1153,37 @@ export async function purchaseTankViaServer(tankId: string): Promise<{
     throw new Error(t('storeErrNoSilver'));
   }
 
+  await ensureVerifiedJwtClaim(currentUser);
   const repairPatch = buildSchemaRepairPatch(rawData, currentUser);
-  if (repairPatch.emailVerified === true) {
-    await currentUser.getIdToken(true);
-  } else {
+  if (!currentUser.emailVerified) {
     delete repairPatch.emailVerified;
   }
   const nextMoney = Math.max(0, Math.floor(fresh.money - spec.priceSilver));
   const nextOwned = Array.from(new Set([...fresh.ownedTanks, tankId])).slice(0, 30);
+  const updatePayload = {
+    ...repairPatch,
+    money: nextMoney,
+    ownedTanks: nextOwned,
+    selectedTankId: tankId,
+    updatedAt: serverTimestamp(),
+  };
 
   try {
-    await updateDoc(userRef, {
-      ...repairPatch,
-      money: nextMoney,
-      ownedTanks: nextOwned,
-      selectedTankId: tankId,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(userRef, updatePayload);
   } catch (err) {
     if (isPermissionError(err)) {
-      handleFirestoreError(err, OperationType.UPDATE, userPath);
+      await ensureVerifiedJwtClaim(currentUser, true);
+      try {
+        await updateDoc(userRef, updatePayload);
+      } catch (retryErr) {
+        if (isPermissionError(retryErr)) {
+          handleFirestoreError(retryErr, OperationType.UPDATE, userPath);
+        }
+        throw new Error(mapFirebaseErrorMessage(retryErr));
+      }
+    } else {
+      throw new Error(mapFirebaseErrorMessage(err));
     }
-    throw new Error(mapFirebaseErrorMessage(err));
   }
 
   hydrateEconomyFromAccount(nextMoney, nextOwned);
@@ -1703,17 +1777,30 @@ export async function runAdminCommand(payload: {
       actionDetails = `lvl=${nextLevel}`;
     } else if (payload.action === 'grant_tank') {
       const tankId = String(payload.tankId || '').trim();
-      if (!(tankId in TANK_CATALOG)) {
-        throw new Error(t('storeErrUnknownTankId'));
-      }
-      if (!nextOwnedTanks.includes(tankId)) {
-        if (nextOwnedTanks.length >= 30) {
-          throw new Error(t('storeErrAdminLimit'));
+      if (tankId === '__all_artillery__') {
+        const artyList = getVehiclesByCategory('artillery');
+        for (const arty of artyList) {
+          if (!nextOwnedTanks.includes(arty.id)) {
+            if (nextOwnedTanks.length >= 30) {
+              throw new Error(t('storeErrAdminLimit'));
+            }
+            nextOwnedTanks.push(arty.id);
+          }
         }
-        nextOwnedTanks.push(tankId);
+        actionDetails = 'all_artillery';
+      } else {
+        if (!(tankId in TANK_CATALOG)) {
+          throw new Error(t('storeErrUnknownTankId'));
+        }
+        if (!nextOwnedTanks.includes(tankId)) {
+          if (nextOwnedTanks.length >= 30) {
+            throw new Error(t('storeErrAdminLimit'));
+          }
+          nextOwnedTanks.push(tankId);
+        }
+        actionDetails = tankId;
       }
       updates.ownedTanks = nextOwnedTanks;
-      actionDetails = tankId;
     } else if (payload.action === 'reset_stats') {
       nextStats = {
         shots: 0,

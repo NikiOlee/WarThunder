@@ -4,6 +4,7 @@ import {
   computeAmpGuidance,
   computeAmpLaunchDirection,
   computeAmpSplashDamage,
+  computeHeSplashDamage,
   computeKstamSplashDamage,
   findNearestEnemyIndex,
   isAfghanitActive,
@@ -397,6 +398,52 @@ const PT_SAU_HULL_BOXES: HitBox[] = [
   { part: 'fuel', min: new THREE.Vector3(-1.68, 0.92, -3.48), max: new THREE.Vector3(-0.92, 1.56, -1.65) },
   { part: 'fuel', min: new THREE.Vector3(-1.28, 0.92, -3.65), max: new THREE.Vector3(1.28, 1.56, -2.85) },
 ];
+const SU14_2_HULL_BOXES: HitBox[] = [
+  // Elongated T-35 heavy hull + side skirts
+  { part: 'hull', min: new THREE.Vector3(-1.54, 0.05, -4.45), max: new THREE.Vector3(1.54, 1.32, 4.42) },
+  // Towering boxy closed "Bronesary" casemate
+  { part: 'hull', min: new THREE.Vector3(-1.48, 1.32, -3.18), max: new THREE.Vector3(1.48, 3.28, 2.15) },
+  { part: 'trackL', min: new THREE.Vector3(1.56, 0.03, -4.48), max: new THREE.Vector3(2.22, 1.12, 4.48) },
+  { part: 'trackR', min: new THREE.Vector3(-2.22, 0.03, -4.48), max: new THREE.Vector3(-1.56, 1.12, 4.48) },
+  { part: 'fuel', min: new THREE.Vector3(-1.28, 0.92, -4.35), max: new THREE.Vector3(1.28, 1.48, -3.4) },
+];
+const MARDER_II_HULL_BOXES: HitBox[] = [
+  // Compact Pz.Kpfw. II lower hull
+  { part: 'hull', min: new THREE.Vector3(-1.18, 0.05, -2.62), max: new THREE.Vector3(1.18, 1.18, 2.65) },
+  // Tall open-top / open-rear sloped casemate shield
+  { part: 'hull', min: new THREE.Vector3(-1.14, 1.18, -1.35), max: new THREE.Vector3(1.14, 2.42, 1.25) },
+  { part: 'trackL', min: new THREE.Vector3(1.2, 0.03, -2.68), max: new THREE.Vector3(1.72, 0.95, 2.68) },
+  { part: 'trackR', min: new THREE.Vector3(-1.72, 0.03, -2.68), max: new THREE.Vector3(-1.2, 0.95, 2.68) },
+  { part: 'fuel', min: new THREE.Vector3(-0.95, 0.85, -2.58), max: new THREE.Vector3(0.95, 1.24, -1.85) },
+];
+const GCT_AUF1_HULL_BOXES: HitBox[] = [
+  { part: 'hull', min: new THREE.Vector3(-1.48, 0.05, -3.45), max: new THREE.Vector3(1.48, 1.56, 3.55) },
+  { part: 'trackL', min: new THREE.Vector3(1.5, 0.03, -3.5), max: new THREE.Vector3(2.14, 1.08, 3.52) },
+  { part: 'trackR', min: new THREE.Vector3(-2.14, 0.03, -3.5), max: new THREE.Vector3(-1.5, 1.08, 3.52) },
+  { part: 'fuel', min: new THREE.Vector3(-1.28, 0.94, -3.42), max: new THREE.Vector3(1.28, 1.54, -2.55) },
+];
+const KOALITSIYA_HULL_BOXES: HitBox[] = [
+  { part: 'hull', min: new THREE.Vector3(-1.54, 0.05, -3.55), max: new THREE.Vector3(1.54, 1.66, 3.74) },
+  { part: 'trackL', min: new THREE.Vector3(1.56, 0.03, -3.62), max: new THREE.Vector3(2.2, 1.1, 3.68) },
+  { part: 'trackR', min: new THREE.Vector3(-2.2, 0.03, -3.62), max: new THREE.Vector3(-1.56, 1.1, 3.68) },
+  { part: 'fuel', min: new THREE.Vector3(-1.32, 0.94, -3.52), max: new THREE.Vector3(1.32, 1.6, -2.65) },
+];
+const ARCHER_HULL_BOXES: HitBox[] = [
+  // Long 6x6 chassis frame
+  { part: 'hull', min: new THREE.Vector3(-1.28, 0.45, -4.65), max: new THREE.Vector3(1.28, 1.52, 4.55) },
+  // Front armored Volvo cab
+  { part: 'hull', min: new THREE.Vector3(-1.42, 1.15, 2.05), max: new THREE.Vector3(1.42, 2.38, 4.52) },
+  // 6x6 large off-road tire columns (left/right mobility zones)
+  { part: 'trackL', min: new THREE.Vector3(1.18, 0.03, -4.45), max: new THREE.Vector3(1.75, 1.48, 4.35) },
+  { part: 'trackR', min: new THREE.Vector3(-1.75, 0.03, -4.45), max: new THREE.Vector3(-1.18, 1.48, 4.35) },
+  { part: 'fuel', min: new THREE.Vector3(-1.05, 0.9, -4.55), max: new THREE.Vector3(1.05, 1.48, -3.75) },
+];
+const PALADIN_HULL_BOXES: HitBox[] = [
+  { part: 'hull', min: new THREE.Vector3(-1.52, 0.05, -3.45), max: new THREE.Vector3(1.52, 1.6, 3.55) },
+  { part: 'trackL', min: new THREE.Vector3(1.54, 0.03, -3.5), max: new THREE.Vector3(2.16, 1.08, 3.52) },
+  { part: 'trackR', min: new THREE.Vector3(-2.16, 0.03, -3.5), max: new THREE.Vector3(-1.54, 1.08, 3.52) },
+  { part: 'fuel', min: new THREE.Vector3(-1.3, 0.92, -3.42), max: new THREE.Vector3(1.3, 1.56, -2.55) },
+];
 // Turret-space hitbox (rotates with turretGroup!)
 const TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.35, 0.0, -1.85), max: new THREE.Vector3(1.35, 1.15, 1.6) };
 const M60_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.42, 0.0, -2.25), max: new THREE.Vector3(1.42, 1.32, 1.85) };
@@ -417,6 +464,12 @@ const T14_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.2, 0.
 const MAUS_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.58, 0.0, -2.72), max: new THREE.Vector3(1.58, 1.44, 1.98) };
 // Casemate gun mantlet embrasure only (fixed casemate hull sits in PT_SAU_HULL_BOXES)
 const PT_SAU_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-0.62, -0.35, -0.42), max: new THREE.Vector3(0.62, 0.42, 0.95) };
+const SU14_2_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-0.78, -0.45, -0.5), max: new THREE.Vector3(0.78, 0.55, 1.15) };
+const MARDER_II_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-0.55, -0.32, -0.42), max: new THREE.Vector3(0.55, 0.44, 0.95) };
+const GCT_AUF1_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.62, 0.0, -3.25), max: new THREE.Vector3(1.62, 1.7, 1.95) };
+const KOALITSIYA_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.62, 0.0, -3.35), max: new THREE.Vector3(1.62, 1.58, 2.02) };
+const ARCHER_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.42, 0.0, -3.25), max: new THREE.Vector3(1.42, 1.82, 2.25) };
+const PALADIN_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.56, 0.0, -3.15), max: new THREE.Vector3(1.56, 1.62, 1.92) };
 
 function getHullBoxesForTank(id: string): HitBox[] {
   switch (id) {
@@ -454,6 +507,18 @@ function getHullBoxesForTank(id: string): HitBox[] {
       return T14_HULL_BOXES;
     case 'pt_sau':
       return PT_SAU_HULL_BOXES;
+    case 'su14_2':
+      return SU14_2_HULL_BOXES;
+    case 'marder_ii':
+      return MARDER_II_HULL_BOXES;
+    case 'gct_auf1':
+      return GCT_AUF1_HULL_BOXES;
+    case 'koalitsiya_sv':
+      return KOALITSIYA_HULL_BOXES;
+    case 'archer':
+      return ARCHER_HULL_BOXES;
+    case 'm109a6_paladin':
+      return PALADIN_HULL_BOXES;
     default:
       return HULL_BOXES;
   }
@@ -495,6 +560,18 @@ function getTurretBoxForTank(id: string): HitBox {
       return T14_TURRET_BOX;
     case 'pt_sau':
       return PT_SAU_TURRET_BOX;
+    case 'su14_2':
+      return SU14_2_TURRET_BOX;
+    case 'marder_ii':
+      return MARDER_II_TURRET_BOX;
+    case 'gct_auf1':
+      return GCT_AUF1_TURRET_BOX;
+    case 'koalitsiya_sv':
+      return KOALITSIYA_TURRET_BOX;
+    case 'archer':
+      return ARCHER_TURRET_BOX;
+    case 'm109a6_paladin':
+      return PALADIN_TURRET_BOX;
     default:
       return TURRET_BOX;
   }
@@ -657,6 +734,11 @@ interface Projectile {
     ignoreArmor?: boolean;
     fixedDamage?: number;
     ignoreAps?: boolean;
+    isHe?: boolean;
+    splashDamage?: number;
+    splashRadius?: number;
+    maxFlightTime?: number;
+    customGravity?: number;
   };
   owner: Tank | null;
   kstam?: {
@@ -1292,6 +1374,9 @@ export class BallisticsSystem {
           } else {
             audio.play('hitpen', pt);
           }
+          if (p.shell.isHe && (p.shell.splashDamage ?? 0) > 0 && (p.shell.splashRadius ?? 0) > 0) {
+            this._detonateHeSplash(p, pt, t);
+          }
 
           if (t.hp <= 0 && t.alive) {
             destroyed = true;
@@ -1396,6 +1481,11 @@ export class BallisticsSystem {
     ignoreArmor,
     fixedDamage,
     ignoreAps,
+    isHe = false,
+    splashDamage = 0,
+    splashRadius = 0,
+    maxFlightTime,
+    customGravity,
     suppressMissVoice = false,
     visualOnly = false,
     owner = null,
@@ -1412,14 +1502,20 @@ export class BallisticsSystem {
     ignoreArmor?: boolean;
     fixedDamage?: number;
     ignoreAps?: boolean;
+    isHe?: boolean;
+    splashDamage?: number;
+    splashRadius?: number;
+    maxFlightTime?: number;
+    customGravity?: number;
     suppressMissVoice?: boolean;
     visualOnly?: boolean;
     owner?: Tank | null;
   }): void {
     const isMg = type === 'MG';
     const isDm63 = type === 'DM63';
+    const isExcalibur = type === 'PALADIN_EXCALIBUR';
     const d = this._v.copy(dir);
-    if (!isMg && !owner?.spec.stabilized) {
+    if (!isMg && !isExcalibur && !owner?.spec.stabilized && !customGravity) {
       d.x += rnd(-1, 1) * 0.00015;
       d.y += rnd(-1, 1) * 0.00015;
       d.z += rnd(-1, 1) * 0.00015;
@@ -1432,22 +1528,22 @@ export class BallisticsSystem {
       const core = new THREE.Mesh(this.coreGeo, this.coreMat);
       core.scale.setScalar(0.38);
       group.add(streak, core);
-    } else if (isDm63) {
+    } else if (isDm63 || isExcalibur) {
       streak.scale.set(1.35, 1.35, 14.5);
       const core = new THREE.Mesh(this.coreGeo, this.coreMat);
       core.scale.setScalar(1.25);
       group.add(streak, core);
     } else {
-      streak.scale.z = 9;
+      streak.scale.z = isHe ? 10.5 : 9;
       group.add(streak, new THREE.Mesh(this.coreGeo, this.coreMat));
     }
     const tp = new Float32Array(TRAIL_N * 3);
     const tc = new Float32Array(TRAIL_N * 3);
     for (let i = 0; i < TRAIL_N; i++) {
-      const f = Math.pow(1 - i / (TRAIL_N - 1), 1.6) * (isMg ? 0.55 : isDm63 ? 1.45 : 1);
+      const f = Math.pow(1 - i / (TRAIL_N - 1), 1.6) * (isMg ? 0.55 : isDm63 || isExcalibur ? 1.45 : isHe ? 1.25 : 1);
       tc[i * 3] = isDm63 ? f * 0.65 : f;
-      tc[i * 3 + 1] = f * (isMg ? 0.72 : isDm63 ? 0.96 : 0.55);
-      tc[i * 3 + 2] = f * (isMg ? 0.28 : isDm63 ? 1.0 : 0.18);
+      tc[i * 3 + 1] = f * (isMg ? 0.72 : isDm63 ? 0.96 : isExcalibur ? 0.85 : 0.55);
+      tc[i * 3 + 2] = f * (isMg ? 0.28 : isDm63 ? 1.0 : isExcalibur ? 0.42 : 0.18);
       tp[i * 3] = pos.x;
       tp[i * 3 + 1] = pos.y;
       tp[i * 3 + 2] = pos.z;
@@ -1485,6 +1581,11 @@ export class BallisticsSystem {
         ignoreArmor,
         fixedDamage,
         ignoreAps,
+        isHe,
+        splashDamage,
+        splashRadius,
+        maxFlightTime,
+        customGravity,
       },
       owner,
     });
@@ -2154,9 +2255,15 @@ export class BallisticsSystem {
     }
 
     if (ground) this._decal(pt, n, 2.2 * sc);
-    if (!silent) audio.play('explosion', pt, 0.8);
+    if (!silent) {
+      audio.play(p.shell.isHe && (p.shell.splashRadius ?? 0) >= 5 ? 'bigexplosion' : 'explosion', pt, p.shell.isHe ? 1.05 : 0.8);
+    }
     this.light.position.copy(pt).addScaledVector(n, 2.5);
-    this.lightT = 1;
+    this.lightT = p.shell.isHe ? 1.45 : 1;
+
+    if (!silent && (hit.kind === 'ground' || hit.kind === 'obstacle') && p.shell.isHe && (p.shell.splashDamage ?? 0) > 0 && (p.shell.splashRadius ?? 0) > 0) {
+      this._detonateHeSplash(p, pt, null);
+    }
 
     if (!silent && !p.visualOnly && (hit.kind === 'ground' || hit.kind === 'obstacle')) {
       const info: ImpactEvent = {
@@ -2170,6 +2277,63 @@ export class BallisticsSystem {
         shell: p.shell,
       };
       for (const fn of this.listeners) fn(info);
+    }
+  }
+
+  private _detonateHeSplash(p: Projectile, pt: THREE.Vector3, directHitTank: Tank | null): void {
+    const radius = p.shell.splashRadius ?? 0;
+    const splashDmg = p.shell.splashDamage ?? 0;
+    if (radius <= 0 || splashDmg <= 0) return;
+    if (radius >= 4.5) {
+      this._spawnShockwave(pt);
+    }
+    if (p.visualOnly) return;
+
+    const owner = p.owner;
+    const lp = new THREE.Vector3(0, 1.1, 0);
+    const ld = new THREE.Vector3(0, -1, 0);
+    for (const t of this.targets) {
+      if (!t.alive || t === directHitTank || t.god) continue;
+      const isAllyOrSelf = t === owner || !!(owner && t.team === owner.team);
+      if (isAllyOrSelf) continue;
+      const dist = t.root.position.distanceTo(pt);
+      const dmg = computeHeSplashDamage(dist, radius, splashDmg, isAllyOrSelf, t.spec.openTopHeMult ?? 1);
+      if (dmg <= 0) continue;
+      p.hadTankImpact = true;
+      t.hp -= dmg;
+      let destroyed = false;
+      if (t.hp <= 0 && t.alive) {
+        destroyed = true;
+        t.destroy(true);
+        audio.play('bigexplosion', t.root.position);
+      }
+      if (owner && owner.isPlayer) audio.ui('tick');
+      for (const fn of this.tankListeners) {
+        fn({
+          target: t,
+          owner,
+          result: 'pen',
+          damage: dmg,
+          destroyed,
+          isMg: false,
+          point: pt.clone(),
+          zone: 'deck',
+          part: 'hull',
+          side: 'L',
+          lp,
+          ld,
+          detail: {
+            result: 'pen',
+            damage: dmg,
+            base: t.spec.armor.deck,
+            effective: t.spec.armor.deck,
+            pen: p.shell.penetrationMm,
+            angleDeg: 0,
+            side: 'L',
+            zone: 'deck',
+          },
+        });
+      }
     }
   }
 
@@ -2488,7 +2652,7 @@ export class BallisticsSystem {
         } else {
           const sp = p.vel.length();
           p.vel.multiplyScalar(Math.max(0, 1 - DRAG_K * sp * h));
-          p.vel.y -= G * h;
+          p.vel.y -= (p.shell.customGravity ?? G) * h;
         }
         const stepSpeed = p.vel.length();
         p.pos.addScaledVector(p.vel, h);
@@ -2668,7 +2832,7 @@ export class BallisticsSystem {
         this._remove(i);
         continue;
       }
-      if (p.age > MAX_AGE || Math.abs(p.pos.x) > lim || Math.abs(p.pos.z) > lim || p.pos.y < -80) {
+      if (p.age > (p.shell.maxFlightTime ?? MAX_AGE) || Math.abs(p.pos.x) > lim || Math.abs(p.pos.z) > lim || p.pos.y < -80) {
         if (!p.visualOnly && p.shell.type !== 'MG') {
           const missEv: MissEvent = {
             owner: p.owner,

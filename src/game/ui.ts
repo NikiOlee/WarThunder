@@ -1034,7 +1034,13 @@ export function createUI(h: UIHandlers) {
     | 'afghanit_shield'
     | 'trophy_reflect'
     | 'amp_homing'
-    | 'ambush_ap';
+    | 'ambush_ap'
+    | 'artillery_sight'
+    | 'ambush_stealth'
+    | 'shoot_and_scoot'
+    | 'coalition_barrage'
+    | 'archer_mrsi'
+    | 'paladin_excalibur';
 
   const ABILITY_SVGS: Record<AbilityIconId, string> = {
     trophy_aps:
@@ -1065,6 +1071,18 @@ export function createUI(h: UIHandlers) {
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.2 4.5 4.8.7-3.5 3.4.8 4.8L12 14.2 7.7 16.4l.8-4.8L5 8.2l4.8-.7z"/><circle cx="12" cy="19.5" r="1.5" fill="currentColor"/></svg>',
     ambush_ap:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h13"/><path d="m13 8 8 4-8 4v-2.5L9 12l4-1.5z"/><path d="M5 6l2.5 3M5 18l2.5-3"/></svg>',
+    artillery_sight:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" stroke-dasharray="2 2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>',
+    ambush_stealth:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 4l16 16"/></svg>',
+    shoot_and_scoot:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16h11l4-3-4-3H7"/><path d="M5 7h7M3 11h5"/><path d="m15 6 4 4-4 4"/></svg>',
+    coalition_barrage:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18C6 10 11 5 18 4"/><path d="M7 20C9 13 13 8 20 7"/><path d="M10 21C12 16 15 12 21 11"/><circle cx="18" cy="4" r="1.3" fill="currentColor"/></svg>',
+    archer_mrsi:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18C6 5 15 5 19 17"/><path d="M3 18C8 10 14 10 19 17"/><circle cx="19" cy="18" r="2.2"/><path d="M16 18h6"/></svg>',
+    paladin_excalibur:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><path d="m12 2 1.8 4.2L18 8l-4.2 1.8L12 14l-1.8-4.2L6 8l4.2-1.8z"/><circle cx="12" cy="19" r="1.5" fill="currentColor"/></svg>',
   };
 
   interface HangarAbilityCard {
@@ -1152,6 +1170,41 @@ export function createUI(h: UIHandlers) {
         accent: 'emerald',
       });
     }
+    if (spec.artillerySight) {
+      passiveCards.push({
+        icon: 'artillery_sight',
+        title: t('hangarAbArtySightTitle'),
+        badge: t('hangarAbBadgePassive'),
+        desc: t('hangarAbArtySightDesc', {
+          spread: (spec.artillerySpread ?? 8).toFixed(1).replace(/\.0$/, ''),
+        }),
+        accent: 'amber',
+      });
+    }
+    if (spec.ambushStealth || (spec.visionRangeMult && spec.visionRangeMult > 1)) {
+      passiveCards.push({
+        icon: 'ambush_stealth',
+        title: t('hangarAbAmbushStealthTitle'),
+        badge: t('hangarAbBadgePassive'),
+        desc: t('hangarAbAmbushStealthDesc', {
+          pct: Math.round(((spec.visionRangeMult ?? 1.25) - 1) * 100),
+          hePct: Math.round(((spec.openTopHeMult ?? 1.45) - 1) * 100),
+        }),
+        accent: 'emerald',
+      });
+    }
+    if (spec.shootAndScoot) {
+      passiveCards.push({
+        icon: 'shoot_and_scoot',
+        title: t('hangarAbShootScootTitle'),
+        badge: t('hangarAbBadgePassive'),
+        desc: t('hangarAbShootScootDesc', {
+          sec: spec.shootAndScoot.duration,
+          pct: Math.round((spec.shootAndScoot.speedMult - 1) * 100),
+        }),
+        accent: 'emerald',
+      });
+    }
 
     const pushActive = (ab: NonNullable<TankSpec['ability']>, isSecondary = false): void => {
       const keyStr = isSecondary ? 'G' : abKey;
@@ -1234,6 +1287,33 @@ export function createUI(h: UIHandlers) {
             title: t('hangarAbAmbushApTitle'),
             badge: t('hangarAbBadgeKeyCd', { key: keyStr, cd: ab.cooldown }),
             desc: t('hangarAbAmbushApDesc'),
+            accent: 'amber',
+          });
+          break;
+        case 'coalition_barrage':
+          activeCards.push({
+            icon: 'coalition_barrage',
+            title: t('hangarAbCoalitionBarrageTitle'),
+            badge: t('hangarAbBadgeKeyCd', { key: keyStr, cd: ab.cooldown }),
+            desc: t('hangarAbCoalitionBarrageDesc'),
+            accent: 'amber',
+          });
+          break;
+        case 'archer_mrsi':
+          activeCards.push({
+            icon: 'archer_mrsi',
+            title: t('hangarAbArcherMrsiTitle'),
+            badge: t('hangarAbBadgeKeyCd', { key: keyStr, cd: ab.cooldown }),
+            desc: t('hangarAbArcherMrsiDesc'),
+            accent: 'cyan',
+          });
+          break;
+        case 'paladin_excalibur':
+          activeCards.push({
+            icon: 'paladin_excalibur',
+            title: t('hangarAbPaladinExcaliburTitle'),
+            badge: t('hangarAbBadgeKeyCd', { key: keyStr, cd: ab.cooldown }),
+            desc: t('hangarAbPaladinExcaliburDesc'),
             accent: 'amber',
           });
           break;
@@ -1406,6 +1486,11 @@ export function createUI(h: UIHandlers) {
         </div>
       </div>
       <div class="hstat"><span>${t('hstatDamage')}</span><b>${t('unitDamage', { dmg: spec.gunDamage })}</b></div>
+      ${
+        (spec.splashDamage ?? 0) > 0 && (spec.splashRadius ?? 0) > 0
+          ? `<div class="hstat"><span>${t('hstatHeSplash')}</span><b>${t('unitSplashVal', { dmg: spec.splashDamage!, rad: spec.splashRadius! })}</b></div>`
+          : ''
+      }
       <div class="hstat"><span>${t('hstatMaxSpeed')}</span><b>${t('unitSpeedKmh', { spd: spec.maxSpeedKmh })}</b></div>
       <div class="hstat"><span>${t('hstatReload')}</span><b>${t('unitSec', { sec: spec.reload.toFixed(1) })}</b></div>
       <div class="hstat"><span>${t('hstatMaxRange')}</span><b>${t('unitMeters', { m: spec.maxRange })}</b></div>

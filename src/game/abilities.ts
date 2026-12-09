@@ -11,7 +11,10 @@ export type TankAbilityType =
   | 'afghanit_shield'
   | 'trophy_reflect'
   | 'amp_homing'
-  | 'ambush_ap';
+  | 'ambush_ap'
+  | 'coalition_barrage'
+  | 'archer_mrsi'
+  | 'paladin_excalibur';
 
 export interface TankAbilitySpec {
   type: TankAbilityType;
@@ -28,8 +31,11 @@ export interface TankAbilitySpec {
   penMult?: number;        // AP Barrage penetration multiplier (e.g. 1.5 = +50%)
   lockDuration?: number;   // KSTAM lock duration (seconds)
   splashRadius?: number;   // KSTAM / AMP AoE splash radius (meters)
-  damage?: number;         // KSTAM / AMP fixed direct damage
-  splashDamage?: number;   // AMP flat AoE splash damage (meters)
+  damage?: number;         // KSTAM / AMP / Artillery ability fixed direct damage
+  splashDamage?: number;   // AMP / Artillery ability AoE splash damage
+  burstCount?: number;     // Number of shells in rapid artillery burst (3 for Koalitsiya-SV, 4 for Archer MRSI)
+  burstInterval?: number;  // Seconds between shells in burst (0.8s or 0.5s)
+  pinpoint?: boolean;      // Excalibur 100% GPS pinpoint accuracy
 }
 
 export interface TankAbilityState {
@@ -61,7 +67,12 @@ export interface ConsumedPrimedShot {
   ignoreArmor: boolean;
   ignoreAps: boolean;
   penMult: number;
-  shellType: 'DM63' | 'AMBUSH_AP' | null;
+  shellType: 'DM63' | 'AMBUSH_AP' | 'COALITION_BARRAGE' | 'ARCHER_MRSI' | 'PALADIN_EXCALIBUR' | null;
+  burstCount?: number;
+  burstInterval?: number;
+  splashDamage?: number;
+  splashRadius?: number;
+  pinpoint?: boolean;
 }
 
 export interface ConsumedKstamLaunch {
@@ -119,7 +130,15 @@ export function canActivateAbility(
   ) {
     return false;
   }
-  if ((spec.type === 'dm63_apfsds' || spec.type === 'kstam_missile' || spec.type === 'ambush_ap') && state.primed) {
+  if (
+    (spec.type === 'dm63_apfsds' ||
+      spec.type === 'kstam_missile' ||
+      spec.type === 'ambush_ap' ||
+      spec.type === 'coalition_barrage' ||
+      spec.type === 'archer_mrsi' ||
+      spec.type === 'paladin_excalibur') &&
+    state.primed
+  ) {
     return false;
   }
   return true;
@@ -207,7 +226,16 @@ export function consumePrimedShot(
   baseVelocity: number,
   randomFn: () => number = Math.random,
 ): ConsumedPrimedShot {
-  if (!state || !spec || !state.primed || (spec.type !== 'dm63_apfsds' && spec.type !== 'ambush_ap')) {
+  if (
+    !state ||
+    !spec ||
+    !state.primed ||
+    (spec.type !== 'dm63_apfsds' &&
+      spec.type !== 'ambush_ap' &&
+      spec.type !== 'coalition_barrage' &&
+      spec.type !== 'archer_mrsi' &&
+      spec.type !== 'paladin_excalibur')
+  ) {
     return {
       active: false,
       damage: 0,
@@ -229,6 +257,53 @@ export function consumePrimedShot(
       ignoreAps: false,
       penMult: spec.penMult ?? 1.55,
       shellType: 'AMBUSH_AP',
+    };
+  }
+  if (spec.type === 'coalition_barrage') {
+    state.cooldownRemaining = spec.cooldown ?? 20;
+    return {
+      active: true,
+      damage: Math.round(spec.damage ?? 50),
+      muzzleVelocity: baseVelocity,
+      ignoreArmor: false,
+      ignoreAps: false,
+      penMult: 1,
+      shellType: 'COALITION_BARRAGE',
+      burstCount: spec.burstCount ?? 3,
+      burstInterval: spec.burstInterval ?? 0.8,
+      splashDamage: spec.splashDamage ?? 30,
+      splashRadius: spec.splashRadius ?? 5,
+    };
+  }
+  if (spec.type === 'archer_mrsi') {
+    state.cooldownRemaining = spec.cooldown ?? 22;
+    return {
+      active: true,
+      damage: Math.round(spec.damage ?? 80),
+      muzzleVelocity: baseVelocity,
+      ignoreArmor: false,
+      ignoreAps: false,
+      penMult: 1,
+      shellType: 'ARCHER_MRSI',
+      burstCount: spec.burstCount ?? 4,
+      burstInterval: spec.burstInterval ?? 0.5,
+      splashDamage: spec.splashDamage ?? 40,
+      splashRadius: spec.splashRadius ?? 10,
+    };
+  }
+  if (spec.type === 'paladin_excalibur') {
+    state.cooldownRemaining = spec.cooldown ?? 20;
+    return {
+      active: true,
+      damage: Math.round(spec.damage ?? 135),
+      muzzleVelocity: baseVelocity,
+      ignoreArmor: false,
+      ignoreAps: false,
+      penMult: 1.35,
+      shellType: 'PALADIN_EXCALIBUR',
+      splashDamage: spec.splashDamage ?? 50,
+      splashRadius: spec.splashRadius ?? 5,
+      pinpoint: true,
     };
   }
   state.cooldownRemaining = spec.cooldown ?? 15;
@@ -353,6 +428,110 @@ export function computeAmpSplashDamage(
 ): number {
   if (isAllyOrSelf || radius <= 0 || dist > radius || dist < 0) return 0;
   return Math.round(splashDamage);
+}
+
+/**
+ * Computes HE artillery splash damage against enemy vehicles within blast radius.
+ * Deals full splash damage near impact center with smooth falloff out to the rim,
+ * and amplifies damage against fragile open-top casemate vehicles (e.g. Marder II).
+ */
+export function computeHeSplashDamage(
+  dist: number,
+  radius: number,
+  splashDamage: number,
+  isAllyOrSelf = false,
+  openTopHeMult = 1,
+): number {
+  if (isAllyOrSelf || radius <= 0 || splashDamage <= 0 || dist < 0 || dist > radius) return 0;
+  const norm = dist / radius;
+  const falloff = norm <= 0.35 ? 1 : Math.max(0.55, 1 - ((norm - 0.35) / 0.65) * 0.45);
+  return Math.max(1, Math.round(splashDamage * falloff * Math.max(1, openTopHeMult)));
+}
+
+/**
+ * Ambush Hunter passive stealth check (e.g. Marder II):
+ * Concealed from enemy minimap & long-range markers unless spotted within close proximity
+ * or exposed briefly after firing from medium-close range.
+ */
+export function isVehicleVisibleToObserver(opts: {
+  observerX: number;
+  observerZ: number;
+  observerVisionMult?: number;
+  targetX: number;
+  targetZ: number;
+  targetAmbushStealth?: boolean;
+  targetRecentlyFired?: boolean;
+  hasDirectLos?: boolean;
+}): boolean {
+  if (!opts.targetAmbushStealth) return true;
+  const dx = opts.targetX - opts.observerX;
+  const dz = opts.targetZ - opts.observerZ;
+  const dist = Math.hypot(dx, dz);
+  const visionMult = Math.max(0.5, opts.observerVisionMult ?? 1);
+  // Close proximity spot (always revealed inside 65m * observerVisionMult; or 135m * visionMult when firing with LOS)
+  const passiveRevealDist = 65 * visionMult;
+  if (dist <= passiveRevealDist && opts.hasDirectLos !== false) return true;
+  if (opts.targetRecentlyFired && dist <= 135 * visionMult && opts.hasDirectLos !== false) return true;
+  return false;
+}
+
+/**
+ * Computes drag-compensated launch velocity vector so a ballistic shell subject to gravity `grav`
+ * and quadratic drag `dragK` impacts `(targetX, targetY, targetZ)` in `flightTime` seconds.
+ */
+export function solveArtilleryVelocity(
+  startX: number,
+  startY: number,
+  startZ: number,
+  targetX: number,
+  targetY: number,
+  targetZ: number,
+  flightTime: number,
+  grav = 9.81,
+  dragK = 6e-5,
+): { vx: number; vy: number; vz: number; speed: number } {
+  const T = Math.max(0.4, flightTime);
+  let aimX = targetX;
+  let aimY = targetY;
+  let aimZ = targetZ;
+  const steps = Math.max(18, Math.min(80, Math.round(T * 18)));
+  const dt = T / steps;
+
+  let vx = (aimX - startX) / T;
+  let vy = (aimY - startY + 0.5 * grav * T * T) / T;
+  let vz = (aimZ - startZ) / T;
+
+  for (let iter = 0; iter < 4; iter++) {
+    vx = (aimX - startX) / T;
+    vy = (aimY - startY + 0.5 * grav * T * T) / T;
+    vz = (aimZ - startZ) / T;
+    let px = startX;
+    let py = startY;
+    let pz = startZ;
+    let svx = vx;
+    let svy = vy;
+    let svz = vz;
+    for (let s = 0; s < steps; s++) {
+      const sp = Math.hypot(svx, svy, svz);
+      const damp = Math.max(0, 1 - dragK * sp * dt);
+      svx *= damp;
+      svy = svy * damp - grav * dt;
+      svz *= damp;
+      px += svx * dt;
+      py += svy * dt;
+      pz += svz * dt;
+    }
+    aimX += targetX - px;
+    aimY += targetY - py;
+    aimZ += targetZ - pz;
+  }
+
+  return {
+    vx,
+    vy,
+    vz,
+    speed: Math.hypot(vx, vy, vz),
+  };
 }
 
 export interface EnemyPositionCandidate {

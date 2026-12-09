@@ -17,6 +17,7 @@ export interface ShellInfo {
   ignoreArmor?: boolean;
   fixedDamage?: number;
   ignoreAps?: boolean;
+  isHe?: boolean;
 }
 
 export type HitPart = 'hull' | 'turret' | 'trackL' | 'trackR' | 'barrel' | 'fuel';
@@ -171,11 +172,13 @@ export function resolveHit(
     part === 'turret' && spec.turretDamageMult !== undefined && spec.turretDamageMult < 1
       ? spec.turretDamageMult
       : 1;
+  const heOpenTopMult = shell.isHe && spec.openTopHeMult ? spec.openTopHeMult : 1;
 
   // Frontal penetration: reduced by target's frontal armor protection
   if (isFront) {
     const rawFrontDmg = computeFrontDamage(baseGunDamage, maxPen, spec);
-    const frontDmg = turretMult < 1 ? Math.max(8, Math.round(rawFrontDmg * turretMult)) : rawFrontDmg;
+    const scaledFront = Math.round(rawFrontDmg * heOpenTopMult);
+    const frontDmg = turretMult < 1 ? Math.max(8, Math.round(scaledFront * turretMult)) : scaledFront;
     return {
       result: 'pen',
       damage: frontDmg,
@@ -187,9 +190,9 @@ export function resolveHit(
     };
   }
 
-  // Side / rear / roof penetration: full base damage from the attacker's gun (boosted on fragile SPG flanks, reduced on unmanned turrets)
+  // Side / rear / roof penetration: full base damage from the attacker's gun (boosted on fragile SPG flanks & open-top HE, reduced on unmanned turrets)
   const flankMult = !isTop || isRear ? (spec.sideRearDamageMult ?? 1) : 1;
-  const rawSideDmg = Math.round(baseGunDamage * flankMult);
+  const rawSideDmg = Math.round(baseGunDamage * flankMult * heOpenTopMult);
   const finalDmg = turretMult < 1 ? Math.max(10, Math.round(rawSideDmg * turretMult)) : rawSideDmg;
   return {
     result: 'pen',

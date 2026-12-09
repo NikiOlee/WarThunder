@@ -15,43 +15,37 @@ import {
 import { BARREL_HITBOX_BOUNDS, SKY_EASTER_MSG, isPointInBarrelZone, isShotIntoSky, resolveHit } from './damage';
 import { computeHullGroundPose, stepTurretAngles } from './tank';
 
-test('All 17 catalog vehicles are sorted by Hangar price and balanced tanks match combat power curve', () => {
+test('All 23 catalog vehicles are sorted by Hangar price and balanced tanks match combat power curve', () => {
   const tanks = getAllTanks();
-  assert.equal(tanks.length, 17);
-  assert.equal(tanks[0].id, 't55');
-  assert.equal(tanks[0].name, 'Т-55');
-  assert.equal(tanks[1].id, 'm60a3');
-  assert.equal(tanks[1].name, 'M60A3 Patton');
-  assert.equal(tanks[2].id, 't62m');
-  assert.equal(tanks[2].name, 'Т-62М');
-  assert.equal(tanks[3].id, 't72b3');
-  assert.equal(tanks[3].name, 'Т-72Б3');
-  assert.equal(tanks[4].id, 'pt_sau');
-  assert.equal(tanks[4].name, 'Противотанковая САУ');
-  assert.equal(tanks[5].id, 'leopard2a4');
-  assert.equal(tanks[5].name, 'Leopard 2A4');
-  assert.equal(tanks[6].id, 'ztz96a');
-  assert.equal(tanks[6].name, 'ZTZ-96A');
-  assert.equal(tanks[7].id, 'm1a1');
-  assert.equal(tanks[7].name, 'M1A1 Abrams');
-  assert.equal(tanks[8].id, 't90m');
-  assert.equal(tanks[8].name, 'Т-90М');
-  assert.equal(tanks[9].id, 'challenger2');
-  assert.equal(tanks[9].name, 'Challenger 2');
-  assert.equal(tanks[10].id, 't14armata');
-  assert.equal(tanks[10].name, 'Т-14 «Армата»');
-  assert.equal(tanks[11].id, 'merkava4');
-  assert.equal(tanks[11].name, 'Merkava Mk.4');
-  assert.equal(tanks[12].id, 'leclerc');
-  assert.equal(tanks[12].name, 'AMX-56 Leclerc');
-  assert.equal(tanks[13].id, 'leopard2a7v');
-  assert.equal(tanks[13].name, 'Leopard 2A7V');
-  assert.equal(tanks[14].id, 'k2');
-  assert.equal(tanks[14].name, 'K2 Black Panther');
-  assert.equal(tanks[15].id, 'm1a2sep');
-  assert.equal(tanks[15].name, 'M1A2 SEP (Abrams)');
-  assert.equal(tanks[16].id, 'm1a2sepv3');
-  assert.equal(tanks[16].name, 'M1A2 SEPv3 Abrams');
+  assert.equal(tanks.length, 23);
+  assert.deepEqual(
+    tanks.map((t) => [t.id, t.name]),
+    [
+      ['t55', 'Т-55'],
+      ['m60a3', 'M60A3 Patton'],
+      ['t62m', 'Т-62М'],
+      ['t72b3', 'Т-72Б3'],
+      ['pt_sau', 'Противотанковая САУ'],
+      ['leopard2a4', 'Leopard 2A4'],
+      ['ztz96a', 'ZTZ-96A'],
+      ['m1a1', 'M1A1 Abrams'],
+      ['t90m', 'Т-90М'],
+      ['challenger2', 'Challenger 2'],
+      ['t14armata', 'Т-14 «Армата»'],
+      ['marder_ii', 'САУ «Мардер» II'],
+      ['merkava4', 'Merkava Mk.4'],
+      ['leclerc', 'AMX-56 Leclerc'],
+      ['leopard2a7v', 'Leopard 2A7V'],
+      ['su14_2', 'СУ-14-2'],
+      ['k2', 'K2 Black Panther'],
+      ['m1a2sep', 'M1A2 SEP (Abrams)'],
+      ['m109a6_paladin', 'M109A6 «Paladin»'],
+      ['gct_auf1', 'GCT AUF1 (AMX-30 AuF1)'],
+      ['koalitsiya_sv', '2С35 «Коалиция-СВ»'],
+      ['archer', 'САУ «Archer» FH77BW L52'],
+      ['m1a2sepv3', 'M1A2 SEPv3 Abrams'],
+    ],
+  );
 
   assert.equal(tanks[0].priceSilver, 0);
   const balancedPaid = tanks.filter((t) => t.id !== 't55' && !t.fixedPrice);
@@ -630,14 +624,14 @@ test('Sky-shot easter egg detects firing into open sky and ignores ground/obstac
   assert.equal(isShotIntoSky(0.02, 180, false), false);
 });
 
-test('PT-SAU artillery category, sloped casemate armor, vulnerable sides/rear, and ±12° traverse clamp', () => {
+test('PT-SAU & 6 new SPGs artillery category, sloped casemate armor, vulnerable sides/rear, and ±12° traverse clamp', () => {
   const tankCat = getVehiclesByCategory('tank');
   const artyCat = getVehiclesByCategory('artillery');
   assert.equal(tankCat.length, 16);
-  assert.equal(tankCat.some((v) => v.id === 'pt_sau'), false);
+  assert.equal(tankCat.some((v) => v.category === 'artillery'), false);
   assert.deepEqual(
     artyCat.map((v) => v.id),
-    ['pt_sau'],
+    ['pt_sau', 'marder_ii', 'su14_2', 'm109a6_paladin', 'gct_auf1', 'koalitsiya_sv', 'archer'],
   );
 
   const ptSau = getTankSpec('pt_sau');
@@ -717,3 +711,54 @@ test('PT-SAU artillery category, sloped casemate armor, vulnerable sides/rear, a
   });
   assert.ok(behindStep.turretYaw >= -limit - 1e-6 && behindStep.turretYaw <= limit + 1e-6);
 });
+
+test('All 6 new SPGs have expected fixed pricing, HE open-top vulnerability, and unmanned turret mitigation', () => {
+  const expectedPrices: Record<string, number> = {
+    marder_ii: 55000,
+    su14_2: 95000,
+    m109a6_paladin: 145000,
+    gct_auf1: 195000,
+    koalitsiya_sv: 265000,
+    archer: 320000,
+  };
+  for (const [id, price] of Object.entries(expectedPrices)) {
+    const spec = getTankSpec(id);
+    assert.equal(spec.category, 'artillery');
+    assert.equal(spec.fixedPrice, true);
+    assert.equal(spec.priceSilver, price);
+  }
+
+  const marder = getTankSpec('marder_ii');
+  assert.equal(marder.ambushStealth, true);
+  assert.equal(marder.visionRangeMult, 1.25);
+  assert.equal(marder.openTopHeMult, 1.45);
+  const su14 = getTankSpec('su14_2');
+  const suHeShell = {
+    muzzleVelocity: su14.muzzleVelocity,
+    penetrationMm: su14.penetrationMm,
+    gunDamage: su14.gunDamage,
+    isHe: true,
+  };
+  const apShell = {
+    muzzleVelocity: su14.muzzleVelocity,
+    penetrationMm: su14.penetrationMm,
+    gunDamage: su14.gunDamage,
+    isHe: false,
+  };
+  const marderHe = resolveHit('turret', { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: -1 }, suHeShell, 340, 'turret', marder);
+  const marderAp = resolveHit('turret', { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: -1 }, apShell, 340, 'turret', marder);
+  assert.equal(marderHe.result, 'pen');
+  assert.equal(marderAp.result, 'pen');
+  assert.equal(marderHe.damage, Math.round(su14.gunDamage * 1.45));
+  assert.equal(marderAp.damage, su14.gunDamage);
+
+  const koalitsiya = getTankSpec('koalitsiya_sv');
+  const archer = getTankSpec('archer');
+  const t55 = getTankSpec('t55');
+  const t55Shell = { muzzleVelocity: t55.muzzleVelocity, penetrationMm: t55.penetrationMm, gunDamage: t55.gunDamage };
+  const koaTurret = resolveHit('turret', { x: 1, y: 0, z: 0 }, { x: -1, y: 0, z: 0 }, t55Shell, 450, 'turret', koalitsiya);
+  const arcTurret = resolveHit('turret', { x: 1, y: 0, z: 0 }, { x: -1, y: 0, z: 0 }, t55Shell, 450, 'turret', archer);
+  assert.equal(koaTurret.damage, Math.round(t55.gunDamage * 0.8));
+  assert.equal(arcTurret.damage, Math.round(t55.gunDamage * 0.9));
+});
+

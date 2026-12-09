@@ -17,7 +17,7 @@ import type { Tank } from './tank';
 import type { GameWorld, ObstacleBox } from './world';
 
 export const G = 9.81;
-export const DRAG_K = 6e-5;
+export const DRAG_K = 0;
 export const SUBSTEP = 1 / 120;
 const MAX_AGE = 12;
 const DEFAULT_MAX_RANGE = 400; // meters
@@ -711,6 +711,7 @@ interface Projectile {
   suppressMissVoice?: boolean;
   visualOnly?: boolean;
   reflected?: boolean;
+  ricocheted?: boolean;
   reflectCarry?: {
     target: Tank;
     part: HitPart;
@@ -2635,10 +2636,9 @@ export class BallisticsSystem {
       let reflectedConsumed = false;
       const maxRange = p.shell.maxRange || DEFAULT_MAX_RANGE;
 
-      p.acc = (p.acc || 0) + dt;
-      while (p.acc >= SUBSTEP && !hit && !expiredByRange && !apsIntercepted && !reflectedConsumed) {
-        const h = SUBSTEP;
-        p.acc -= h;
+      const nSteps = Math.max(1, Math.min(24, Math.ceil(dt / SUBSTEP)));
+      const h = dt / nSteps;
+      for (let step = 0; step < nSteps && !hit && !expiredByRange && !apsIntercepted && !reflectedConsumed; step++) {
         p.prev.copy(p.pos);
         if (p.reflectCarry && p.reflectCarry.target.alive) {
           const sp = Math.max(520, p.vel.length());
@@ -2650,9 +2650,13 @@ export class BallisticsSystem {
             p.vel.set((tx / len) * sp, (ty / len) * sp, (tz / len) * sp);
           }
         } else {
-          const sp = p.vel.length();
-          p.vel.multiplyScalar(Math.max(0, 1 - DRAG_K * sp * h));
           p.vel.y -= (p.shell.customGravity ?? G) * h;
+          if (!p.shell.customGravity && !p.ricocheted && p.shell.muzzleVelocity > 0) {
+            const curLen = p.vel.length();
+            if (curLen > 1e-4) {
+              p.vel.multiplyScalar(p.shell.muzzleVelocity / curLen);
+            }
+          }
         }
         const stepSpeed = p.vel.length();
         p.pos.addScaledVector(p.vel, h);
@@ -2772,6 +2776,7 @@ export class BallisticsSystem {
       if (hit && hit.kind === 'tank') {
         const res = this._tankImpact(p, hit);
         if (res === 'ricochet' && !p.reflectCarry) {
+          p.ricocheted = true;
           const n = hit.normal;
           const d = p.vel.dot(n);
           p.vel.addScaledVector(n, -2 * d).multiplyScalar(0.5);

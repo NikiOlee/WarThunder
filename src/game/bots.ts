@@ -544,7 +544,7 @@ export class Bot {
       const dx0 = tgtPos.x - pos.x;
       const dz0 = tgtPos.z - pos.z;
       const range = Math.hypot(dx0, dz0);
-      const flight = range / (mv * 0.96);
+      const flight = range / Math.max(1, mv);
 
       const weak = computeWeakspotAimOffset({
         botX: pos.x,

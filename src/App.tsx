@@ -544,9 +544,11 @@ export default function App() {
                   <h3 id="hangarTankTitle">Т-55</h3>
                   <span id="hangarTankRole" className="hangar-info-role" />
                 </div>
-                <div id="hangarTankDesc" className="hangar-info-desc" />
-                <div id="hangarStats" className="hangar-stats" />
-                <div id="hangarAbilities" className="hangar-abilities hidden" data-testid="hangar-abilities" />
+                <div className="hangar-info-scroll">
+                  <div id="hangarTankDesc" className="hangar-info-desc" />
+                  <div id="hangarStats" className="hangar-stats" />
+                  <div id="hangarAbilities" className="hangar-abilities hidden" data-testid="hangar-abilities" />
+                </div>
                 <div className="hangar-info-foot">
                   <div id="hangarEquipStatus" className="hangar-equip-status" />
                   <button type="button" className="btn hangar-select-btn" id="bHangarSelect">

@@ -43,6 +43,105 @@ export function computeJoystickOutput(
   };
 }
 
+export interface TouchLookEndResult {
+  wasTap: boolean;
+}
+
+export interface TouchLookTracker {
+  readonly activePointerId: number | null;
+  readonly startX: number;
+  readonly startY: number;
+  readonly lastX: number;
+  readonly lastY: number;
+  readonly startTime: number;
+  readonly lastMoveTime: number;
+  start: (pointerId: number, x: number, y: number, now: number, forceTakeover?: boolean) => boolean;
+  move: (pointerId: number, x: number, y: number, now?: number) => { dx: number; dy: number } | null;
+  end: (pointerId: number, x: number, y: number, now: number) => TouchLookEndResult | null;
+  cancel: (pointerId?: number) => boolean;
+  reset: () => void;
+}
+
+/**
+ * Tracks a single free-screen swipe gesture for touch camera/turret look.
+ * Separates normal pointerup (which may count as a quick binoc-exit tap) from
+ * pointercancel/reset (which must never fire a tap).
+ */
+export function createTouchLookTracker(tapMaxDist = 9, tapMaxMs = 240): TouchLookTracker {
+  let activePointerId: number | null = null;
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastY = 0;
+  let startTime = 0;
+  let lastMoveTime = 0;
+
+  return {
+    get activePointerId() {
+      return activePointerId;
+    },
+    get startX() {
+      return startX;
+    },
+    get startY() {
+      return startY;
+    },
+    get lastX() {
+      return lastX;
+    },
+    get lastY() {
+      return lastY;
+    },
+    get startTime() {
+      return startTime;
+    },
+    get lastMoveTime() {
+      return lastMoveTime;
+    },
+    start(pointerId, x, y, now, forceTakeover = false) {
+      if (activePointerId !== null && !forceTakeover) {
+        return false;
+      }
+      activePointerId = pointerId;
+      startX = lastX = x;
+      startY = lastY = y;
+      startTime = lastMoveTime = now;
+      return true;
+    },
+    move(pointerId, x, y, now) {
+      if (activePointerId === null || pointerId !== activePointerId) {
+        return null;
+      }
+      const dx = x - lastX;
+      const dy = y - lastY;
+      lastX = x;
+      lastY = y;
+      if (now !== undefined) {
+        lastMoveTime = now;
+      }
+      return { dx, dy };
+    },
+    end(pointerId, x, y, now) {
+      if (activePointerId === null || pointerId !== activePointerId) {
+        return null;
+      }
+      const moved = Math.hypot(x - startX, y - startY);
+      const dt = now - startTime;
+      activePointerId = null;
+      return { wasTap: moved < tapMaxDist && dt < tapMaxMs };
+    },
+    cancel(pointerId) {
+      if (activePointerId === null) return false;
+      if (pointerId !== undefined && pointerId !== activePointerId) return false;
+      activePointerId = null;
+      return true;
+    },
+    reset() {
+      activePointerId = null;
+    },
+  };
+}
+
 export interface TouchInputState {
   throttle: number;
   steer: number;
@@ -92,14 +191,11 @@ export function attachTouchControls(hooks: TouchControllerHooks): {
   const btnZoom = document.getElementById('tBtnZoom');
   const btnPause = document.getElementById('tBtnPause');
   const btnScore = document.getElementById('tBtnScore');
+  const lookSurface = document.getElementById('app');
 
+  const lookTracker = createTouchLookTracker(9, 240);
   let joyPointerId: number | null = null;
-  let lookPointerId: number | null = null;
-  let lookLastX = 0;
-  let lookLastY = 0;
-  let lookStartX = 0;
-  let lookStartY = 0;
-  let lookStartTime = 0;
+  let lookCaptureEl: Element | null = null;
   let firePointerId: number | null = null;
   let mgPointerId: number | null = null;
   let mgLastX = 0;
@@ -140,6 +236,20 @@ export function attachTouchControls(hooks: TouchControllerHooks): {
     setKnobVisual(out.knobX, out.knobY);
   };
 
+  const releaseLookCapture = (pointerId?: number) => {
+    const id = pointerId ?? lookTracker.activePointerId;
+    if (lookCaptureEl && id !== null) {
+      try {
+        if (typeof lookCaptureEl.hasPointerCapture !== 'function' || lookCaptureEl.hasPointerCapture(id)) {
+          lookCaptureEl.releasePointerCapture(id);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    lookCaptureEl = null;
+  };
+
   const resetJoystick = () => {
     joyPointerId = null;
     state.throttle = 0;
@@ -158,7 +268,8 @@ export function attachTouchControls(hooks: TouchControllerHooks): {
   const resetAll = () => {
     resetJoystick();
     resetMgJoystick();
-    lookPointerId = null;
+    releaseLookCapture();
+    lookTracker.reset();
     firePointerId = null;
     state.fireHeld = false;
     btnFire?.classList.remove('pressed');
@@ -294,40 +405,88 @@ export function attachTouchControls(hooks: TouchControllerHooks): {
   // Free-area camera & turret swipe anywhere outside touch controls/overlays
   const onDocPointerDown = (e: PointerEvent) => {
     if (!hooks.isTouchGameplayActive()) return;
-    if (lookPointerId !== null) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = e.target as HTMLElement | null;
-    if (target && target.closest('[data-touch-control="true"], #menu, #scoreboard, #console, #spectatorBar')) {
+    if (
+      target &&
+      target.closest('[data-touch-control="true"], button, input, select, a, #menu, #scoreboard, #console, #spectatorBar')
+    ) {
       return;
     }
-    lookPointerId = e.pointerId;
-    lookLastX = lookStartX = e.clientX;
-    lookLastY = lookStartY = e.clientY;
-    lookStartTime = performance.now();
+
+    const now = performance.now();
+    // Recover automatically if a prior pointer lost capture or stalled without pointerup
+    let staleLook = false;
+    if (lookTracker.activePointerId !== null) {
+      const hasCap =
+        lookCaptureEl && typeof lookCaptureEl.hasPointerCapture === 'function'
+          ? lookCaptureEl.hasPointerCapture(lookTracker.activePointerId)
+          : false;
+      if (!hasCap && now - lookTracker.lastMoveTime > 120) {
+        staleLook = true;
+      }
+    }
+
+    if (!lookTracker.start(e.pointerId, e.clientX, e.clientY, now, staleLook)) {
+      return;
+    }
+
+    const captureCandidate = (lookSurface && target && lookSurface.contains(target) ? lookSurface : target) || lookSurface;
+    lookCaptureEl = captureCandidate;
+    if (captureCandidate) {
+      try {
+        captureCandidate.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if pointer capture isn't supported for this synthetic/element event
+      }
+    }
   };
 
   const onDocPointerMove = (e: PointerEvent) => {
-    if (e.pointerId !== lookPointerId) return;
+    if (e.pointerId !== lookTracker.activePointerId) return;
     if (!hooks.isTouchGameplayActive()) {
-      lookPointerId = null;
+      releaseLookCapture(e.pointerId);
+      lookTracker.reset();
       return;
     }
-    const dx = e.clientX - lookLastX;
-    const dy = e.clientY - lookLastY;
-    lookLastX = e.clientX;
-    lookLastY = e.clientY;
-    if (dx !== 0 || dy !== 0) {
-      hooks.onLookDelta(dx, dy);
+    const delta = lookTracker.move(e.pointerId, e.clientX, e.clientY, performance.now());
+    if (delta && (delta.dx !== 0 || delta.dy !== 0)) {
+      hooks.onLookDelta(delta.dx, delta.dy);
     }
   };
 
   const onDocPointerUp = (e: PointerEvent) => {
-    if (e.pointerId !== lookPointerId) return;
-    const moved = Math.hypot(e.clientX - lookStartX, e.clientY - lookStartY);
-    const dt = performance.now() - lookStartTime;
-    lookPointerId = null;
-    if (moved < 9 && dt < 240 && hooks.onBinocTap) {
+    if (e.pointerId !== lookTracker.activePointerId) return;
+    releaseLookCapture(e.pointerId);
+    const res = lookTracker.end(e.pointerId, e.clientX, e.clientY, performance.now());
+    if (res?.wasTap && hooks.onBinocTap) {
       hooks.onBinocTap();
     }
+  };
+
+  const onDocPointerCancel = (e: PointerEvent) => {
+    if (e.pointerId !== lookTracker.activePointerId) return;
+    releaseLookCapture(e.pointerId);
+    lookTracker.cancel(e.pointerId);
+  };
+
+  const onDocLostCapture = (e: Event) => {
+    const pe = e as PointerEvent;
+    if (pe.pointerId !== undefined && pe.pointerId === lookTracker.activePointerId) {
+      lookCaptureEl = null;
+      lookTracker.cancel(pe.pointerId);
+    }
+  };
+
+  const onDocTouchMove = (e: TouchEvent) => {
+    if (!hooks.isTouchGameplayActive()) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('#menu, #scoreboard, #console, .panel')) return;
+    e.preventDefault();
+  };
+
+  const onVisibilityChange = () => {
+    if (document.hidden) resetAll();
   };
 
   joyBase?.addEventListener('pointerdown', onJoyDown);
@@ -360,7 +519,11 @@ export function attachTouchControls(hooks: TouchControllerHooks): {
   document.addEventListener('pointerdown', onDocPointerDown);
   document.addEventListener('pointermove', onDocPointerMove);
   document.addEventListener('pointerup', onDocPointerUp);
-  document.addEventListener('pointercancel', onDocPointerUp);
+  document.addEventListener('pointercancel', onDocPointerCancel);
+  document.addEventListener('lostpointercapture', onDocLostCapture);
+  document.addEventListener('touchmove', onDocTouchMove, { passive: false });
+  window.addEventListener('blur', resetAll);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   return {
     state,
@@ -397,7 +560,11 @@ export function attachTouchControls(hooks: TouchControllerHooks): {
       document.removeEventListener('pointerdown', onDocPointerDown);
       document.removeEventListener('pointermove', onDocPointerMove);
       document.removeEventListener('pointerup', onDocPointerUp);
-      document.removeEventListener('pointercancel', onDocPointerUp);
+      document.removeEventListener('pointercancel', onDocPointerCancel);
+      document.removeEventListener('lostpointercapture', onDocLostCapture);
+      document.removeEventListener('touchmove', onDocTouchMove);
+      window.removeEventListener('blur', resetAll);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     },
   };
 }

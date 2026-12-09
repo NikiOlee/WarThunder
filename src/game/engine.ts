@@ -1939,7 +1939,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   }
 
   function panArtilleryCursor(dxScreen: number, dyScreen: number) {
-    const scale = artyAlt * 0.0021 * settings.sens;
+    const sens = settings.controlMode === 'touch' ? settings.touchSens : settings.sens;
+    const scale = artyAlt * 0.0021 * sens;
     const rightX = -Math.cos(artyViewYaw);
     const rightZ = Math.sin(artyViewYaw);
     const fwdX = Math.sin(artyViewYaw);
@@ -2240,7 +2241,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         panArtilleryCursor(dx * 1.4, dy * 1.4);
         return;
       }
-      const s = 0.0042 * clamp(fovCur / 60, 0.06, 1) * settings.touchSens * (mode === 'third' || spectating ? 1 : settings.sensSniper);
+      const s = 0.0062 * clamp(fovCur / 60, 0.06, 1) * settings.touchSens * (mode === 'third' || spectating ? 1 : settings.sensSniper);
       cam.yaw -= dx * s;
       cam.pitch -= dy * s * (settings.invertY ? -1 : 1);
     },
@@ -2360,7 +2361,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     return tank.stats.muzzleVelocity;
   }
   function dropAngle(range: number) {
-    const t = range / (activePlayerMuzzleVelocity() * 0.97);
+    const t = range / Math.max(1, activePlayerMuzzleVelocity());
     return Math.atan2(0.5 * G * t * t, range);
   }
 
@@ -2557,15 +2558,17 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (hangarOpen) {
       menuAngle += dt * 0.24;
       const p = previewTank.root.position;
-      const dist = 11.2;
-      const height = 2.35 + Math.sin(menuAngle * 0.5) * 0.28;
-      camera.fov += (52 - camera.fov) * 0.1;
+      const portrait = camera.aspect < 0.85;
+      const dist = portrait ? 13.0 : 11.2;
+      const height = (portrait ? 2.85 : 2.35) + Math.sin(menuAngle * 0.5) * 0.28;
+      const targetFov = portrait ? 60 : 52;
+      camera.fov += (targetFov - camera.fov) * (isSoftwareGl ? 1 : 0.1);
       camera.updateProjectionMatrix();
-      const cx = clamp(p.x + Math.sin(menuAngle) * dist, -13.4, 13.4);
-      const cy = clamp(p.y + height, 1.5, 7.2);
-      const cz = clamp(p.z + Math.cos(menuAngle) * dist, -17.0, 17.0);
+      const cx = clamp(p.x + Math.sin(menuAngle) * dist, -14.2, 14.2);
+      const cy = clamp(p.y + height, 1.5, 7.6);
+      const cz = clamp(p.z + Math.cos(menuAngle) * dist, -17.5, 17.5);
       camera.position.set(cx, cy, cz);
-      camera.lookAt(p.x, p.y + 2.0, p.z);
+      camera.lookAt(p.x, p.y + (portrait ? 0.55 : 2.0), p.z);
       previewTank.root.visible = true;
       return;
     }
@@ -2629,23 +2632,28 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         g.lineTo(x0 + sx * arm, y0);
         g.stroke();
       }
+      const compactArty = W < 640 || H < 480;
+      const boxW = Math.min(252, W - 24);
+      const boxX = compactArty ? Math.round((W - boxW) * 0.5) : 18;
+      const boxY = compactArty ? Math.min(132, Math.max(88, Math.round(H * 0.16))) : 86;
+      const boxH = needAlign ? 94 : 76;
       g.fillStyle = 'rgba(12, 16, 14, 0.78)';
-      g.fillRect(18, 86, 252, needAlign ? 102 : 82);
+      g.fillRect(boxX, boxY, boxW, boxH);
       g.strokeStyle = 'rgba(255, 210, 122, 0.45)';
       g.lineWidth = 1;
-      g.strokeRect(18, 86, 252, needAlign ? 102 : 82);
-      g.font = 'bold 12px Consolas, monospace';
+      g.strokeRect(boxX, boxY, boxW, boxH);
+      g.font = compactArty ? 'bold 11px Consolas, monospace' : 'bold 12px Consolas, monospace';
       g.fillStyle = '#ffd27a';
       g.textAlign = 'left';
       g.textBaseline = 'top';
-      g.fillText(t('hudArtilleryMode').toUpperCase(), 28, 95);
-      g.font = '12px Consolas, monospace';
+      g.fillText(t('hudArtilleryMode').toUpperCase(), boxX + 10, boxY + 8);
+      g.font = compactArty ? '11px Consolas, monospace' : '12px Consolas, monospace';
       g.fillStyle = '#e5ece8';
-      g.fillText(`${t('hudArtyDist')} ${distRound} ${t('hudMetersUnit')} · ${t('hudArtyFlight')} ${flightRound}${t('hudSecShort')}`, 28, 117);
-      g.fillText(`${t('hudArtyAlt')} ${altRound} ${t('hudMetersUnit')} · ${t('hudArtyWheelHint')}`, 28, 137);
+      g.fillText(`${t('hudArtyDist')} ${distRound} ${t('hudMetersUnit')} · ${t('hudArtyFlight')} ${flightRound}${t('hudSecShort')}`, boxX + 10, boxY + 29);
+      g.fillText(`${t('hudArtyAlt')} ${altRound} ${t('hudMetersUnit')} · ${t('hudArtyWheelHint')}`, boxX + 10, boxY + 48);
       if (needAlign) {
         g.fillStyle = '#ff9c42';
-        g.fillText(t('hudArtyTurnHull'), 28, 158);
+        g.fillText(t('hudArtyTurnHull'), boxX + 10, boxY + 69);
       }
 
       const rx = cx;
@@ -2958,11 +2966,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     let dist = 0;
     for (let i = 0; i < maxSteps; i++) {
       _ip2.copy(_ip);
-      const sp = _iv.length();
-      _iv.multiplyScalar(Math.max(0, 1 - DRAG_K * sp * h));
       _iv.y -= G * h;
+      if (velocity > 0) {
+        const curLen = _iv.length();
+        if (curLen > 1e-4) _iv.multiplyScalar(velocity / curLen);
+      }
       _ip.addScaledVector(_iv, h);
-      dist += sp * h;
+      dist += velocity * h;
       const hit = world.segmentHit(_ip2, _ip);
       if (hit) return hit.point;
       if (dist >= maxR) return _ip;

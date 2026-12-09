@@ -1,8 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import {
   ALL_VOICE_CUES,
-  VOICE_ASSET_FILES,
+  ALL_VOICE_LANGUAGES,
+  VOICE_ASSET_FILES_BY_LANG,
+  normalizeVoiceLanguage,
   resolveAssetUrl,
   resolveVoiceAssetUrl,
   resolveVoiceCueForHit,
@@ -10,20 +14,30 @@ import {
 } from './voice.ts';
 
 describe('voice asset URL resolution', () => {
-  it('resolves all 11 attached mp3 files under root and subpath Vite bases', () => {
+  it('resolves all 11 attached mp3 files across ru, en, and sr under root and subpath Vite bases', () => {
     assert.equal(ALL_VOICE_CUES.length, 11);
+    assert.deepEqual(ALL_VOICE_LANGUAGES, ['ru', 'en', 'sr']);
+    assert.equal(normalizeVoiceLanguage('en'), 'en');
+    assert.equal(normalizeVoiceLanguage('sr'), 'sr');
+    assert.equal(normalizeVoiceLanguage('unknown'), 'ru');
+
     const seenFiles = new Set<string>();
-    for (const cue of ALL_VOICE_CUES) {
-      const file = VOICE_ASSET_FILES[cue];
-      assert.ok(file.startsWith('assets/aistudio/'));
-      assert.ok(file.endsWith('.mp3'));
-      assert.ok(!seenFiles.has(file), `duplicate asset file ${file}`);
-      seenFiles.add(file);
-      assert.equal(resolveVoiceAssetUrl(cue, '/'), `/${file}`);
-      assert.equal(resolveVoiceAssetUrl(cue, '/WarThunder/'), `/WarThunder/${file}`);
-      assert.equal(resolveVoiceAssetUrl(cue, '/WarThunder'), `/WarThunder/${file}`);
+    for (const lang of ALL_VOICE_LANGUAGES) {
+      for (const cue of ALL_VOICE_CUES) {
+        const file = VOICE_ASSET_FILES_BY_LANG[lang][cue];
+        assert.ok(file.startsWith(`assets/voice/${lang}/`));
+        assert.ok(file.endsWith('.mp3'));
+        assert.ok(!seenFiles.has(file), `duplicate asset file ${file}`);
+        seenFiles.add(file);
+        assert.ok(existsSync(path.join('public', file)), `missing audio file public/${file}`);
+        assert.equal(resolveVoiceAssetUrl(cue, lang, '/'), `/${file}`);
+        assert.equal(resolveVoiceAssetUrl(cue, lang, '/WarThunder/'), `/WarThunder/${file}`);
+        assert.equal(resolveVoiceAssetUrl(cue, lang, '/WarThunder'), `/WarThunder/${file}`);
+      }
     }
-    assert.equal(resolveAssetUrl('/assets/aistudio/test.mp3', '/sub/'), '/sub/assets/aistudio/test.mp3');
+    // Backward-compatible signature with baseUrl as 2nd arg defaults to Russian
+    assert.equal(resolveVoiceAssetUrl('pen', '/WarThunder/'), `/WarThunder/${VOICE_ASSET_FILES_BY_LANG.ru.pen}`);
+    assert.equal(resolveAssetUrl('/assets/voice/en/pen.mp3', '/sub/'), '/sub/assets/voice/en/pen.mp3');
   });
 });
 

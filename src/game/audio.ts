@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { settings, onSettings } from './settings';
-import { ALL_VOICE_CUES, resolveVoiceAssetUrl, type VoiceCueId } from './voice';
+import { getLanguage } from './i18n';
+import {
+  ALL_VOICE_CUES,
+  normalizeVoiceLanguage,
+  resolveVoiceAssetUrl,
+  type VoiceCueId,
+  type VoiceLanguage,
+} from './voice';
 
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -113,14 +120,19 @@ class AudioSys {
   private bossDistNode: WaveShaperNode | null = null;
   private bossDriveGain: GainNode | null = null;
   noiseBuf!: AudioBuffer;
-  private voiceBuffers = new Map<VoiceCueId, AudioBuffer>();
-  private voiceLoads = new Map<VoiceCueId, Promise<AudioBuffer | null>>();
+  private voiceBuffers = new Map<string, AudioBuffer>();
+  private voiceLoads = new Map<string, Promise<AudioBuffer | null>>();
   private activeVoiceSource: AudioBufferSourceNode | null = null;
   private activeVoiceGain: GainNode | null = null;
   private voiceToken = 0;
 
   constructor() {
-    onSettings(() => this.applyVolumes());
+    onSettings((k) => {
+      this.applyVolumes();
+      if (k === 'language' || k === '*') {
+        this.preloadVoices(getLanguage());
+      }
+    });
   }
 
   init(): boolean {
@@ -507,36 +519,39 @@ class AudioSys {
     }
   }
 
-  preloadVoices(): void {
+  preloadVoices(lang: VoiceLanguage = getLanguage()): void {
     if (!this.ctx || typeof fetch !== 'function') return;
+    const normLang = normalizeVoiceLanguage(lang);
     for (const cue of ALL_VOICE_CUES) {
-      void this._loadVoice(cue);
+      void this._loadVoice(cue, normLang);
     }
   }
 
-  private _loadVoice(cue: VoiceCueId): Promise<AudioBuffer | null> {
-    const cached = this.voiceBuffers.get(cue);
+  private _loadVoice(cue: VoiceCueId, lang: VoiceLanguage = getLanguage()): Promise<AudioBuffer | null> {
+    const normLang = normalizeVoiceLanguage(lang);
+    const cacheKey = `${normLang}:${cue}`;
+    const cached = this.voiceBuffers.get(cacheKey);
     if (cached) return Promise.resolve(cached);
-    const pending = this.voiceLoads.get(cue);
+    const pending = this.voiceLoads.get(cacheKey);
     if (pending) return pending;
     const ctx = this.ctx;
     if (!ctx || typeof fetch !== 'function') return Promise.resolve(null);
 
-    const req = fetch(resolveVoiceAssetUrl(cue))
+    const req = fetch(resolveVoiceAssetUrl(cue, normLang))
       .then((res) => {
         if (!res.ok) throw new Error(`Voice HTTP ${res.status}`);
         return res.arrayBuffer();
       })
       .then((buf) => ctx.decodeAudioData(buf))
       .then((decoded) => {
-        this.voiceBuffers.set(cue, decoded);
+        this.voiceBuffers.set(cacheKey, decoded);
         return decoded;
       })
       .catch(() => {
-        this.voiceLoads.delete(cue);
+        this.voiceLoads.delete(cacheKey);
         return null;
       });
-    this.voiceLoads.set(cue, req);
+    this.voiceLoads.set(cacheKey, req);
     return req;
   }
 
@@ -566,10 +581,12 @@ class AudioSys {
     }
   }
 
-  playVoice(cue: VoiceCueId, vol = 1.05): void {
+  playVoice(cue: VoiceCueId, vol = 1.05, lang: VoiceLanguage = getLanguage()): void {
     if (!this.ctx && !this.init()) return;
     const ctx = this.ctx;
     if (!ctx) return;
+    const normLang = normalizeVoiceLanguage(lang);
+    const cacheKey = `${normLang}:${cue}`;
     const resumePromise = ctx.state === 'suspended' ? ctx.resume().catch(() => {}) : null;
     this.stopVoice();
     const token = this.voiceToken;
@@ -598,7 +615,7 @@ class AudioSys {
       src.start(this.ctx.currentTime + 0.01);
     };
 
-    const cached = this.voiceBuffers.get(cue);
+    const cached = this.voiceBuffers.get(cacheKey);
     if (cached) {
       if (resumePromise) {
         void resumePromise.then(() => startBuffer(cached));
@@ -606,7 +623,7 @@ class AudioSys {
         startBuffer(cached);
       }
     } else {
-      const loadPromise = this._loadVoice(cue);
+      const loadPromise = this._loadVoice(cue, normLang);
       if (resumePromise) {
         void Promise.all([resumePromise, loadPromise]).then(([, buf]) => startBuffer(buf));
       } else {

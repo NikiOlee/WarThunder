@@ -11,19 +11,33 @@ export type VoiceCueId =
   | 'playerDeath'
   | 'barrelDamaged';
 
-export const VOICE_ASSET_FILES: Record<VoiceCueId, string> = {
-  pen: 'assets/aistudio/_______________7aea75d7.mp3',
-  nopen: 'assets/aistudio/_____________ce0cc293.mp3',
-  ricochet: 'assets/aistudio/________5c0da93c.mp3',
-  destroy: 'assets/aistudio/________________02a2ec0a.mp3',
-  skyEaster: 'assets/aistudio/__________________________________8d242bda.mp3',
-  fuelExplosion: 'assets/aistudio/_________________d392ba4d.mp3',
-  trackDamaged: 'assets/aistudio/____________________2c1a54d0.mp3',
-  miss: 'assets/aistudio/_____46d25dca.mp3',
-  weWereHit: 'assets/aistudio/_____________dff064b6.mp3',
-  playerDeath: 'assets/aistudio/___c8173ae0.mp3',
-  barrelDamaged: 'assets/aistudio/________________c0c5ae89.mp3',
+export type VoiceLanguage = 'ru' | 'en' | 'sr';
+
+export const ALL_VOICE_LANGUAGES: ReadonlyArray<VoiceLanguage> = ['ru', 'en', 'sr'];
+
+function buildLangVoiceMap(lang: VoiceLanguage): Record<VoiceCueId, string> {
+  return {
+    pen: `assets/voice/${lang}/pen.mp3`,
+    nopen: `assets/voice/${lang}/nopen.mp3`,
+    ricochet: `assets/voice/${lang}/ricochet.mp3`,
+    destroy: `assets/voice/${lang}/destroy.mp3`,
+    skyEaster: `assets/voice/${lang}/skyEaster.mp3`,
+    fuelExplosion: `assets/voice/${lang}/fuelExplosion.mp3`,
+    trackDamaged: `assets/voice/${lang}/trackDamaged.mp3`,
+    miss: `assets/voice/${lang}/miss.mp3`,
+    weWereHit: `assets/voice/${lang}/weWereHit.mp3`,
+    playerDeath: `assets/voice/${lang}/playerDeath.mp3`,
+    barrelDamaged: `assets/voice/${lang}/barrelDamaged.mp3`,
+  };
+}
+
+export const VOICE_ASSET_FILES_BY_LANG: Record<VoiceLanguage, Record<VoiceCueId, string>> = {
+  ru: buildLangVoiceMap('ru'),
+  en: buildLangVoiceMap('en'),
+  sr: buildLangVoiceMap('sr'),
 };
+
+export const VOICE_ASSET_FILES: Record<VoiceCueId, string> = VOICE_ASSET_FILES_BY_LANG.ru;
 
 export const ALL_VOICE_CUES: ReadonlyArray<VoiceCueId> = [
   'pen',
@@ -39,6 +53,10 @@ export const ALL_VOICE_CUES: ReadonlyArray<VoiceCueId> = [
   'barrelDamaged',
 ];
 
+export function normalizeVoiceLanguage(lang?: string): VoiceLanguage {
+  return lang === 'en' || lang === 'sr' ? lang : 'ru';
+}
+
 export function resolveAssetUrl(relativePath: string, baseUrl?: string): string {
   const envBase = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL;
   const rawBase = baseUrl !== undefined ? baseUrl : envBase || '/';
@@ -47,8 +65,15 @@ export function resolveAssetUrl(relativePath: string, baseUrl?: string): string 
   return `${normalizedBase}${cleanRel}`;
 }
 
-export function resolveVoiceAssetUrl(cue: VoiceCueId, baseUrl?: string): string {
-  return resolveAssetUrl(VOICE_ASSET_FILES[cue], baseUrl);
+export function resolveVoiceAssetUrl(
+  cue: VoiceCueId,
+  langOrBase: VoiceLanguage | string = 'ru',
+  baseUrl?: string,
+): string {
+  const isLang = langOrBase === 'ru' || langOrBase === 'en' || langOrBase === 'sr';
+  const lang: VoiceLanguage = isLang ? langOrBase : 'ru';
+  const resolvedBase = isLang ? baseUrl : langOrBase;
+  return resolveAssetUrl(VOICE_ASSET_FILES_BY_LANG[lang][cue], resolvedBase);
 }
 
 export interface VoiceHitContext {

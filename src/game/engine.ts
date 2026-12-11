@@ -1624,7 +1624,16 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   const unlockMenuMusic = () => {
     if (audio.init() && state === 'menu') audio.music('menu');
   };
+  const unlockAudioCapture = () => {
+    if (!audio.ctx) {
+      if (audio.init() && state === 'menu') audio.music('menu');
+    } else if (audio.ctx.state !== 'running') {
+      audio.resume();
+    }
+  };
   addEventListener('pointerdown', unlockMenuMusic, { once: true });
+  addEventListener('pointerdown', unlockAudioCapture, { capture: true, passive: true });
+  addEventListener('keydown', unlockAudioCapture, { capture: true, passive: true });
 
   const onPointerLockChange = () => {
     if (settings.controlMode === 'touch') return;
@@ -2244,6 +2253,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       const s = 0.0062 * clamp(fovCur / 60, 0.06, 1) * settings.touchSens * (mode === 'third' || spectating ? 1 : settings.sensSniper);
       cam.yaw -= dx * s;
       cam.pitch -= dy * s * (settings.invertY ? -1 : 1);
+    },
+    onFireTap: () => {
+      if (!spectating && !consoleOpen && !scoreboardOpen) {
+        fireQueued = true;
+      }
     },
     onBinocTap: () => {
       if (scoreboardOpen || spectating) return;
@@ -6341,6 +6355,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     unsubSettings();
     unsubAccount();
     removeEventListener('pointerdown', unlockMenuMusic);
+    removeEventListener('pointerdown', unlockAudioCapture, { capture: true });
+    removeEventListener('keydown', unlockAudioCapture, { capture: true });
     document.removeEventListener('pointerlockchange', onPointerLockChange);
     document.removeEventListener('pointerlockerror', onPointerLockError);
     removeEventListener('keydown', onKeyDown);

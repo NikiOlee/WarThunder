@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
   ALL_VOICE_CUES,
@@ -29,7 +29,9 @@ describe('voice asset URL resolution', () => {
         assert.ok(file.endsWith('.mp3'));
         assert.ok(!seenFiles.has(file), `duplicate asset file ${file}`);
         seenFiles.add(file);
-        assert.ok(existsSync(path.join('public', file)), `missing audio file public/${file}`);
+        const diskPath = path.join('public', file);
+        assert.ok(existsSync(diskPath), `missing audio file ${diskPath}`);
+        assert.ok(statSync(diskPath).size > 15000, `audio file too small ${diskPath}`);
         assert.equal(resolveVoiceAssetUrl(cue, lang, '/'), `/${file}`);
         assert.equal(resolveVoiceAssetUrl(cue, lang, '/WarThunder/'), `/WarThunder/${file}`);
         assert.equal(resolveVoiceAssetUrl(cue, lang, '/WarThunder'), `/WarThunder/${file}`);

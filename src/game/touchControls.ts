@@ -152,6 +152,7 @@ export interface TouchInputState {
 export interface TouchControllerHooks {
   isTouchGameplayActive: () => boolean;
   onLookDelta: (dx: number, dy: number) => void;
+  onFireTap?: () => void;
   onBinocTap?: () => void;
   onToggleSniper: () => void;
   onToggleBinoc: () => void;
@@ -312,6 +313,7 @@ export function attachTouchControls(hooks: TouchControllerHooks): {
     e.stopPropagation();
     firePointerId = e.pointerId;
     state.fireHeld = true;
+    hooks.onFireTap?.();
     btnFire?.classList.add('pressed');
     try {
       btnFire?.setPointerCapture(e.pointerId);

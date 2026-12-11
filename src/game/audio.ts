@@ -124,6 +124,7 @@ class AudioSys {
   private voiceLoads = new Map<string, Promise<AudioBuffer | null>>();
   private activeVoiceSource: AudioBufferSourceNode | null = null;
   private activeVoiceGain: GainNode | null = null;
+  private activeVoiceEl: HTMLAudioElement | null = null;
   private voiceToken = 0;
 
   constructor() {
@@ -183,10 +184,10 @@ class AudioSys {
     this.cam = cam;
   }
   suspend(): void {
-    if (this.ctx && this.ctx.state === 'running') this.ctx.suspend();
+    if (this.ctx && this.ctx.state === 'running') void this.ctx.suspend().catch(() => {});
   }
   resume(): void {
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx && this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
   }
 
   private _noise(): AudioBufferSourceNode {
@@ -542,7 +543,7 @@ class AudioSys {
         if (!res.ok) throw new Error(`Voice HTTP ${res.status}`);
         return res.arrayBuffer();
       })
-      .then((buf) => ctx.decodeAudioData(buf))
+      .then((buf) => ctx.decodeAudioData(buf.slice(0)))
       .then((decoded) => {
         this.voiceBuffers.set(cacheKey, decoded);
         return decoded;
@@ -579,19 +580,51 @@ class AudioSys {
       }
       this.activeVoiceGain = null;
     }
+    if (this.activeVoiceEl) {
+      try {
+        this.activeVoiceEl.pause();
+        this.activeVoiceEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      this.activeVoiceEl = null;
+    }
   }
 
-  playVoice(cue: VoiceCueId, vol = 1.05, lang: VoiceLanguage = getLanguage()): void {
+  private _playVoiceHtmlFallback(cue: VoiceCueId, lang: VoiceLanguage, vol: number, token: number): void {
+    if (typeof Audio !== 'function' || token !== this.voiceToken) return;
+    const effVol = clamp(settings.master * settings.sfx * vol, 0, 1);
+    if (effVol <= 0.001) return;
+    try {
+      const el = new Audio(resolveVoiceAssetUrl(cue, lang));
+      el.volume = effVol;
+      this.activeVoiceEl = el;
+      el.onended = () => {
+        if (this.activeVoiceEl === el) this.activeVoiceEl = null;
+      };
+      void el.play().catch(() => {
+        if (this.activeVoiceEl === el) this.activeVoiceEl = null;
+      });
+    } catch {
+      // ignore fallback errors
+    }
+  }
+
+  playVoice(cue: VoiceCueId, vol = 1.3, lang: VoiceLanguage = getLanguage()): void {
     if (!this.ctx && !this.init()) return;
     const ctx = this.ctx;
     if (!ctx) return;
     const normLang = normalizeVoiceLanguage(lang);
     const cacheKey = `${normLang}:${cue}`;
-    const resumePromise = ctx.state === 'suspended' ? ctx.resume().catch(() => {}) : null;
+    const resumePromise = ctx.state !== 'running' ? ctx.resume().catch(() => {}) : null;
     this.stopVoice();
     const token = this.voiceToken;
     const startBuffer = (buffer: AudioBuffer | null) => {
-      if (!buffer || token !== this.voiceToken || !this.ctx || this.ctx.state !== 'running') return;
+      if (token !== this.voiceToken || !this.ctx) return;
+      if (!buffer || this.ctx.state !== 'running') {
+        this._playVoiceHtmlFallback(cue, normLang, vol, token);
+        return;
+      }
       const src = this.ctx.createBufferSource();
       const g = this.ctx.createGain();
       src.buffer = buffer;

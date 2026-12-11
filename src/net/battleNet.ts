@@ -74,6 +74,7 @@ export type NetBattleStatus = 'idle' | 'signaling' | 'waiting' | 'starting' | 'l
 export interface NetBattleSnapshot {
   status: NetBattleStatus;
   matchId: string | null;
+  mode: NetMode | null;
   message: string;
   players: NetPlayerInfo[];
   connected: string[];
@@ -120,6 +121,7 @@ export class NetBattleController {
     return {
       status: this.status,
       matchId: this.matchId,
+      mode: this.match?.mode ?? null,
       message: this.message,
       players: this.activePlayers,
       connected: [...this.connected],

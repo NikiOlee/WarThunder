@@ -73,6 +73,27 @@ function getLocalizedTabs(): Record<string, { label: string; items: SettingItem[
         { k: 'music', t: 'range', l: t('setMusic'), min: 0, max: 1, step: 0.05, pct: true },
         { k: 'sfx', t: 'range', l: t('setSfx'), min: 0, max: 1, step: 0.05, pct: true },
         { k: 'engine', t: 'range', l: t('setEngine'), min: 0, max: 1, step: 0.05, pct: true },
+        { t: 'section', l: t('voiceSecHead') },
+        { k: 'voiceEnabled', t: 'check', l: t('setVoiceEnabled') },
+        {
+          k: 'voiceInputMode',
+          t: 'select',
+          l: t('setVoiceMode'),
+          opts: [
+            ['vad', t('voiceModeVad')],
+            ['ptt', t('voiceModePtt')],
+          ],
+        },
+        { k: 'voiceVolume', t: 'range', l: t('setVoiceVol'), min: 0, max: 1, step: 0.05, pct: true },
+        {
+          k: 'voiceChannel',
+          t: 'select',
+          l: t('setVoiceChannel'),
+          opts: [
+            ['team', t('voiceChanTeam')],
+            ['all', t('voiceChanAll')],
+          ],
+        },
       ],
     },
     controls: {

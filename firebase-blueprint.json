@@ -534,6 +534,76 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "nickname", "role", "text", "createdAt"]
+    },
+    "UserPrivateNetwork": {
+      "title": "UserPrivateNetwork",
+      "description": "PII-isolated private network metadata containing the player's latest IP, masked IP, and SHA-256 IP hash (visible only to the user or rank >= 8 administrators).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "lastIp": { "type": "string", "maxLength": 64 },
+        "maskedIp": { "type": "string", "maxLength": 64 },
+        "ipHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "lastIp", "maskedIp", "ipHash", "updatedAt"]
+    },
+    "PublicIpBan": {
+      "title": "PublicIpBan",
+      "description": "Zero-PII IP ban enforcement lookup keyed by SHA-256 IP hash.",
+      "type": "object",
+      "properties": {
+        "ipHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "active": { "type": "boolean" },
+        "permanent": { "type": "boolean" },
+        "expiresAtMs": { "type": ["integer", "null"] },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ipHash", "active", "permanent", "reason", "createdAt", "updatedAt"]
+    },
+    "IpBanAdminRecord": {
+      "title": "IpBanAdminRecord",
+      "description": "Staff-only (rank >= 8) IP ban management and audit record.",
+      "type": "object",
+      "properties": {
+        "ipHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "ip": { "type": "string", "maxLength": 64 },
+        "maskedIp": { "type": "string", "maxLength": 64 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetNick": { "type": "string", "maxLength": 20 },
+        "targetRole": { "type": "string", "maxLength": 32 },
+        "active": { "type": "boolean" },
+        "permanent": { "type": "boolean" },
+        "expiresAtMs": { "type": ["integer", "null"] },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "bannedByUid": { "type": "string", "maxLength": 128 },
+        "bannedByNick": { "type": "string", "minLength": 3, "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ipHash", "ip", "maskedIp", "active", "permanent", "reason",
+        "bannedByUid", "bannedByNick", "createdAt", "updatedAt"
+      ]
+    },
+    "VoiceSignalDoc": {
+      "title": "VoiceSignalDoc",
+      "description": "Ephemeral WebRTC peer-to-peer audio mesh signaling document keyed deterministically by sorted UIDs.",
+      "type": "object",
+      "properties": {
+        "pairId": { "type": "string", "maxLength": 260 },
+        "from": { "type": "string", "maxLength": 128 },
+        "to": { "type": "string", "maxLength": 128 },
+        "sessionEpoch": { "type": "integer" },
+        "offer": { "type": ["object", "null"] },
+        "answer": { "type": ["object", "null"] },
+        "fromCandidates": { "type": "array" },
+        "toCandidates": { "type": "array" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["pairId", "from", "to", "sessionEpoch", "updatedAt"]
     }
   },
   "firestore": {
@@ -548,6 +618,18 @@
     "/users/{userId}/seenAnnouncements/{announcementId}": {
       "schema": { "$ref": "#/entities/SeenAnnouncement" },
       "description": "Per-account seen tracking for startup announcements."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateNetwork" },
+      "description": "PII-isolated private user network record (docId == 'network'), readable only by the user or rank >= 8 administrators."
+    },
+    "/ipBans/{ipHash}": {
+      "schema": { "$ref": "#/entities/PublicIpBan" },
+      "description": "Zero-PII public IP ban lookup keyed by SHA-256 hash of the normalized IP."
+    },
+    "/ipBanAdminRecords/{ipHash}": {
+      "schema": { "$ref": "#/entities/IpBanAdminRecord" },
+      "description": "Staff-only (rank >= 8) IP ban management metadata and active ban roster."
     },
     "/nicknames/{nicknameLower}": {
       "schema": { "$ref": "#/entities/NicknameReservation" },
@@ -609,6 +691,10 @@
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Squad lobby chat restricted to current party members."
     },
+    "/parties/{partyId}/voiceSignals/{pairId}": {
+      "schema": { "$ref": "#/entities/VoiceSignalDoc" },
+      "description": "WebRTC peer-to-peer audio mesh signaling documents for squad members."
+    },
     "/partyInvites/{inviteId}": {
       "schema": { "$ref": "#/entities/PartyInvite" },
       "description": "Direct friend party invitations keyed by {partyId}_{toUid}."
@@ -624,6 +710,10 @@
     "/matches/{matchId}/signals/{signalId}": {
       "schema": { "$ref": "#/entities/SignalDoc" },
       "description": "Ephemeral WebRTC SDP and ICE signaling documents."
+    },
+    "/matches/{matchId}/voiceSignals/{pairId}": {
+      "schema": { "$ref": "#/entities/VoiceSignalDoc" },
+      "description": "WebRTC peer-to-peer audio mesh signaling documents for match participants."
     },
     "/matches/{matchId}/chatAll/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },

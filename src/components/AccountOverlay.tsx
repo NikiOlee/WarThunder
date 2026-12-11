@@ -20,6 +20,13 @@ import {
   type SavedAccountEntry,
 } from '../firebase/accountStore';
 import { buildPlusAliasEmail, OWNER_DEVELOPER_EMAIL } from '../firebase/accountValidation';
+import {
+  getIpBanSnapshot,
+  initIpBanMonitor,
+  refreshCurrentIpBan,
+  subscribeCurrentIpBan,
+  type CurrentIpBanSnapshot,
+} from '../firebase/ipBanStore';
 import { getRoleRank, type ModerationTabId } from '../firebase/roles';
 import { getLanguage, setLanguage, t } from '../game/i18n';
 import { onSettings, type SupportedLanguage } from '../game/settings';
@@ -55,13 +62,23 @@ export function AccountOverlay() {
   const [switchPassword, setSwitchPassword] = useState('');
   const [modOpen, setModOpen] = useState(false);
   const [modTab, setModTab] = useState<ModerationTabId>('contests');
+  const [ipBan, setIpBan] = useState<CurrentIpBanSnapshot>(() => getIpBanSnapshot());
 
   useEffect(() => {
     initAccountStore();
-    return subscribeAccount((next) => {
+    initIpBanMonitor();
+    const unsubIp = subscribeCurrentIpBan((nextIp) => {
+      setIpBan(nextIp);
+      if (nextIp.active) {
+        setProfileOpen(false);
+        setModOpen(false);
+        document.body.dataset.auth = 'ip_banned';
+      }
+    });
+    const unsubAcc = subscribeAccount((next) => {
       setSnap(next);
       setSavedAccounts(getSavedAccounts());
-      document.body.dataset.auth = next.status;
+      document.body.dataset.auth = getIpBanSnapshot().active ? 'ip_banned' : next.status;
       if (next.status === 'authenticated' || next.status === 'guest') {
         setErrorMsg(null);
       }
@@ -72,6 +89,10 @@ export function AccountOverlay() {
         setModOpen(false);
       }
     });
+    return () => {
+      unsubIp();
+      unsubAcc();
+    };
   }, []);
 
   useEffect(() => {
@@ -141,6 +162,8 @@ export function AccountOverlay() {
     try {
       await enterGuestMode();
       setPassword('');
+    } catch (err) {
+      setErrorMsg((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -337,6 +360,70 @@ export function AccountOverlay() {
       setBusy(false);
     }
   };
+
+  const handleRecheckIpBan = async () => {
+    clearAlerts();
+    setBusy(true);
+    try {
+      await refreshCurrentIpBan();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (ipBan.active) {
+    return (
+      <div className="auth-gate" data-testid="auth-gate">
+        <div className="panel auth-panel" data-testid="auth-panel">
+          <div className="auth-lang-bar" role="group" aria-label={t('authLangAria')}>
+            {(['ru', 'sr', 'en'] as SupportedLanguage[]).map((code) => (
+              <button
+                key={code}
+                type="button"
+                className={'auth-lang-btn' + (lang === code ? ' on' : '')}
+                onClick={() => switchLang(code)}
+              >
+                {code.toUpperCase()}
+              </button>
+            ))}
+          </div>
+
+          <h1>IRON &amp; SKY</h1>
+
+          <div data-testid="auth-ip-banned">
+            <div className="tag">{t('authTagIpBanned')}</div>
+            <div className="auth-alert auth-alert-err" role="alert">
+              {t('authIpBannedText', { reason: ipBan.reason || '-' })}
+            </div>
+            <div className="auth-sub">
+              {ipBan.permanent
+                ? t('ipBanPermanentLabel')
+                : t('ipBanUntilLabel', {
+                    date: ipBan.expiresAtMs ? new Date(ipBan.expiresAtMs).toLocaleString() : '-',
+                  })}
+              {ipBan.maskedIp ? ` · ${ipBan.maskedIp}` : ''}
+            </div>
+            <div className="auth-actions-row">
+              <button
+                type="button"
+                className="btn"
+                onClick={handleRecheckIpBan}
+                disabled={busy || ipBan.checking}
+                data-testid="btn-recheck-ip-ban"
+              >
+                {busy || ipBan.checking ? t('authChecking') : t('ipBanRecheckBtn')}
+              </button>
+              {snap.user && (
+                <button type="button" className="btn dim" onClick={handleLogout} disabled={busy}>
+                  {busy ? t('authLoggingOut') : t('authBtnLogoutShort')}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // 1. Unauthenticated / Verification / Loading gate (Guest skips gate and plays offline)
   if (snap.status !== 'authenticated' && snap.status !== 'guest') {

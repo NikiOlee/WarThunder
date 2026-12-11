@@ -9,6 +9,17 @@ import {
   type PlayerProfile,
 } from '../firebase/accountStore';
 import {
+  banIpAddress,
+  fetchIpBanAdminRecords,
+  unbanIpAddress,
+  type IpBanAdminEntry,
+} from '../firebase/ipBanStore';
+import {
+  IP_BAN_DURATIONS,
+  isIpBanActive,
+  type IpBanDurationId,
+} from '../firebase/ipBanUtils';
+import {
   awardContestWinner,
   createAnnouncement,
   createContest,
@@ -86,7 +97,9 @@ type AdminCmdAction =
   | 'grant_tank'
   | 'reset_stats'
   | 'set_ban'
-  | 'set_mute';
+  | 'set_mute'
+  | 'ban_ip'
+  | 'unban_ip';
 
 function tabLabel(tab: ModerationTabId): string {
   switch (tab) {
@@ -130,6 +143,16 @@ function muteDurationLabel(id: MuteDurationId): string {
     case '7d': return t('modMute7d');
     case 'perm': return t('modMutePerm');
     case 'unmute': return t('modMuteUnmute');
+  }
+}
+
+function ipBanDurationLabel(id: IpBanDurationId): string {
+  switch (id) {
+    case '1h': return t('modMute1h');
+    case '24h': return t('modMute24h');
+    case '7d': return t('modMute7d');
+    case '30d': return t('modIpDur30d');
+    case 'perm': return t('modMutePerm');
   }
 }
 
@@ -235,6 +258,10 @@ export function ModerationCenterOverlay({
   const [cmdReasonCategory, setCmdReasonCategory] = useState<DeputyReasonCategory>('contest_reward');
   const [cmdReason, setCmdReason] = useState('');
   const [cmdTargetResult, setCmdTargetResult] = useState<AdminTargetSummary | null>(null);
+  const [cmdIpInput, setCmdIpInput] = useState('');
+  const [cmdIpDuration, setCmdIpDuration] = useState<IpBanDurationId>('24h');
+  const [ipBans, setIpBans] = useState<IpBanAdminEntry[]>([]);
+  const [ipUnbanNotes, setIpUnbanNotes] = useState<Record<string, string>>({});
 
   // Announcements state
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
@@ -304,6 +331,10 @@ export function ModerationCenterOverlay({
           ]);
           setTasks(tList);
           if (rList.length > 0) setRoster(rList);
+        } else if (tabToLoad === 'moderation') {
+          if (rank >= 8) {
+            setIpBans(await fetchIpBanAdminRecords());
+          }
         } else if (tabToLoad === 'announcements') {
           setAnnouncements(await fetchAllAnnouncements(profile.role));
         } else if (tabToLoad === 'roster') {
@@ -552,6 +583,57 @@ export function ModerationCenterOverlay({
     setNotice(null);
     setBusy(true);
     try {
+      if (cmdAction === 'ban_ip') {
+        let resolvedTarget = cmdTargetResult;
+        if (cmdTargetNick.trim()) {
+          resolvedTarget = await runAdminCommand({
+            action: 'lookup_player',
+            targetNickname: cmdTargetNick.trim(),
+          });
+          setCmdTargetResult(resolvedTarget);
+        }
+        const entry = await banIpAddress({
+          actorUid: profile.uid,
+          actorNick: profile.nickname,
+          actorRole: profile.role,
+          ip: cmdIpInput.trim() || resolvedTarget?.lastIp,
+          targetUid: resolvedTarget?.uid,
+          targetNick: resolvedTarget?.nickname,
+          targetRole: resolvedTarget?.role,
+          duration: cmdIpDuration,
+          reason: cmdReason,
+        });
+        setCmdReason('');
+        setCmdIpInput('');
+        setNotice({ type: 'ok', text: t('modOkIpBanned', { ip: entry.maskedIp }) });
+        if (rank >= 8) setIpBans(await fetchIpBanAdminRecords());
+        return;
+      }
+
+      if (cmdAction === 'unban_ip') {
+        let ipOrHash = cmdIpInput.trim();
+        if (!ipOrHash && cmdTargetNick.trim()) {
+          const resolvedTarget = await runAdminCommand({
+            action: 'lookup_player',
+            targetNickname: cmdTargetNick.trim(),
+          });
+          setCmdTargetResult(resolvedTarget);
+          ipOrHash = resolvedTarget.lastIp || '';
+        }
+        const res = await unbanIpAddress({
+          actorUid: profile.uid,
+          actorNick: profile.nickname,
+          actorRole: profile.role,
+          ipOrHash,
+          reason: cmdReason,
+        });
+        setCmdReason('');
+        setCmdIpInput('');
+        setNotice({ type: 'ok', text: t('modOkIpUnbanned', { ip: res.maskedIp }) });
+        if (rank >= 8) setIpBans(await fetchIpBanAdminRecords());
+        return;
+      }
+
       const target = await runAdminCommand({
         action: cmdAction,
         targetNickname: cmdTargetNick,
@@ -568,6 +650,27 @@ export function ModerationCenterOverlay({
         setCmdReason('');
         setNotice({ type: 'ok', text: t('authMsgCmdDone', { nick: target.nickname }) });
       }
+    } catch (err) {
+      setNotice({ type: 'err', text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleQuickUnbanIp = async (entry: IpBanAdminEntry) => {
+    setNotice(null);
+    setBusy(true);
+    try {
+      const reason = (ipUnbanNotes[entry.ipHash] || t('modIpDefaultUnbanReason')).trim();
+      const res = await unbanIpAddress({
+        actorUid: profile.uid,
+        actorNick: profile.nickname,
+        actorRole: profile.role,
+        ipOrHash: entry.ipHash,
+        reason,
+      });
+      setNotice({ type: 'ok', text: t('modOkIpUnbanned', { ip: res.maskedIp }) });
+      setIpBans(await fetchIpBanAdminRecords());
     } catch (err) {
       setNotice({ type: 'err', text: (err as Error).message });
     } finally {
@@ -1338,8 +1441,8 @@ export function ModerationCenterOverlay({
 
           {/* ================ 6. MODERATION ACTIONS ================ */}
           {activeTab === 'moderation' && (
-            <form onSubmit={handleAdminCommand} className="mod-stack">
-              <div className="mod-card">
+            <div className="mod-stack">
+              <form onSubmit={handleAdminCommand} className="mod-card">
                 <div className="mod-hint-ok">
                   {rank >= 13
                     ? t('modScopeOwner')
@@ -1359,9 +1462,9 @@ export function ModerationCenterOverlay({
                     value={cmdTargetNick}
                     onChange={(e) => setCmdTargetNick(e.target.value)}
                     placeholder={t('authCmdTargetPlaceholder')}
-                    minLength={3}
+                    minLength={cmdAction === 'ban_ip' || cmdAction === 'unban_ip' ? undefined : 3}
                     maxLength={20}
-                    required
+                    required={cmdAction !== 'ban_ip' && cmdAction !== 'unban_ip'}
                     disabled={busy}
                     data-testid="mod-cmd-target"
                   />
@@ -1378,6 +1481,8 @@ export function ModerationCenterOverlay({
                     <option value="lookup_player">{t('authCmdOptLookup')}</option>
                     <option value="set_mute">{t('modCmdOptMute')}</option>
                     {rank >= 8 && <option value="set_ban">{t('authCmdOptBan')}</option>}
+                    {rank >= 8 && <option value="ban_ip">{t('modCmdOptBanIp')}</option>}
+                    {rank >= 8 && <option value="unban_ip">{t('modCmdOptUnbanIp')}</option>}
                     {rank >= 9 && <option value="grant_silver">{t('authCmdOptSilver')}</option>}
                     {rank >= 9 && <option value="set_level">{t('authCmdOptLevel')}</option>}
                     {rank >= 9 && <option value="grant_tank">{t('authCmdOptTank')}</option>}
@@ -1410,6 +1515,38 @@ export function ModerationCenterOverlay({
                     >
                       <option value="ban">{t('authCmdBanOpt')}</option>
                       <option value="unban">{t('authCmdUnbanOpt')}</option>
+                    </select>
+                  </label>
+                )}
+
+                {(cmdAction === 'ban_ip' || cmdAction === 'unban_ip') && (
+                  <label className="auth-field">
+                    <span>{t('modIpInputLabel')}</span>
+                    <input
+                      type="text"
+                      value={cmdIpInput}
+                      onChange={(e) => setCmdIpInput(e.target.value)}
+                      placeholder={t('modIpInputPlaceholder')}
+                      maxLength={64}
+                      required={!cmdTargetNick.trim()}
+                      disabled={busy}
+                      data-testid="mod-cmd-ip-input"
+                    />
+                  </label>
+                )}
+
+                {cmdAction === 'ban_ip' && (
+                  <label className="auth-field">
+                    <span>{t('modIpDurationLabel')}</span>
+                    <select
+                      value={cmdIpDuration}
+                      onChange={(e) => setCmdIpDuration(e.target.value as IpBanDurationId)}
+                      disabled={busy}
+                      data-testid="mod-cmd-ip-duration"
+                    >
+                      {IP_BAN_DURATIONS.map((d) => (
+                        <option key={d.id} value={d.id}>{ipBanDurationLabel(d.id)}</option>
+                      ))}
                     </select>
                   </label>
                 )}
@@ -1512,7 +1649,7 @@ export function ModerationCenterOverlay({
                 <button type="submit" className="btn" disabled={busy} data-testid="mod-cmd-exec">
                   {busy ? t('authCmdExecuting') : t('authCmdBtnExecute')}
                 </button>
-              </div>
+              </form>
 
               {targetSummary && (
                 <div className="admin-target-card" data-testid="mod-target-card">
@@ -1534,13 +1671,89 @@ export function ModerationCenterOverlay({
                       ? `${targetSummary.mutedPermanent ? t('modMutePerm') : formatDateTime(targetSummary.mutedUntilMs)} (${targetSummary.muteReason})`
                       : t('authNo')}
                   </div>
+                  {rank >= 8 && (
+                    <div className="mod-ip-row">
+                      <b>{t('modTargetLastIp')}</b>{' '}
+                      {targetSummary.lastIp
+                        ? `${targetSummary.lastIp} (${targetSummary.maskedIp || ''})`
+                        : t('modTargetIpNone')}
+                      {targetSummary.lastIp && canBanTarget(profile.role, targetSummary.role, targetIsSelf) && (
+                        <button
+                          type="button"
+                          className="admin-demote-btn"
+                          onClick={() => {
+                            setCmdAction('ban_ip');
+                            setCmdTargetNick(targetSummary.nickname);
+                            setCmdIpInput(targetSummary.lastIp || '');
+                          }}
+                          disabled={busy}
+                          data-testid="btn-quick-ban-target-ip"
+                        >
+                          {t('modBtnQuickBanIp')}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <div>
                     <b>{t('authTargetTanks', { n: targetSummary.ownedTanks.length })}</b>{' '}
                     {targetSummary.ownedTanks.join(', ')}
                   </div>
                 </div>
               )}
-            </form>
+
+              {rank >= 8 && (
+                <div className="mod-card" data-testid="ip-bans-section">
+                  <div className="mod-sec-title">{t('modIpBansTitle')} ({ipBans.length})</div>
+                  {ipBans.length === 0 && <div className="mod-empty">{t('modListEmpty')}</div>}
+                  {ipBans.map((entry) => {
+                    const activeNow = isIpBanActive(entry);
+                    return (
+                      <div key={entry.ipHash} className="mod-audit-row">
+                        <div className="mod-item-top">
+                          <b>{entry.ip} ({entry.maskedIp})</b>
+                          <span className="mod-status-txt">
+                            {activeNow
+                              ? entry.permanent
+                                ? t('modMutePerm')
+                                : formatDateTime(entry.expiresAtMs || 0)
+                              : t('modIpStatusInactive')}
+                          </span>
+                        </div>
+                        <div className="mod-item-meta">
+                          <span>
+                            {entry.targetNick ? `${entry.targetNick} · ` : ''}
+                            {entry.reason} · {entry.bannedByNick}
+                          </span>
+                        </div>
+                        {activeNow && (
+                          <div className="mod-inline-actions">
+                            <input
+                              type="text"
+                              value={ipUnbanNotes[entry.ipHash] || ''}
+                              onChange={(e) =>
+                                setIpUnbanNotes((prev) => ({ ...prev, [entry.ipHash]: e.target.value }))
+                              }
+                              placeholder={t('modReasonPlaceholder')}
+                              maxLength={300}
+                              disabled={busy}
+                            />
+                            <button
+                              type="button"
+                              className="account-chip-btn"
+                              onClick={() => void handleQuickUnbanIp(entry)}
+                              disabled={busy}
+                              data-testid={`btn-unban-ip-${entry.ipHash.slice(0, 8)}`}
+                            >
+                              {t('modBtnUnbanIp')}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
 
           {/* ================ 7. ANNOUNCEMENTS ================ */}

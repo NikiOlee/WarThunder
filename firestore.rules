@@ -14,6 +14,10 @@ service cloud.firestore {
       return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
+    function isValidSha256(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+    }
+
     function isValidNickname(nick) {
       return nick is string
         && nick.size() >= 3
@@ -224,7 +228,7 @@ service cloud.firestore {
         && (data.selectedTankId in data.ownedTanks)
         && isValidStats(data.stats)
         && data.settings is map
-        && data.settings.keys().size() <= 40
+        && data.settings.keys().size() <= 60
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -296,6 +300,67 @@ service cloud.firestore {
         && isValidNickname(data.nickname)
         && data.nickname.lower() == nickLower
         && data.createdAt is timestamp;
+    }
+
+    function isValidUserPrivateNetwork(data, userId, docId) {
+      return docId == 'network'
+        && data.keys().hasAll(['uid', 'lastIp', 'maskedIp', 'ipHash', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'lastIp', 'maskedIp', 'ipHash', 'updatedAt'])
+        && data.uid is string && data.uid == userId
+        && data.lastIp is string && data.lastIp.size() >= 2 && data.lastIp.size() <= 64
+        && data.maskedIp is string && data.maskedIp.size() >= 2 && data.maskedIp.size() <= 64
+        && isValidSha256(data.ipHash)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicIpBan(data, ipHash) {
+      return isValidSha256(ipHash)
+        && data.keys().hasAll(['ipHash', 'active', 'permanent', 'expiresAtMs', 'reason', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ipHash', 'active', 'permanent', 'expiresAtMs', 'reason', 'createdAt', 'updatedAt'])
+        && data.ipHash == ipHash
+        && data.active is bool
+        && data.permanent is bool
+        && (data.expiresAtMs == null || (data.expiresAtMs is int && data.expiresAtMs > 0))
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIpBanAdminRecord(data, ipHash) {
+      return isValidSha256(ipHash)
+        && data.keys().hasAll(['ipHash', 'ip', 'maskedIp', 'active', 'permanent', 'expiresAtMs', 'reason', 'bannedByUid', 'bannedByNick', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ipHash', 'ip', 'maskedIp', 'targetUid', 'targetNick', 'targetRole', 'active', 'permanent', 'expiresAtMs', 'reason', 'bannedByUid', 'bannedByNick', 'createdAt', 'updatedAt'])
+        && data.ipHash == ipHash
+        && data.ip is string && data.ip.size() >= 2 && data.ip.size() <= 64
+        && data.maskedIp is string && data.maskedIp.size() >= 2 && data.maskedIp.size() <= 64
+        && (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128))
+        && (!('targetNick' in data) || (data.targetNick is string && data.targetNick.size() <= 20))
+        && (!('targetRole' in data) || isValidRole(data.targetRole))
+        && data.active is bool
+        && data.permanent is bool
+        && (data.expiresAtMs == null || (data.expiresAtMs is int && data.expiresAtMs > 0))
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300
+        && data.bannedByUid is string && data.bannedByUid.size() >= 1 && data.bannedByUid.size() <= 128
+        && isValidNickname(data.bannedByNick)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVoiceSignal(data, pairId) {
+      return isValidCompositeId(pairId)
+        && data.keys().hasAll(['pairId', 'from', 'to', 'sessionEpoch', 'updatedAt'])
+        && data.keys().hasOnly(['pairId', 'from', 'to', 'sessionEpoch', 'offer', 'answer', 'fromCandidates', 'toCandidates', 'updatedAt'])
+        && data.pairId is string && data.pairId == pairId
+        && data.from is string && data.from.size() >= 1 && data.from.size() <= 128
+        && data.to is string && data.to.size() >= 1 && data.to.size() <= 128
+        && data.from != data.to
+        && data.pairId == (data.from < data.to ? data.from + '_' + data.to : data.to + '_' + data.from)
+        && data.sessionEpoch is int && data.sessionEpoch > 0
+        && (!('offer' in data) || data.offer == null || data.offer is map)
+        && (!('answer' in data) || data.answer == null || data.answer is map)
+        && (!('fromCandidates' in data) || (data.fromCandidates is list && data.fromCandidates.size() <= 120))
+        && (!('toCandidates' in data) || (data.toCandidates is list && data.toCandidates.size() <= 120))
+        && data.updatedAt is int && data.updatedAt > 0;
     }
 
     function isValidAdminRecord(data, userId) {
@@ -548,7 +613,7 @@ service cloud.firestore {
             && incoming().selectedTankId is string && incoming().selectedTankId.size() >= 1 && incoming().selectedTankId.size() <= 40 && incoming().selectedTankId.matches('^[a-zA-Z0-9_-]+$')
             && incoming().ownedTanks is list && incoming().ownedTanks.size() >= 1 && incoming().ownedTanks.size() <= 30 && incoming().ownedTanks[0] is string && (incoming().selectedTankId in incoming().ownedTanks)
             && isValidStats(incoming().stats)
-            && incoming().settings is map && incoming().settings.keys().size() <= 40
+            && incoming().settings is map && incoming().settings.keys().size() <= 60
             && incoming().diff(existing()).addedKeys().hasOnly(['uid', 'role', 'emailVerified', 'nicknameLower', 'banned', 'money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'settings', 'createdAt', 'updatedAt'])
             && incoming().diff(existing()).changedKeys().hasOnly(['emailVerified', 'nicknameLower', 'banned', 'money', 'level', 'xp', 'ownedTanks', 'selectedTankId', 'stats', 'settings', 'createdAt', 'updatedAt'])
             && !incoming().diff(existing()).removedKeys().hasAny(allowedUserProfileKeys())
@@ -571,7 +636,7 @@ service cloud.firestore {
             && (!incoming().diff(existing()).affectedKeys().hasAny(['xp']) || (incoming().xp is int && incoming().xp >= 0 && incoming().xp <= 1000000000))
             && (!incoming().diff(existing()).affectedKeys().hasAny(['selectedTankId', 'ownedTanks']) || (incoming().selectedTankId is string && incoming().selectedTankId.size() >= 1 && incoming().selectedTankId.size() <= 40 && incoming().selectedTankId.matches('^[a-zA-Z0-9_-]+$') && incoming().ownedTanks is list && incoming().ownedTanks.size() >= 1 && incoming().ownedTanks.size() <= 30 && incoming().ownedTanks[0] is string && (incoming().selectedTankId in incoming().ownedTanks)))
             && (!incoming().diff(existing()).affectedKeys().hasAny(['stats']) || isValidStats(incoming().stats))
-            && (!incoming().diff(existing()).affectedKeys().hasAny(['settings']) || (incoming().settings is map && incoming().settings.keys().size() <= 40))
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['settings']) || (incoming().settings is map && incoming().settings.keys().size() <= 60))
           )
           ||
           // Action 3: Safe one-time owner bootstrap by verified primary developer email
@@ -683,6 +748,64 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/announcements/$(annId));
         allow update, delete: if false;
       }
+
+      match /private/{docId} {
+        allow get: if isValidId(userId)
+          && docId == 'network'
+          && (isOwner(userId) || (isActorActive() && actorRank() >= 8));
+        allow list: if false;
+        allow create, update: if isSignedIn()
+          && isValidId(userId)
+          && isOwner(userId)
+          && docId == 'network'
+          && isValidUserPrivateNetwork(incoming(), userId, docId)
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    match /ipBans/{ipHash} {
+      allow get: if isValidSha256(ipHash);
+      allow list: if false;
+      allow create: if isActorActive()
+        && actorRank() >= 8
+        && isValidSha256(ipHash)
+        && isValidPublicIpBan(incoming(), ipHash)
+        && incoming().active == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActorActive()
+        && actorRank() >= 8
+        && isValidSha256(ipHash)
+        && isValidPublicIpBan(incoming(), ipHash)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /ipBanAdminRecords/{ipHash} {
+      allow get, list: if isActorActive() && actorRank() >= 8;
+      allow create: if isActorActive()
+        && actorRank() >= 8
+        && isValidSha256(ipHash)
+        && isValidIpBanAdminRecord(incoming(), ipHash)
+        && incoming().bannedByUid == request.auth.uid
+        && incoming().active == true
+        && (!('targetUid' in incoming()) || incoming().targetUid != request.auth.uid)
+        && (!('targetRole' in incoming()) || canBanTarget(actorRank(), incoming().targetRole))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isActorActive()
+        && actorRank() >= 8
+        && isValidSha256(ipHash)
+        && isValidIpBanAdminRecord(incoming(), ipHash)
+        && incoming().bannedByUid == request.auth.uid
+        && (!('targetUid' in incoming()) || incoming().targetUid != request.auth.uid)
+        && (!('targetRole' in incoming()) || canBanTarget(actorRank(), incoming().targetRole))
+        && (!('targetRole' in existing()) || canBanTarget(actorRank(), existing().targetRole))
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     match /nicknames/{nicknameLower} {
@@ -1180,6 +1303,36 @@ service cloud.firestore {
           && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)).data.memberUids;
         allow update, delete: if false;
       }
+
+      match /voiceSignals/{pairId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidCompositeId(pairId)
+          && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)).data.memberUids
+          && (resource == null || resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)).data.memberUids
+          && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidCompositeId(pairId)
+          && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)).data.memberUids
+          && isValidVoiceSignal(incoming(), pairId)
+          && (incoming().from == request.auth.uid || incoming().to == request.auth.uid);
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && isValidCompositeId(pairId)
+          && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)).data.memberUids
+          && isValidVoiceSignal(incoming(), pairId)
+          && (existing().from == request.auth.uid || existing().to == request.auth.uid)
+          && incoming().pairId == existing().pairId;
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidCompositeId(pairId)
+          && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)).data.memberUids
+          && (existing().from == request.auth.uid || existing().to == request.auth.uid);
+      }
     }
 
     match /partyInvites/{inviteId} {
@@ -1250,6 +1403,36 @@ service cloud.firestore {
         allow list: if isSignedIn()
           && isValidId(matchId)
           && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids;
+      }
+
+      match /voiceSignals/{pairId} {
+        allow get: if isSignedIn()
+          && isValidId(matchId)
+          && isValidCompositeId(pairId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids
+          && (resource == null || resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+        allow list: if isSignedIn()
+          && isValidId(matchId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids
+          && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+        allow create: if isSignedIn()
+          && isValidId(matchId)
+          && isValidCompositeId(pairId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids
+          && isValidVoiceSignal(incoming(), pairId)
+          && (incoming().from == request.auth.uid || incoming().to == request.auth.uid);
+        allow update: if isSignedIn()
+          && isValidId(matchId)
+          && isValidCompositeId(pairId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids
+          && isValidVoiceSignal(incoming(), pairId)
+          && (existing().from == request.auth.uid || existing().to == request.auth.uid)
+          && incoming().pairId == existing().pairId;
+        allow delete: if isSignedIn()
+          && isValidId(matchId)
+          && isValidCompositeId(pairId)
+          && request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.memberUids
+          && (existing().from == request.auth.uid || existing().to == request.auth.uid);
       }
 
       match /chatAll/{msgId} {

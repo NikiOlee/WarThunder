@@ -6,10 +6,12 @@ import {
   subscribeAccount,
   type AccountSnapshot,
 } from '../firebase/accountStore';
+import { getIpBanSnapshot, refreshCurrentIpBan } from '../firebase/ipBanStore';
 import { getSelectedTankId } from '../game/tanks';
 import { getLanguage, getMapText, t } from '../game/i18n';
 import { onSettings } from '../game/settings';
 import { ChatOverlay } from './ChatOverlay';
+import { VoiceChatHud } from './VoiceChatHud';
 import { getNetBattle, type NetBattleSnapshot } from '../net/battleNet';
 import {
   shouldAutoJoinPartyMatch,
@@ -411,10 +413,18 @@ export function MultiplayerOverlay() {
     }
   }, []);
 
+  const assertNotIpBanned = async () => {
+    const ipBan = getIpBanSnapshot().ready ? getIpBanSnapshot() : await refreshCurrentIpBan();
+    if (ipBan.active) {
+      throw new Error(t('ipBanBlockedMsg', { reason: ipBan.reason || '-' }));
+    }
+  };
+
   const handleAddFriend = () => {
     const raw = nickInput.trim();
     if (!raw) return;
     void run(async () => {
+      await assertNotIpBanned();
       const target = await lookupNickname(raw);
       if (!target) throw new Error(t('netErrPlayerNotFound'));
       await sendFriendRequest({ uid, nickname }, target);
@@ -424,6 +434,7 @@ export function MultiplayerOverlay() {
 
   const handleCreateParty = () => {
     void run(async () => {
+      await assertNotIpBanned();
       const id = await createParty({ uid, nickname, tankId }, mode, mapId);
       setPartyId(id);
       setTab('party');
@@ -450,6 +461,7 @@ export function MultiplayerOverlay() {
 
   const handleAcceptInvite = (invite: PartyInvite) => {
     void run(async () => {
+      await assertNotIpBanned();
       if (partyId) await leaveParty(partyId, uid).catch(() => undefined);
       await joinParty(invite.partyId, { uid, nickname, tankId, ready: false });
       await deletePartyInvite(invite.id);
@@ -480,6 +492,7 @@ export function MultiplayerOverlay() {
   const startSearch = () => {
     if (!party) {
       void run(async () => {
+        await assertNotIpBanned();
         await enqueuePlayer({ uid, nickname, mode, partyId: '', tankId, mapId });
         setSearching(true);
         setTab('battle');
@@ -496,6 +509,7 @@ export function MultiplayerOverlay() {
       return;
     }
     void run(async () => {
+      await assertNotIpBanned();
       await setPartyStatus(party.id, 'queued', null);
       await enqueuePlayer({ uid, nickname, mode: party.mode, partyId: party.id, tankId, mapId: party.mapId });
       setSearching(true);
@@ -615,6 +629,14 @@ export function MultiplayerOverlay() {
         lobbyPartyId={party && party.members.length >= 2 && party.memberUids.includes(uid) ? party.id : null}
         battleMatchId={battle?.status === 'live' ? battle.matchId : null}
         team={battle?.localTeam ?? null}
+      />
+      <VoiceChatHud
+        uid={uid}
+        party={party}
+        battle={battle}
+        mutedPermanent={snap.profile.mutedPermanent}
+        mutedUntilMs={snap.profile.mutedUntilMs}
+        inBattle={battle?.status === 'live'}
       />
       <NetBadge battle={battle} onOpen={() => setOpen(true)} />
       {open && (

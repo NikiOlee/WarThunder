@@ -90,6 +90,13 @@ import {
   type MuteDurationId,
 } from './roles';
 import { recordMatchProgressForContests } from './moderationStore';
+import {
+  fetchPlayerPrivateNetwork,
+  getIpBanSnapshot,
+  initIpBanMonitor,
+  recordUserIpPrivate,
+  refreshCurrentIpBan,
+} from './ipBanStore';
 import { getLanguage, t } from '../game/i18n';
 
 export { ALL_ROLES, type AccountRole, type DeputyReasonCategory, type MuteDurationId };
@@ -164,6 +171,9 @@ export interface AdminTargetSummary {
   emailVerified: boolean;
   ownedTanks: string[];
   stats: PlayerStats;
+  lastIp?: string;
+  maskedIp?: string;
+  ipUpdatedAtMs?: number;
 }
 
 export interface AccountSnapshot {
@@ -458,7 +468,7 @@ function buildSchemaRepairPatch(raw: Record<string, unknown>, user?: User | null
     !rawSettings ||
     typeof rawSettings !== 'object' ||
     Array.isArray(rawSettings) ||
-    Object.keys(rawSettings as Record<string, unknown>).length > 40
+    Object.keys(rawSettings as Record<string, unknown>).length > 60
   ) {
     patch.settings = getSerializableSettings();
   }
@@ -739,6 +749,7 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
   setAllPersistence(true);
   hydrateGameFromProfile(profile, isInitialLoad);
   await loadCloudMatchHistory(user.uid);
+  void recordUserIpPrivate(user.uid);
   currentStatus = 'authenticated';
   emit();
 
@@ -776,6 +787,7 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
 export function initAccountStore(): void {
   if (initialized) return;
   initialized = true;
+  initIpBanMonitor();
 
   onSettings(() => {
     if (hydratingFromCloud) return;
@@ -851,6 +863,10 @@ export function initAccountStore(): void {
 }
 
 export async function loginWithIdentifier(identifierRaw: string, password: string): Promise<void> {
+  const ipBan = getIpBanSnapshot().ready ? getIpBanSnapshot() : await refreshCurrentIpBan();
+  if (ipBan.active) {
+    throw new Error(t('ipBanBlockedMsg', { reason: ipBan.reason || '-' }));
+  }
   const idCheck = validateLoginIdentifier(identifierRaw);
   if (!idCheck.ok) throw new Error(idCheck.error);
   const pCheck = validatePassword(password);
@@ -891,6 +907,10 @@ export async function registerAccount(input: {
   password: string;
   confirmPassword: string;
 }): Promise<{ verificationEmailSent: boolean; warning?: string }> {
+  const ipBan = getIpBanSnapshot().ready ? getIpBanSnapshot() : await refreshCurrentIpBan();
+  if (ipBan.active) {
+    throw new Error(t('ipBanBlockedMsg', { reason: ipBan.reason || '-' }));
+  }
   const check = validateRegistrationInput(input);
   if (!check.ok) throw new Error(check.error);
 
@@ -1017,6 +1037,10 @@ export async function requestPasswordReset(emailRaw: string): Promise<void> {
 }
 
 export async function enterGuestMode(): Promise<void> {
+  const ipBan = getIpBanSnapshot().ready ? getIpBanSnapshot() : await refreshCurrentIpBan();
+  if (ipBan.active) {
+    throw new Error(t('ipBanBlockedMsg', { reason: ipBan.reason || '-' }));
+  }
   guestModeActive = true;
   detachProfileListener();
   setAllPersistence(false);
@@ -1657,6 +1681,10 @@ export async function runAdminCommand(payload: {
   const isSelf = targetUid === currentUser.uid;
 
   if (payload.action === 'lookup_player') {
+    let netInfo: Awaited<ReturnType<typeof fetchPlayerPrivateNetwork>> = null;
+    if (getRoleRank(currentProfile.role) >= 8) {
+      netInfo = await fetchPlayerPrivateNetwork(target.uid);
+    }
     return {
       uid: target.uid,
       nickname: target.nickname,
@@ -1670,6 +1698,9 @@ export async function runAdminCommand(payload: {
       emailVerified: target.emailVerified,
       ownedTanks: target.ownedTanks,
       stats: target.stats,
+      lastIp: netInfo?.lastIp,
+      maskedIp: netInfo?.maskedIp,
+      ipUpdatedAtMs: netInfo?.updatedAtMs,
     };
   }
 

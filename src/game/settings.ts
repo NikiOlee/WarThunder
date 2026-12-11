@@ -21,6 +21,7 @@ export const DEFAULT_KEYS = {
   comp: 'KeyC',
   post: 'KeyP',
   console: 'Backquote',
+  voicePtt: 'KeyV',
 };
 
 export type KeyAction = keyof typeof DEFAULT_KEYS;
@@ -40,6 +41,7 @@ export const KEY_LABELS: Record<KeyAction, string> = {
   comp: 'Баллистический вычислитель',
   post: 'Пост-обработка вкл/выкл',
   console: 'Консоль',
+  voicePtt: 'Голосовой чат (рация)',
 };
 
 export function getKeyLabels(lang: SupportedLanguage = settings?.language || 'ru'): Record<KeyAction, string> {
@@ -57,6 +59,7 @@ export function getKeyLabels(lang: SupportedLanguage = settings?.language || 'ru
       comp: 'Balistički računar',
       post: 'Naknadna obrada uklj/isklj',
       console: 'Konzola',
+      voicePtt: 'Glasovni čet (pritisni za govor)',
     };
   }
   if (lang === 'en') {
@@ -73,6 +76,7 @@ export function getKeyLabels(lang: SupportedLanguage = settings?.language || 'ru
       comp: 'Ballistic Computer',
       post: 'Post-Processing toggle',
       console: 'Console',
+      voicePtt: 'Voice Chat (Push-to-Talk)',
     };
   }
   return KEY_LABELS;
@@ -113,6 +117,11 @@ export interface GameSettings {
   hitcam: boolean;
   hints: boolean;
   botSkill: number;
+  voiceEnabled: boolean;
+  voiceInputMode: 'vad' | 'ptt';
+  voiceVolume: number;
+  micMuted: boolean;
+  voiceChannel: 'team' | 'all';
   keys: Record<KeyAction, string>;
 }
 
@@ -149,6 +158,11 @@ export const DEFAULTS: GameSettings = {
   hitcam: true,
   hints: true,
   botSkill: 1,
+  voiceEnabled: true,
+  voiceInputMode: 'vad',
+  voiceVolume: 0.85,
+  micMuted: false,
+  voiceChannel: 'team',
   keys: { ...DEFAULT_KEYS },
 };
 

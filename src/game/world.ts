@@ -625,6 +625,9 @@ export function createWorld(scene: THREE.Scene): GameWorld {
       emblemTex.needsUpdate = true;
       emblemMesh.visible = true;
     };
+    img.onerror = () => {
+      emblemMesh.visible = false;
+    };
     img.src = `${baseUrl.replace(/\/$/, '')}/assets/aistudio/____________viber_2026-11-15_14-29-37-531_e2036c18.jpg`;
   }
 

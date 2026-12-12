@@ -779,7 +779,8 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
       emit();
     },
     (err) => {
-      handleFirestoreError(err, OperationType.GET, userPath);
+      if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
+      console.warn('Profile snapshot listener error:', err);
     },
   );
 }
@@ -811,7 +812,6 @@ export function initAccountStore(): void {
       ) {
         return;
       }
-      const path = `users/${uid}`;
       const userRef = doc(db, 'users', uid);
       const settingsPayload = {
         settings: getSerializableSettings(),
@@ -826,7 +826,7 @@ export function initAccountStore(): void {
           await updateDoc(userRef, settingsPayload);
         } catch (retryErr) {
           if (isPermissionError(retryErr)) {
-            handleFirestoreError(retryErr, OperationType.UPDATE, path);
+            console.warn('Cloud settings sync skipped:', retryErr);
           }
         }
       });
@@ -1128,7 +1128,7 @@ export async function saveSelectedTankToCloud(tankId: string): Promise<void> {
         });
       } catch (retryErr) {
         if (isPermissionError(retryErr)) {
-          handleFirestoreError(retryErr, OperationType.UPDATE, path);
+          console.warn(`Selected tank cloud sync skipped at ${path}:`, retryErr);
         }
       }
     }
@@ -1338,7 +1338,8 @@ export async function recordMatchViaServer(payload: {
     }
   } catch (err) {
     if (isPermissionError(err)) {
-      handleFirestoreError(err, OperationType.WRITE, userPath);
+      console.warn(`Cloud match sync skipped at ${userPath}:`, err);
+      return;
     }
     console.warn('Cloud match sync failed:', err);
   }

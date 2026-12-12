@@ -845,9 +845,11 @@ export function createUI(h: UIHandlers) {
   };
   $('bHistoryClear').onclick = () => {
     click();
-    void clearMatchHistoryInCloud().then(() => {
-      renderHistory();
-    });
+    void clearMatchHistoryInCloud()
+      .then(() => {
+        renderHistory();
+      })
+      .catch(() => undefined);
     renderHistory();
   };
   $('bCtl').onclick = () => {
@@ -1609,7 +1611,7 @@ export function createUI(h: UIHandlers) {
     selectBtn.onclick = () => {
       click();
       setSelectedTankId(spec.id);
-      void saveSelectedTankToCloud(spec.id);
+      void saveSelectedTankToCloud(spec.id).catch(() => undefined);
       h.onSelectTank(spec.id);
       renderHangar();
     };

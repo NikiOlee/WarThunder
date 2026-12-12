@@ -75,6 +75,8 @@ export function StartupAnnouncementModal() {
     setBusy(true);
     try {
       await markAnnouncementSeen(uid, current.id);
+    } catch {
+      // Non-fatal: still dismiss modal locally if persistence fails
     } finally {
       setQueue((prev) => prev.slice(1));
       setBusy(false);

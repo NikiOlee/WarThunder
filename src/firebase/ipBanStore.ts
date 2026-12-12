@@ -245,16 +245,13 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 2500): Promise<Reco
 }
 
 async function fetchPublicIpFallback(): Promise<string> {
-  const endpoints = [
-    'https://api.ipify.org?format=json',
-    'https://api64.ipify.org?format=json',
-  ];
-  for (const endpoint of endpoints) {
-    const body = await fetchJsonWithTimeout(endpoint, 2400);
-    const candidate = normalizeIpAddress(body?.ip);
-    if (candidate && !isPrivateOrLoopbackIp(candidate)) {
-      return candidate;
-    }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return '';
+  }
+  const body = await fetchJsonWithTimeout('https://api.ipify.org?format=json', 2400);
+  const candidate = normalizeIpAddress(body?.ip);
+  if (candidate && !isPrivateOrLoopbackIp(candidate)) {
+    return candidate;
   }
   return '';
 }
@@ -284,7 +281,8 @@ export async function fetchClientIpInfo(force = false): Promise<ClientIpInfo | n
       }
 
       let resolvedIp = serverIp;
-      if (!resolvedIp || isPrivateOrLoopbackIp(resolvedIp)) {
+      // Only query external fallback when /api/client-ip is unavailable (e.g. static hosting).
+      if (!resolvedIp) {
         const publicIp = await fetchPublicIpFallback();
         if (publicIp) {
           resolvedIp = publicIp;

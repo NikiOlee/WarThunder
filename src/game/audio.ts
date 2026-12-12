@@ -12,6 +12,12 @@ import {
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
+function canStartAudioAfterGesture(): boolean {
+  if (typeof navigator === 'undefined') return true;
+  const ua = (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation;
+  return !ua || ua.hasBeenActive !== false;
+}
+
 export interface BossMusicStepData {
   step32: number;
   phrase: number;
@@ -138,9 +144,12 @@ class AudioSys {
 
   init(): boolean {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume();
+      if (this.ctx.state === 'suspended' && canStartAudioAfterGesture()) {
+        void this.ctx.resume().catch(() => {});
+      }
       return true;
     }
+    if (!canStartAudioAfterGesture()) return false;
     const AC =
       typeof window !== 'undefined' &&
       (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext);
@@ -173,11 +182,15 @@ class AudioSys {
   applyVolumes(): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.master.gain.setTargetAtTime(settings.master, t, 0.05);
-    this.musicBus.gain.setTargetAtTime(settings.music * 0.85, t, 0.05);
-    this.sfxBus.gain.setTargetAtTime(settings.sfx, t, 0.05);
+    const master = Number.isFinite(settings.master) ? clamp(settings.master, 0, 2) : 1;
+    const music = Number.isFinite(settings.music) ? clamp(settings.music, 0, 2) : 1;
+    const sfx = Number.isFinite(settings.sfx) ? clamp(settings.sfx, 0, 2) : 1;
+    const engine = Number.isFinite(settings.engine) ? clamp(settings.engine, 0, 2) : 1;
+    this.master.gain.setTargetAtTime(master, t, 0.05);
+    this.musicBus.gain.setTargetAtTime(music * 0.85, t, 0.05);
+    this.sfxBus.gain.setTargetAtTime(sfx, t, 0.05);
     // Keep engine warm and unobtrusive relative to cannon/flamethrower/music
-    this.engineBus.gain.setTargetAtTime(settings.engine * 0.72, t, 0.05);
+    this.engineBus.gain.setTargetAtTime(engine * 0.72, t, 0.05);
   }
 
   setListener(cam: THREE.Camera): void {
@@ -187,7 +200,9 @@ class AudioSys {
     if (this.ctx && this.ctx.state === 'running') void this.ctx.suspend().catch(() => {});
   }
   resume(): void {
-    if (this.ctx && this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
+    if (this.ctx && this.ctx.state !== 'running' && canStartAudioAfterGesture()) {
+      void this.ctx.resume().catch(() => {});
+    }
   }
 
   private _noise(): AudioBufferSourceNode {
@@ -198,36 +213,46 @@ class AudioSys {
   }
 
   private _tone(dst: AudioNode, type: OscillatorType, f0: number, f1: number, t: number, dur: number, peak: number): void {
+    if (!Number.isFinite(f0) || !Number.isFinite(f1) || !Number.isFinite(t) || !Number.isFinite(dur) || !Number.isFinite(peak)) return;
+    const safeDur = Math.max(0.005, dur);
+    const safeF0 = Math.max(1, f0);
+    const safeF1 = Math.max(1, f1);
+    const safePeak = Math.max(0.0001, peak);
     const ctx = this.ctx!;
     const o = ctx.createOscillator();
     const g = ctx.createGain();
     o.type = type;
-    o.frequency.setValueAtTime(f0, t);
-    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
-    g.gain.setValueAtTime(peak, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.frequency.setValueAtTime(safeF0, t);
+    if (safeF1 !== safeF0) o.frequency.exponentialRampToValueAtTime(safeF1, t + safeDur);
+    g.gain.setValueAtTime(safePeak, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + safeDur);
     o.connect(g);
     g.connect(dst);
     o.start(t);
-    o.stop(t + dur + 0.05);
+    o.stop(t + safeDur + 0.05);
   }
 
   private _burst(dst: AudioNode, t: number, dur: number, peak: number, ftype: BiquadFilterType, f0: number, f1: number, q = 0.7): void {
+    if (!Number.isFinite(t) || !Number.isFinite(dur) || !Number.isFinite(peak) || !Number.isFinite(f0) || !Number.isFinite(f1) || !Number.isFinite(q)) return;
+    const safeDur = Math.max(0.005, dur);
+    const safeF0 = Math.max(20, f0);
+    const safeF1 = Math.max(20, f1);
+    const safePeak = Math.max(0.0001, peak);
     const ctx = this.ctx!;
     const n = this._noise();
     const f = ctx.createBiquadFilter();
     const g = ctx.createGain();
     f.type = ftype;
-    f.frequency.setValueAtTime(f0, t);
-    if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    f.frequency.setValueAtTime(safeF0, t);
+    if (safeF1 !== safeF0) f.frequency.exponentialRampToValueAtTime(safeF1, t + safeDur);
     f.Q.value = q;
-    g.gain.setValueAtTime(peak, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    g.gain.setValueAtTime(safePeak, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + safeDur);
     n.connect(f);
     f.connect(g);
     g.connect(dst);
     n.start(t, Math.random());
-    n.stop(t + dur + 0.05);
+    n.stop(t + safeDur + 0.05);
   }
 
   private _route(pos: THREE.Vector3 | null, vol: number, own: boolean): GainNode {
@@ -607,7 +632,7 @@ class AudioSys {
   }
 
   private _playVoiceHtmlFallback(cue: VoiceCueId, lang: VoiceLanguage, vol: number, token: number): void {
-    if (typeof Audio !== 'function' || token !== this.voiceToken) return;
+    if (typeof Audio !== 'function' || token !== this.voiceToken || !canStartAudioAfterGesture()) return;
     const effVol = clamp(settings.master * settings.sfx * vol, 0, 1);
     if (effVol <= 0.001) return;
     try {
@@ -631,7 +656,10 @@ class AudioSys {
     if (!ctx) return;
     const normLang = normalizeVoiceLanguage(lang);
     const cacheKey = `${normLang}:${cue}`;
-    const resumePromise = ctx.state !== 'running' ? ctx.resume().catch(() => {}) : null;
+    const resumePromise =
+      ctx.state !== 'running' && canStartAudioAfterGesture()
+        ? ctx.resume().catch(() => {})
+        : null;
     this.stopVoice();
     const token = this.voiceToken;
     const startBuffer = (buffer: AudioBuffer | null) => {
@@ -759,10 +787,11 @@ class AudioSys {
 
   engineUpdate(speedN: number, throttle: number, alive: boolean, engineType: 'diesel' | 'turbine' = 'diesel'): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
+    if (!Number.isFinite(speedN) || !Number.isFinite(throttle)) return;
     if (!this._engine) this._startEngine();
     const e = this._engine!;
     const t = this.ctx.currentTime;
-    const rpm = alive ? 0.18 + 0.52 * clamp(speedN, 0, 1) + 0.22 * Math.abs(throttle) : 0;
+    const rpm = alive ? 0.18 + 0.52 * clamp(speedN, 0, 1) + 0.22 * Math.abs(clamp(throttle, -1, 1)) : 0;
     const isTurbine = engineType === 'turbine';
     const f = isTurbine ? 32 + rpm * 50 : 24 + rpm * 46;
     e.o1.frequency.setTargetAtTime(f, t, 0.14);

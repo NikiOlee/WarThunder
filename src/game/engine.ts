@@ -1296,9 +1296,6 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         if (document.pointerLockElement) document.exitPointerLock();
       } else if (state === 'play') {
         tryLock();
-        setTimeout(() => {
-          if (state === 'play' && !locked && !consoleOpen) tryLock();
-        }, 120);
       }
     },
     canOpen: () => state !== 'menu' && getModeDef(currentModeId).allowConsole,
@@ -1312,6 +1309,12 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   let everLocked = false;
   let lockTimer: ReturnType<typeof setTimeout> | undefined;
 
+  function canRequestLockNow(): boolean {
+    if (typeof navigator === 'undefined') return true;
+    const ua = (navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation;
+    return !ua || ua.isActive !== false;
+  }
+
   function tryLock() {
     if (settings.controlMode === 'touch' || isSoftwareGl || fallback) {
       locked = true;
@@ -1322,12 +1325,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       enableFallback();
       return;
     }
+    if (!canRequestLockNow()) return;
     clearTimeout(lockTimer);
     try {
       const r = el.requestPointerLock() as unknown as Promise<void> | undefined;
       if (r && r.catch) r.catch(() => {});
     } catch {
-      // retried via pointerlockerror
+      // Wait for explicit user click/key gesture instead of polling timers
     }
   }
   function enableFallback() {
@@ -1655,7 +1659,20 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   const unlockMenuMusic = () => {
     if (audio.init() && state === 'menu') audio.music('menu');
   };
-  const unlockAudioCapture = () => {
+  const unlockAudioCapture = (e: Event) => {
+    if (e instanceof KeyboardEvent) {
+      if (
+        e.key === 'Shift' ||
+        e.key === 'Control' ||
+        e.key === 'Alt' ||
+        e.key === 'Meta' ||
+        e.key === 'Escape' ||
+        e.key === 'Tab' ||
+        e.key === 'CapsLock'
+      ) {
+        return;
+      }
+    }
     if (!audio.ctx) {
       if (audio.init() && state === 'menu') audio.music('menu');
     } else if (audio.ctx.state !== 'running') {
@@ -1678,16 +1695,10 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   };
   const onPointerLockError = () => {
     if (settings.controlMode === 'touch' || state !== 'play' || consoleOpen) return;
-    // Online battles start from a timer, without a user gesture, so the first
-    // lock may fail. Never drop to the unlocked fallback there: wait for a click.
-    if (++lockTries > 8 && !everLocked && !netActive) {
+    // Wait for explicit user click/key gesture instead of retrying in setTimeout without activation.
+    if (++lockTries >= 3 && !everLocked && !netActive) {
       enableFallback();
-      return;
     }
-    clearTimeout(lockTimer);
-    lockTimer = setTimeout(() => {
-      if (state === 'play' && !locked && !consoleOpen) tryLock();
-    }, 350);
   };
   document.addEventListener('pointerlockchange', onPointerLockChange);
   document.addEventListener('pointerlockerror', onPointerLockError);
@@ -4002,9 +4013,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         hitsDelta: matchHits,
         pensDelta: matchPens,
         damageDelta: matchDamageDealt,
-      }).then(() => {
-        ui.refreshSilver();
-      });
+      })
+        .then(() => {
+          ui.refreshSilver();
+        })
+        .catch(() => undefined);
     }
   }
 
@@ -6852,6 +6865,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     hangarShowcase.dispose();
     menuShowcase.dispose();
     world.dispose();
+    composer?.dispose();
     renderer.dispose();
   };
 }

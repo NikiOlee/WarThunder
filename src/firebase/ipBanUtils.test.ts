@@ -4,6 +4,7 @@ import {
   canManageIpBan,
   computeIpBanExpiresAtMs,
   isIpBanActive,
+  isPrivateOrLoopbackIp,
   isValidIpAddress,
   isValidSha256Hex,
   maskIpAddress,
@@ -20,6 +21,20 @@ test('normalizeIpAddress handles IPv4, IPv4-mapped IPv6, bracketed IPv6, and por
   assert.equal(normalizeIpAddress('999.999.999.999'), '');
   assert.equal(normalizeIpAddress('not-an-ip'), '');
   assert.equal(isValidIpAddress('::1'), true);
+});
+
+test('isPrivateOrLoopbackIp identifies loopback, RFC1918, CGNAT, and link-local addresses', () => {
+  assert.equal(isPrivateOrLoopbackIp('127.0.0.1'), true);
+  assert.equal(isPrivateOrLoopbackIp('::1'), true);
+  assert.equal(isPrivateOrLoopbackIp('10.0.0.5'), true);
+  assert.equal(isPrivateOrLoopbackIp('172.16.4.2'), true);
+  assert.equal(isPrivateOrLoopbackIp('192.168.1.10'), true);
+  assert.equal(isPrivateOrLoopbackIp('100.64.1.2'), true);
+  assert.equal(isPrivateOrLoopbackIp('fe80::1'), true);
+  assert.equal(isPrivateOrLoopbackIp('fd12:3456::1'), true);
+  assert.equal(isPrivateOrLoopbackIp('203.0.113.45'), false);
+  assert.equal(isPrivateOrLoopbackIp('1.1.1.1'), false);
+  assert.equal(isPrivateOrLoopbackIp('2001:4860:4860::8888'), false);
 });
 
 test('maskIpAddress hides trailing octets and segments', () => {

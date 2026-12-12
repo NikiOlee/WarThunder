@@ -5,6 +5,7 @@ import {
   computeAmpLaunchDirection,
   computeAmpSplashDamage,
   computeHeSplashDamage,
+  computeKatyushaZoneDamage,
   computeKstamSplashDamage,
   findNearestEnemyIndex,
   isAfghanitActive,
@@ -444,6 +445,16 @@ const PALADIN_HULL_BOXES: HitBox[] = [
   { part: 'trackR', min: new THREE.Vector3(-2.16, 0.03, -3.5), max: new THREE.Vector3(-1.54, 1.08, 3.52) },
   { part: 'fuel', min: new THREE.Vector3(-1.3, 0.92, -3.42), max: new THREE.Vector3(1.3, 1.56, -2.55) },
 ];
+const KATYUSHA_HULL_BOXES: HitBox[] = [
+  // ZIS-6 chassis & flatbed
+  { part: 'hull', min: new THREE.Vector3(-1.05, 0.42, -3.55), max: new THREE.Vector3(1.05, 1.32, 3.35) },
+  // ZIS-6 armored cab & engine hood
+  { part: 'hull', min: new THREE.Vector3(-1.08, 1.15, 0.95), max: new THREE.Vector3(1.08, 2.48, 3.32) },
+  // 6x6 left/right wheel columns
+  { part: 'trackL', min: new THREE.Vector3(0.92, 0.03, -3.45), max: new THREE.Vector3(1.4, 1.08, 3.25) },
+  { part: 'trackR', min: new THREE.Vector3(-1.4, 0.03, -3.45), max: new THREE.Vector3(-0.92, 1.08, 3.25) },
+  { part: 'fuel', min: new THREE.Vector3(-0.85, 0.72, -3.52), max: new THREE.Vector3(0.85, 1.25, -2.55) },
+];
 // Turret-space hitbox (rotates with turretGroup!)
 const TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.35, 0.0, -1.85), max: new THREE.Vector3(1.35, 1.15, 1.6) };
 const M60_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.42, 0.0, -2.25), max: new THREE.Vector3(1.42, 1.32, 1.85) };
@@ -470,8 +481,9 @@ const GCT_AUF1_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.
 const KOALITSIYA_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.62, 0.0, -3.35), max: new THREE.Vector3(1.62, 1.58, 2.02) };
 const ARCHER_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.42, 0.0, -3.25), max: new THREE.Vector3(1.42, 1.82, 2.25) };
 const PALADIN_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.56, 0.0, -3.15), max: new THREE.Vector3(1.56, 1.62, 1.92) };
+const KATYUSHA_TURRET_BOX: HitBox = { part: 'turret', min: new THREE.Vector3(-1.12, 0.0, -2.15), max: new THREE.Vector3(1.12, 1.35, 1.75) };
 
-function getHullBoxesForTank(id: string): HitBox[] {
+export function getHullBoxesForTank(id: string): HitBox[] {
   switch (id) {
     case 'maus':
       return MAUS_HULL_BOXES;
@@ -519,6 +531,8 @@ function getHullBoxesForTank(id: string): HitBox[] {
       return ARCHER_HULL_BOXES;
     case 'm109a6_paladin':
       return PALADIN_HULL_BOXES;
+    case 'katyusha':
+      return KATYUSHA_HULL_BOXES;
     default:
       return HULL_BOXES;
   }
@@ -572,6 +586,8 @@ function getTurretBoxForTank(id: string): HitBox {
       return ARCHER_TURRET_BOX;
     case 'm109a6_paladin':
       return PALADIN_TURRET_BOX;
+    case 'katyusha':
+      return KATYUSHA_TURRET_BOX;
     default:
       return TURRET_BOX;
   }
@@ -693,7 +709,7 @@ export interface ImpactEvent {
 export interface MissEvent {
   owner: Tank | null;
   point: THREE.Vector3;
-  kind: 'ground' | 'obstacle' | 'range' | 'kstam' | 'amp';
+  kind: 'ground' | 'obstacle' | 'range' | 'kstam' | 'amp' | 'katyusha';
   isMg: boolean;
   hadTankImpact: boolean;
   suppressMissVoice: boolean;
@@ -759,6 +775,16 @@ interface Projectile {
     splashDamage: number;
     directDamage: number;
   };
+  katyusha?: {
+    target: Tank | null;
+    startPos: THREE.Vector3;
+    targetPoint: THREE.Vector3;
+    elapsed: number;
+    duration: number;
+    apexHeight: number;
+    salvoId: number;
+    homing: boolean;
+  };
 }
 
 interface ShockwaveRing {
@@ -801,6 +827,16 @@ export class BallisticsSystem {
 
   shockwaves: ShockwaveRing[] = [];
   ringGeo: THREE.RingGeometry;
+  private _katyushaSalvoDmg = new Map<number, WeakMap<Tank, number>>();
+  private _nextKatyushaSalvoId = 1;
+  private _katyushaBodyGeo = new THREE.CylinderGeometry(0.11, 0.11, 1.35, 8).rotateX(Math.PI / 2);
+  private _katyushaNoseGeo = new THREE.ConeGeometry(0.11, 0.34, 8).rotateX(Math.PI / 2);
+  private _katyushaBodyMat = new THREE.MeshStandardMaterial({ color: 0x3b492c, roughness: 0.55, metalness: 0.35 });
+  private _katyushaNoseMat = new THREE.MeshStandardMaterial({ color: 0xa62a20, roughness: 0.45, metalness: 0.3 });
+
+  nextKatyushaSalvoId(): number {
+    return this._nextKatyushaSalvoId++;
+  }
 
   constructor(scene: THREE.Scene, world: GameWorld) {
     this.scene = scene;
@@ -1306,6 +1342,15 @@ export class BallisticsSystem {
         flash(2.2);
         smoke(6);
         audio.play('nopen', pt);
+      } else if (r.result === 'track') {
+        flash(2);
+        sparks(14, 18);
+        smoke(5);
+        audio.play('track', pt);
+      } else if (r.result === 'barrel') {
+        flash(2);
+        sparks(12, 22);
+        audio.play('barrel', pt);
       } else {
         this._impact(p, { point: pt, normal: hit.normal, kind: 'tank', obstacle: null }, true);
         audio.play(r.result === 'fuel' ? 'fuelExplosion' : 'hitpen', pt);
@@ -1358,6 +1403,25 @@ export class BallisticsSystem {
           t.hp -= r.damage;
           t.immobilize(10);
           audio.play('track', pt);
+          if (t.hp <= 0 && t.alive) {
+            destroyed = true;
+            t.destroy(false);
+            fx.emit({
+              additive: true,
+              x: pt.x,
+              y: pt.y + 1,
+              z: pt.z,
+              life: 0.55,
+              s0: 6,
+              s1: 19,
+              r: 1,
+              g: 0.6,
+              b: 0.2,
+              a: 1,
+            });
+            audio.play('bigexplosion', pt);
+            this.lightT = 1.4;
+          }
           break;
         case 'barrel':
           flash(2);
@@ -1365,6 +1429,25 @@ export class BallisticsSystem {
           t.hp -= r.damage;
           t.disableGun(10);
           audio.play('barrel', pt);
+          if (t.hp <= 0 && t.alive) {
+            destroyed = true;
+            t.destroy(false);
+            fx.emit({
+              additive: true,
+              x: pt.x,
+              y: pt.y + 1,
+              z: pt.z,
+              life: 0.55,
+              s0: 6,
+              s1: 19,
+              r: 1,
+              g: 0.6,
+              b: 0.2,
+              a: 1,
+            });
+            audio.play('bigexplosion', pt);
+            this.lightT = 1.4;
+          }
           break;
         default: {
           this._impact(p, { point: pt, normal: hit.normal, kind: 'tank', obstacle: null }, true);
@@ -1814,6 +1897,259 @@ export class BallisticsSystem {
         suppressMissVoice: !!p.suppressMissVoice,
       };
       for (const fn of this.missListeners) fn(missEv);
+    }
+  }
+
+  fireKatyushaRocket({
+    pos,
+    target = null,
+    targetPoint,
+    duration = 2.5,
+    salvoId = 1,
+    homing = false,
+    visualOnly = false,
+    owner = null,
+  }: {
+    pos: THREE.Vector3;
+    target?: Tank | null;
+    targetPoint: THREE.Vector3;
+    duration?: number;
+    salvoId?: number;
+    homing?: boolean;
+    visualOnly?: boolean;
+    owner?: Tank | null;
+  }): void {
+    const dest =
+      homing && target && target.alive
+        ? new THREE.Vector3(target.root.position.x, target.root.position.y + 1.15, target.root.position.z)
+        : targetPoint.clone();
+    const dist = Math.max(12, pos.distanceTo(dest));
+    const safeDur = Math.max(0.9, Math.min(4.0, duration));
+    const apexHeight = homing
+      ? Math.max(16, Math.min(34, 14 + dist * 0.07))
+      : Math.max(22, Math.min(48, 19 + dist * 0.11));
+
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(this._katyushaBodyGeo, this._katyushaBodyMat);
+    const nose = new THREE.Mesh(this._katyushaNoseGeo, this._katyushaNoseMat);
+    nose.position.z = 0.84;
+    const streak = new THREE.Mesh(this.streakGeo, this.streakMat);
+    streak.scale.set(1.5, 1.5, 11.5);
+    streak.position.z = -0.68;
+    const core = new THREE.Mesh(this.coreGeo, this.coreMat);
+    core.scale.setScalar(1.35);
+    core.position.z = -0.75;
+    group.add(streak, core, body, nose);
+
+    const tp = new Float32Array(TRAIL_N * 3);
+    const tc = new Float32Array(TRAIL_N * 3);
+    for (let i = 0; i < TRAIL_N; i++) {
+      const f = Math.pow(1 - i / (TRAIL_N - 1), 1.3) * 1.45;
+      tc[i * 3] = f * 1.0;
+      tc[i * 3 + 1] = f * (homing ? 0.34 : 0.56);
+      tc[i * 3 + 2] = f * 0.14;
+      tp[i * 3] = pos.x;
+      tp[i * 3 + 1] = pos.y;
+      tp[i * 3 + 2] = pos.z;
+    }
+    const tg = new THREE.BufferGeometry();
+    tg.setAttribute('position', new THREE.BufferAttribute(tp, 3).setUsage(THREE.DynamicDrawUsage));
+    tg.setAttribute('color', new THREE.BufferAttribute(tc, 3));
+    const trail = new THREE.Line(
+      tg,
+      new THREE.LineBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }),
+    );
+    trail.frustumCulled = false;
+    group.position.copy(pos);
+    this.scene.add(group, trail);
+
+    const launchDir = this._v.subVectors(dest, pos);
+    launchDir.y = Math.max(0.55, launchDir.y + 0.45);
+    launchDir.normalize();
+
+    this.projectiles.push({
+      pos: pos.clone(),
+      prev: pos.clone(),
+      vel: launchDir.clone().multiplyScalar(Math.max(45, dist / safeDur)),
+      age: 0,
+      dist: 0,
+      acc: 0,
+      suppressMissVoice: true,
+      visualOnly,
+      group,
+      trail,
+      trailPos: tp,
+      shell: {
+        type: 'KATYUSHA_M13',
+        caliber: 0.132,
+        muzzleVelocity: Math.max(45, dist / safeDur),
+        penetrationMm: 9999,
+        maxRange: 10500,
+        gunDamage: 9999,
+        ignoreArmor: true,
+        isHe: true,
+        splashDamage: 50,
+        splashRadius: 50,
+      },
+      owner,
+      katyusha: {
+        target,
+        startPos: pos.clone(),
+        targetPoint: dest,
+        elapsed: 0,
+        duration: safeDur,
+        apexHeight,
+        salvoId,
+        homing,
+      },
+    });
+
+    this._muzzleFlash(pos, launchDir);
+    this.fx.emit({
+      x: pos.x - launchDir.x * 1.1,
+      y: pos.y + 0.2,
+      z: pos.z - launchDir.z * 1.1,
+      vx: -launchDir.x * 12 + rnd(-3, 3),
+      vy: rnd(1.5, 4.5),
+      vz: -launchDir.z * 12 + rnd(-3, 3),
+      life: rnd(0.9, 1.5),
+      s0: 1.9,
+      s1: 5.5,
+      r: 0.72,
+      g: 0.7,
+      b: 0.66,
+      a: 0.7,
+      drag: 1.3,
+    });
+    audio.play('katyushaRocket', pos, 0.92, !!(owner && owner.isPlayer));
+  }
+
+  private _detonateKatyushaRocket(p: Projectile, pt: THREE.Vector3): void {
+    const fx = this.fx;
+    const owner = p.owner;
+    const k = p.katyusha!;
+    this._decal(pt, new THREE.Vector3(0, 1, 0), 7.5);
+    this._spawnShockwave(pt);
+    fx.emit({
+      additive: true,
+      x: pt.x,
+      y: pt.y + 0.9,
+      z: pt.z,
+      life: 0.55,
+      s0: 8.5,
+      s1: 28,
+      r: 1,
+      g: 0.58,
+      b: 0.18,
+      a: 1,
+    });
+    for (let i = 0; i < 20; i++) {
+      fx.emit({
+        additive: true,
+        x: pt.x + rnd(-2.5, 2.5),
+        y: pt.y + 0.6,
+        z: pt.z + rnd(-2.5, 2.5),
+        vx: rnd(-24, 24),
+        vy: rnd(5, 28),
+        vz: rnd(-24, 24),
+        life: rnd(0.45, 1.15),
+        s0: 2.8,
+        s1: 0.7,
+        r: 1,
+        g: rnd(0.35, 0.75),
+        b: 0.12,
+        a: 1,
+        drag: 1.2,
+        grav: -16,
+      });
+    }
+    for (let i = 0; i < 12; i++) {
+      fx.emit({
+        x: pt.x + rnd(-3.5, 3.5),
+        y: pt.y + 1.1,
+        z: pt.z + rnd(-3.5, 3.5),
+        vx: rnd(-8, 8),
+        vy: rnd(4, 14),
+        vz: rnd(-8, 8),
+        life: rnd(1.8, 3.4),
+        s0: 3.8,
+        s1: 12.5,
+        r: 0.24,
+        g: 0.21,
+        b: 0.18,
+        a: 0.8,
+        drag: 0.95,
+        grav: 0.6,
+      });
+    }
+    audio.play('bigexplosion', pt, 1.15, !!(owner && owner.isPlayer));
+    this.light.position.set(pt.x, pt.y + 2.8, pt.z);
+    this.lightT = 1.9;
+
+    if (p.visualOnly) return;
+
+    let salvoMap = this._katyushaSalvoDmg.get(k.salvoId);
+    if (!salvoMap) {
+      salvoMap = new WeakMap<Tank, number>();
+      this._katyushaSalvoDmg.set(k.salvoId, salvoMap);
+      if (this._katyushaSalvoDmg.size > 48) {
+        const oldestKey = this._katyushaSalvoDmg.keys().next().value;
+        if (oldestKey !== undefined) this._katyushaSalvoDmg.delete(oldestKey);
+      }
+    }
+
+    const lp = new THREE.Vector3(0, 1.4, 0);
+    const ld = new THREE.Vector3(0, -1, 0);
+    for (const t of this.targets) {
+      if (!t.alive || t.god) continue;
+      const isAllyOrSelf = t === owner || !!(owner && t.team === owner.team);
+      if (isAllyOrSelf) continue;
+      const dist = t.root.position.distanceTo(pt);
+      const zoneDmg = computeKatyushaZoneDamage(dist, isAllyOrSelf, t.maxHp);
+      if (zoneDmg <= 0) continue;
+
+      const prevApplied = salvoMap.get(t) ?? 0;
+      const delta = zoneDmg - prevApplied;
+      if (delta <= 0) continue;
+      salvoMap.set(t, zoneDmg);
+
+      p.hadTankImpact = true;
+      const applied = zoneDmg >= t.maxHp ? Math.max(delta, t.hp + 999) : delta;
+      t.hp -= applied;
+      let destroyed = false;
+      if (t.hp <= 0 && t.alive) {
+        destroyed = true;
+        t.destroy(true);
+        audio.play('bigexplosion', t.root.position);
+      }
+      if (owner && owner.isPlayer) audio.ui('tick');
+      const hitRes = zoneDmg >= t.maxHp ? 'crit' : 'pen';
+      for (const fn of this.tankListeners) {
+        fn({
+          target: t,
+          owner,
+          result: hitRes,
+          damage: applied,
+          destroyed,
+          isMg: false,
+          point: pt.clone(),
+          zone: 'deck',
+          part: 'hull',
+          side: 'L',
+          lp,
+          ld,
+          detail: {
+            result: hitRes,
+            damage: applied,
+            base: t.spec.armor.deck,
+            effective: t.spec.armor.deck,
+            pen: 9999,
+            angleDeg: 0,
+            side: 'L',
+            zone: 'deck',
+          },
+        });
+      }
     }
   }
 
@@ -2367,6 +2703,7 @@ export class BallisticsSystem {
       (sw.mesh.material as THREE.Material).dispose();
       this.shockwaves.splice(i, 1);
     }
+    this._katyushaSalvoDmg.clear();
     this.fx.clear();
   }
 
@@ -2492,6 +2829,89 @@ export class BallisticsSystem {
         p.group.position.copy(p.pos);
         p.group.lookAt(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z);
         p.group.children[0].scale.z = 11.5;
+        const tp = p.trailPos;
+        tp.copyWithin(3, 0, (TRAIL_N - 1) * 3);
+        tp[0] = p.pos.x;
+        tp[1] = p.pos.y;
+        tp[2] = p.pos.z;
+        p.trail.geometry.attributes.position.needsUpdate = true;
+        continue;
+      }
+
+      if (p.katyusha) {
+        const k = p.katyusha;
+        p.prev.copy(p.pos);
+        k.elapsed += dt;
+        p.age += dt;
+        if (k.homing && k.target && k.target.alive) {
+          k.targetPoint.set(
+            k.target.root.position.x,
+            k.target.root.position.y + 1.15,
+            k.target.root.position.z,
+          );
+        }
+        const u = Math.min(1, k.elapsed / Math.max(0.1, k.duration));
+        const nx = k.startPos.x + (k.targetPoint.x - k.startPos.x) * u;
+        const nz = k.startPos.z + (k.targetPoint.z - k.startPos.z) * u;
+        const baseY = k.startPos.y + (k.targetPoint.y - k.startPos.y) * (u * u);
+        const ny = baseY + Math.sin(Math.pow(u, 0.72) * Math.PI) * k.apexHeight;
+        p.pos.set(nx, ny, nz);
+        p.vel.subVectors(p.pos, p.prev).multiplyScalar(1 / Math.max(1e-4, dt));
+
+        // Fiery rocket exhaust flame + thick smoke contrail
+        this.fx.emit({
+          additive: true,
+          x: p.pos.x,
+          y: p.pos.y,
+          z: p.pos.z,
+          life: 0.16,
+          s0: 1.5,
+          s1: 0.4,
+          r: 1,
+          g: k.homing ? 0.42 : 0.65,
+          b: 0.15,
+          a: 0.9,
+        });
+        this.fx.emit({
+          x: p.pos.x + rnd(-0.25, 0.25),
+          y: p.pos.y + rnd(-0.25, 0.25),
+          z: p.pos.z + rnd(-0.25, 0.25),
+          life: 0.75,
+          s0: 0.85,
+          s1: 3.1,
+          r: 0.78,
+          g: 0.76,
+          b: 0.72,
+          a: 0.55,
+          drag: 1.4,
+        });
+
+        if (!p.visualOnly && u > 0.25 && this._checkAfghanitIntercept(p.prev, p.pos, p.owner)) {
+          this._remove(i);
+          continue;
+        }
+
+        if (u > 0.35) {
+          const th = this._targetHit(p, p.prev, p.pos);
+          if (th && th.kind === 'tank') {
+            this._detonateKatyushaRocket(p, th.point);
+            this._remove(i);
+            continue;
+          }
+          const wh = this.world.segmentHit(p.prev, p.pos);
+          if (wh) {
+            this._detonateKatyushaRocket(p, wh.point);
+            this._remove(i);
+            continue;
+          }
+        }
+        if (u >= 1) {
+          this._detonateKatyushaRocket(p, k.targetPoint);
+          this._remove(i);
+          continue;
+        }
+        p.group.position.copy(p.pos);
+        p.group.lookAt(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z);
         const tp = p.trailPos;
         tp.copyWithin(3, 0, (TRAIL_N - 1) * 3);
         tp[0] = p.pos.x;

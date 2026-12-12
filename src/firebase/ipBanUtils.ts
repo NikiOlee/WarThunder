@@ -108,6 +108,32 @@ export function isValidIpAddress(raw: unknown): boolean {
   return normalizeIpAddress(raw).length > 0;
 }
 
+export function isPrivateOrLoopbackIp(raw: unknown): boolean {
+  const ip = normalizeIpAddress(raw);
+  if (!ip) return true;
+  if (isValidIpv4(ip)) {
+    const parts = ip.split('.').map((n) => Number(n));
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    return false;
+  }
+  const lower = ip.toLowerCase();
+  if (lower === '::' || lower === '::1') return true;
+  if (/^0{0,4}(:0{0,4}){6}:0{0,3}[01]$/.test(lower)) return true;
+  const firstColon = lower.indexOf(':');
+  const firstGroup = (firstColon >= 0 ? lower.slice(0, firstColon) : lower).padStart(4, '0');
+  const firstByte = parseInt(firstGroup.slice(0, 2), 16);
+  if (Number.isFinite(firstByte) && (firstByte & 0xfe) === 0xfc) return true; // fc00::/7 ULA
+  if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
+    return true; // fe80::/10 link-local
+  }
+  return false;
+}
+
 export function maskIpAddress(raw: string): string {
   const ip = normalizeIpAddress(raw);
   if (!ip) return '*.*.*.*';

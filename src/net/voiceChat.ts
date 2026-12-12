@@ -84,6 +84,8 @@ interface InternalPeer {
   signalQueue: Promise<void>;
   seenRemoteCandidates: number;
   sentCandidatesCount: number;
+  signalDocExists: boolean;
+  pendingLocalCandidates: RTCIceCandidateInit[];
   lastOfferSdp: string;
   connected: boolean;
   remoteStream: MediaStream | null;
@@ -113,6 +115,7 @@ class VoiceChatController {
   private isMutedByAdmin = false;
   private deafened = false;
   private pttPressed = false;
+  private pttChannel: VoiceChannel | null = null;
   private status: VoiceConnectionStatus = 'off';
   private micError = '';
 
@@ -136,7 +139,9 @@ class VoiceChatController {
   getSnapshot(): VoiceChatSnapshot {
     const enabled = Boolean(settings.voiceEnabled);
     const inputMode: VoiceInputMode = settings.voiceInputMode === 'ptt' ? 'ptt' : 'vad';
-    const channel: VoiceChannel = settings.voiceChannel === 'all' ? 'all' : 'team';
+    const baseChannel: VoiceChannel = settings.voiceChannel === 'all' ? 'all' : 'team';
+    const channel: VoiceChannel =
+      inputMode === 'ptt' && this.pttPressed && this.pttChannel ? this.pttChannel : baseChannel;
     const micMuted = Boolean(settings.micMuted);
     const voiceVolume = Math.max(0, Math.min(1, Number(settings.voiceVolume) || 0));
     const micAvailable = Boolean(this.localTrack && this.localTrack.readyState === 'live');
@@ -263,8 +268,14 @@ class VoiceChatController {
   }
 
   setPttPressed(pressed: boolean): void {
-    if (this.pttPressed === pressed) return;
+    this.setPttState(pressed);
+  }
+
+  setPttState(pressed: boolean, channel?: VoiceChannel): void {
+    const nextChannel = pressed ? (channel ?? null) : null;
+    if (this.pttPressed === pressed && this.pttChannel === nextChannel) return;
     this.pttPressed = pressed;
+    this.pttChannel = nextChannel;
     this.syncAudioRouting();
     this.emit();
   }
@@ -334,16 +345,49 @@ class VoiceChatController {
     this.teardownSession();
   }
 
+  private gestureUnlockBound = false;
+
+  private canStartAudioAfterGesture(): boolean {
+    if (typeof navigator === 'undefined') return true;
+    const ua = (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation;
+    return !ua || ua.hasBeenActive !== false;
+  }
+
+  private bindGestureUnlock(): void {
+    if (this.gestureUnlockBound || typeof window === 'undefined') return;
+    this.gestureUnlockBound = true;
+    const unlock = () => {
+      this.gestureUnlockBound = false;
+      window.removeEventListener('pointerdown', unlock, true);
+      window.removeEventListener('keydown', unlock, true);
+      if (this.localStream && !this.localAnalyser) {
+        this.setupLocalAnalyser(this.localStream);
+      }
+      for (const peer of this.peers.values()) {
+        if (peer.remoteStream && !peer.analyser) {
+          this.attachRemoteStream(peer, peer.remoteStream);
+        }
+      }
+      this.syncAudioRouting();
+    };
+    window.addEventListener('pointerdown', unlock, { capture: true, once: true });
+    window.addEventListener('keydown', unlock, { capture: true, once: true });
+  }
+
   private ensureAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.audioCtx) {
+      if (!this.canStartAudioAfterGesture()) {
+        this.bindGestureUnlock();
+        return null;
+      }
       const Ctor =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctor) return null;
       this.audioCtx = new Ctor();
     }
-    if (this.audioCtx.state === 'suspended') {
+    if (this.audioCtx.state === 'suspended' && this.canStartAudioAfterGesture()) {
       void this.audioCtx.resume().catch(() => undefined);
     }
     return this.audioCtx;
@@ -431,7 +475,10 @@ class VoiceChatController {
   private attachLocalTrackToPeers(): void {
     const ctx = this.context;
     if (!ctx) return;
-    const channel: VoiceChannel = settings.voiceChannel === 'all' ? 'all' : 'team';
+    const inputMode: VoiceInputMode = settings.voiceInputMode === 'ptt' ? 'ptt' : 'vad';
+    const baseChannel: VoiceChannel = settings.voiceChannel === 'all' ? 'all' : 'team';
+    const channel: VoiceChannel =
+      inputMode === 'ptt' && this.pttPressed && this.pttChannel ? this.pttChannel : baseChannel;
     const allowGlobal = shouldTransmitMic({
       voiceEnabled: Boolean(settings.voiceEnabled),
       micAvailable: Boolean(this.localTrack && this.localTrack.readyState === 'live'),
@@ -522,6 +569,8 @@ class VoiceChatController {
       signalQueue: Promise.resolve(),
       seenRemoteCandidates: 0,
       sentCandidatesCount: 0,
+      signalDocExists: false,
+      pendingLocalCandidates: [],
       lastOfferSdp: '',
       connected: false,
       remoteStream: null,
@@ -563,9 +612,14 @@ class VoiceChatController {
     pc.onicecandidate = (ev) => {
       if (peer.closed || !ev.candidate || peer.sentCandidatesCount >= 100) return;
       peer.sentCandidatesCount++;
+      const sanitized = sanitizeCandidate(ev.candidate);
+      if (!peer.signalDocExists) {
+        peer.pendingLocalCandidates.push(sanitized);
+        return;
+      }
       const field = initiator ? 'fromCandidates' : 'toCandidates';
       void updateDoc(ref, {
-        [field]: arrayUnion(sanitizeCandidate(ev.candidate)),
+        [field]: arrayUnion(sanitized),
         updatedAt: Date.now(),
       }).catch(() => undefined);
     };
@@ -576,6 +630,7 @@ class VoiceChatController {
         if (peer.closed) return;
         await pc.setLocalDescription(offer);
         peer.lastOfferSdp = offer.sdp || '';
+        const buffered = peer.pendingLocalCandidates.splice(0, 100);
         await setDoc(ref, {
           pairId,
           from: fromUid,
@@ -583,10 +638,11 @@ class VoiceChatController {
           sessionEpoch,
           offer: { type: offer.type, sdp: offer.sdp },
           answer: null,
-          fromCandidates: [],
+          fromCandidates: buffered,
           toCandidates: [],
           updatedAt: Date.now(),
         } satisfies VoiceSignalDoc);
+        peer.signalDocExists = true;
       } catch {
         /* ignore transient signaling failure */
       }
@@ -596,6 +652,7 @@ class VoiceChatController {
       ref,
       (snap) => {
         if (!snap.exists() || peer.closed) return;
+        peer.signalDocExists = true;
         const data = snap.data() as VoiceSignalDoc;
         peer.signalQueue = peer.signalQueue
           .then(() => this.applySignal(peer, ref, data))
@@ -639,10 +696,15 @@ class VoiceChatController {
           await pc.setRemoteDescription(data.offer);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          await updateDoc(ref, {
+          const buffered = peer.pendingLocalCandidates.splice(0, 100);
+          const patch: Record<string, unknown> = {
             answer: { type: answer.type, sdp: answer.sdp },
             updatedAt: Date.now(),
-          });
+          };
+          if (buffered.length > 0) {
+            patch.toCandidates = arrayUnion(...buffered);
+          }
+          await updateDoc(ref, patch);
         } catch {
           /* ignore malformed offer */
         }
@@ -669,7 +731,11 @@ class VoiceChatController {
         peer.audioEl = el;
       }
       peer.audioEl.srcObject = stream;
-      void peer.audioEl.play().catch(() => undefined);
+      if (this.canStartAudioAfterGesture()) {
+        void peer.audioEl.play().catch(() => undefined);
+      } else {
+        this.bindGestureUnlock();
+      }
     }
 
     const audioCtx = this.ensureAudioContext();
@@ -695,7 +761,10 @@ class VoiceChatController {
 
   private syncAudioRouting(): void {
     const ctx = this.context;
-    const channel: VoiceChannel = settings.voiceChannel === 'all' ? 'all' : 'team';
+    const inputMode: VoiceInputMode = settings.voiceInputMode === 'ptt' ? 'ptt' : 'vad';
+    const baseChannel: VoiceChannel = settings.voiceChannel === 'all' ? 'all' : 'team';
+    const channel: VoiceChannel =
+      inputMode === 'ptt' && this.pttPressed && this.pttChannel ? this.pttChannel : baseChannel;
     const masterVoiceVol = Math.max(0, Math.min(1, Number(settings.voiceVolume) || 0));
     const voiceEnabled = Boolean(settings.voiceEnabled);
 
@@ -740,7 +809,11 @@ class VoiceChatController {
         peer.audioEl.muted = !canHear;
         peer.audioEl.volume = canHear ? Math.max(0, Math.min(1, masterVoiceVol * peerVol)) : 0;
         if (canHear && peer.audioEl.paused) {
-          void peer.audioEl.play().catch(() => undefined);
+          if (this.canStartAudioAfterGesture()) {
+            void peer.audioEl.play().catch(() => undefined);
+          } else {
+            this.bindGestureUnlock();
+          }
         }
       }
     }

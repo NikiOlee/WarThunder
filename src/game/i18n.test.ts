@@ -147,6 +147,7 @@ test('Tank model names remain canonical while roles, countries, and descriptions
     'M1A2 SEP (Abrams)',
     'M109A6 «Paladin»',
     'GCT AUF1 (AMX-30 AuF1)',
+    'БМ-13 «Катюша»',
     '2С35 «Коалиция-СВ»',
     'САУ «Archer» FH77BW L52',
     'M1A2 SEPv3 Abrams',
@@ -305,6 +306,14 @@ test('keyName and getKeyLabels provide localized key representations and action 
   assert.equal(keyName('ShiftLeft', 'sr'), 'Shift (levi)');
   assert.equal(keyName('ShiftLeft', 'en'), 'Shift (L)');
 
+  assert.equal(keyName('KeyL', 'ru'), 'L (Д)');
+  assert.equal(keyName('KeyL', 'sr'), 'L');
+  assert.equal(keyName('KeyL', 'en'), 'L');
+
+  assert.equal(keyName('AltLeft', 'ru'), 'Alt (лев)');
+  assert.equal(keyName('AltLeft', 'sr'), 'Alt (levi)');
+  assert.equal(keyName('AltLeft', 'en'), 'Alt (L)');
+
   // Action labels
   const ruLabels = getKeyLabels('ru');
   const srLabels = getKeyLabels('sr');
@@ -326,6 +335,8 @@ test('keyName and getKeyLabels provide localized key representations and action 
   assert.equal(srLabels.console, 'Konzola');
   assert.equal(enLabels.console, 'Console');
 
+  assert.ok(ruLabels.voiceTeamKey && srLabels.voiceTeamKey && enLabels.voiceTeamKey);
+  assert.ok(ruLabels.voiceAllKey && srLabels.voiceAllKey && enLabels.voiceAllKey);
   assert.ok(ruLabels.ability && srLabels.ability && enLabels.ability);
 });
 

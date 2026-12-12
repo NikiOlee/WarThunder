@@ -16,7 +16,11 @@ import { keyName, onSettings, setSetting, settings } from '../game/settings';
 import type { NetBattleSnapshot } from '../net/battleNet';
 import type { PartyDoc } from '../net/types';
 import { getVoiceChat, type VoiceChatSnapshot } from '../net/voiceChat';
-import { resolveVoiceContext } from '../net/voiceChatState';
+import {
+  resolveVoiceChannelOnInputModeChange,
+  resolveVoiceContext,
+  resolveVoiceKeyChannel,
+} from '../net/voiceChatState';
 
 export interface VoiceChatHudProps {
   uid: string;
@@ -40,7 +44,8 @@ export function VoiceChatHud({
   const [expanded, setExpanded] = useState<boolean>(() => !inBattle);
   const [lang, setLang] = useState(() => getLanguage());
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [pttKeyCode, setPttKeyCode] = useState(() => settings.keys.voicePtt || 'KeyV');
+  const [teamKeyCode, setTeamKeyCode] = useState(() => settings.keys.voiceTeamKey || 'KeyL');
+  const [allKeyCode, setAllKeyCode] = useState(() => settings.keys.voiceAllKey || 'AltLeft');
 
   useEffect(() => {
     setExpanded(!inBattle);
@@ -90,7 +95,10 @@ export function VoiceChatHud({
     const unsubVoice = voiceCtrl.subscribe(setSnap);
     const unsubSettings = onSettings((key) => {
       if (key === 'language' || key === '*') setLang(getLanguage());
-      if (key === 'keys' || key === '*') setPttKeyCode(settings.keys.voicePtt || 'KeyV');
+      if (key === 'keys' || key === '*') {
+        setTeamKeyCode(settings.keys.voiceTeamKey || 'KeyL');
+        setAllKeyCode(settings.keys.voiceAllKey || 'AltLeft');
+      }
       if (
         key === '*' ||
         key === 'voiceEnabled' ||
@@ -109,24 +117,69 @@ export function VoiceChatHud({
   }, [voiceCtrl]);
 
   useEffect(() => {
-    if (!snap.active || !snap.enabled || snap.inputMode !== 'ptt' || isMutedByAdmin) {
-      voiceCtrl.setPttPressed(false);
+    if (!snap.active || !snap.enabled || isMutedByAdmin) {
+      voiceCtrl.setPttState(false);
       return;
     }
 
+    let heldTeam = false;
+    let heldAll = false;
+
+    const isEditableTarget = (target: EventTarget | null) =>
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable);
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== pttKeyCode) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (!e.repeat) {
-        voiceCtrl.setPttPressed(true);
+      if (isEditableTarget(e.target)) return;
+      const targetChannel = resolveVoiceKeyChannel({
+        code: e.code,
+        voiceTeamKey: teamKeyCode,
+        voiceAllKey: allKeyCode,
+      });
+      if (!targetChannel) return;
+
+      if (e.code === 'AltLeft' || e.code === 'AltRight') {
+        e.preventDefault();
+      }
+
+      if (snap.inputMode === 'ptt') {
+        if (targetChannel === 'team') heldTeam = true;
+        else heldAll = true;
+        if (!e.repeat) {
+          voiceCtrl.setPttState(true, targetChannel);
+        }
+      } else if (!e.repeat) {
+        voiceCtrl.setChannel(targetChannel);
       }
     };
+
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code !== pttKeyCode) return;
-      voiceCtrl.setPttPressed(false);
+      const targetChannel = resolveVoiceKeyChannel({
+        code: e.code,
+        voiceTeamKey: teamKeyCode,
+        voiceAllKey: allKeyCode,
+      });
+      if (!targetChannel) return;
+
+      if (e.code === 'AltLeft' || e.code === 'AltRight') {
+        e.preventDefault();
+      }
+
+      if (snap.inputMode !== 'ptt') return;
+      if (targetChannel === 'team') heldTeam = false;
+      else heldAll = false;
+
+      if (heldTeam) voiceCtrl.setPttState(true, 'team');
+      else if (heldAll) voiceCtrl.setPttState(true, 'all');
+      else voiceCtrl.setPttState(false);
     };
+
     const onBlur = () => {
-      voiceCtrl.setPttPressed(false);
+      heldTeam = false;
+      heldAll = false;
+      voiceCtrl.setPttState(false);
     };
 
     window.addEventListener('keydown', onKeyDown, true);
@@ -136,14 +189,15 @@ export function VoiceChatHud({
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', onBlur);
-      voiceCtrl.setPttPressed(false);
+      voiceCtrl.setPttState(false);
     };
-  }, [voiceCtrl, snap.active, snap.enabled, snap.inputMode, isMutedByAdmin, pttKeyCode]);
+  }, [voiceCtrl, snap.active, snap.enabled, snap.inputMode, isMutedByAdmin, teamKeyCode, allKeyCode]);
 
   if (!snap.active) return null;
 
   const connectedCount = snap.peers.filter((p) => p.connected).length;
   const activeSpeakers = snap.peers.filter((p) => p.speaking);
+  const showPvpAllChannel = snap.scope === 'match' && snap.mode === 'pvp';
   const channelLabel =
     snap.scope === 'party'
       ? t('voiceChanParty')
@@ -163,6 +217,9 @@ export function VoiceChatHud({
           ? 'live'
           : 'connecting';
 
+  const teamKeyLabel = keyName(teamKeyCode, lang);
+  const allKeyLabel = keyName(allKeyCode, lang);
+
   return (
     <div
       className={`voice-hud ${inBattle ? 'in-battle' : 'in-lobby'} ${expanded ? 'open' : 'compact'}`}
@@ -181,19 +238,35 @@ export function VoiceChatHud({
 
         <div className="voice-hud-controls">
           {snap.inputMode === 'ptt' && snap.enabled && !snap.isMutedByAdmin ? (
-            <button
-              type="button"
-              className={`voice-icon-btn ${snap.transmitting ? 'tx' : ''}`}
-              title={`${t('voiceModePtt')} (${keyName(pttKeyCode, lang)})`}
-              onPointerDown={() => voiceCtrl.setPttPressed(true)}
-              onPointerUp={() => voiceCtrl.setPttPressed(false)}
-              onPointerCancel={() => voiceCtrl.setPttPressed(false)}
-              onPointerLeave={() => voiceCtrl.setPttPressed(false)}
-              data-testid="voice-btn-ptt"
-            >
-              {snap.micAvailable ? <Mic size={13} /> : <MicOff size={13} />}
-              <span>{keyName(pttKeyCode, lang)}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className={`voice-icon-btn ${snap.transmitting && snap.channel === 'team' ? 'tx' : ''}`}
+                title={`${t('voicePttTeamTitle')} (${teamKeyLabel})`}
+                onPointerDown={() => voiceCtrl.setPttState(true, 'team')}
+                onPointerUp={() => voiceCtrl.setPttState(false)}
+                onPointerCancel={() => voiceCtrl.setPttState(false)}
+                onPointerLeave={() => voiceCtrl.setPttState(false)}
+                data-testid="voice-btn-ptt-team"
+              >
+                {snap.micAvailable ? <Mic size={13} /> : <MicOff size={13} />}
+                <span>{showPvpAllChannel ? `${t('voiceChanTeam')}: ${teamKeyLabel}` : teamKeyLabel}</span>
+              </button>
+              {showPvpAllChannel && (
+                <button
+                  type="button"
+                  className={`voice-icon-btn ${snap.transmitting && snap.channel === 'all' ? 'tx' : ''}`}
+                  title={`${t('voicePttAllTitle')} (${allKeyLabel})`}
+                  onPointerDown={() => voiceCtrl.setPttState(true, 'all')}
+                  onPointerUp={() => voiceCtrl.setPttState(false)}
+                  onPointerCancel={() => voiceCtrl.setPttState(false)}
+                  onPointerLeave={() => voiceCtrl.setPttState(false)}
+                  data-testid="voice-btn-ptt-all"
+                >
+                  <span>{`${t('voiceChanAll')}: ${allKeyLabel}`}</span>
+                </button>
+              )}
+            </>
           ) : (
             <button
               type="button"
@@ -290,7 +363,13 @@ export function VoiceChatHud({
                   <button
                     type="button"
                     className={snap.inputMode === 'vad' ? 'on' : ''}
-                    onClick={() => setSetting('voiceInputMode', 'vad')}
+                    onClick={() => {
+                      setSetting('voiceInputMode', 'vad');
+                      setSetting(
+                        'voiceChannel',
+                        resolveVoiceChannelOnInputModeChange('vad', settings.voiceChannel),
+                      );
+                    }}
                     data-testid="voice-mode-vad"
                   >
                     {t('voiceModeVad')}
@@ -301,27 +380,29 @@ export function VoiceChatHud({
                     onClick={() => setSetting('voiceInputMode', 'ptt')}
                     data-testid="voice-mode-ptt"
                   >
-                    {t('voiceModePtt')} ({keyName(pttKeyCode, lang)})
+                    {t('voiceModePtt')} ({teamKeyLabel}{showPvpAllChannel ? ` / ${allKeyLabel}` : ''})
                   </button>
                 </div>
 
-                {snap.scope === 'match' && snap.mode === 'pvp' && (
+                {showPvpAllChannel && (
                   <div className="voice-seg" role="group" aria-label={t('setVoiceChannel')}>
                     <button
                       type="button"
                       className={snap.channel === 'team' ? 'on' : ''}
                       onClick={() => voiceCtrl.setChannel('team')}
+                      title={`${t('voiceChanTeam')} (${teamKeyLabel})`}
                       data-testid="voice-ch-team"
                     >
-                      {t('voiceChanTeam')}
+                      {t('voiceChanTeam')} ({teamKeyLabel})
                     </button>
                     <button
                       type="button"
                       className={snap.channel === 'all' ? 'on' : ''}
                       onClick={() => voiceCtrl.setChannel('all')}
+                      title={`${t('voiceChanAll')} (${allKeyLabel})`}
                       data-testid="voice-ch-all"
                     >
-                      {t('voiceChanAll')}
+                      {t('voiceChanAll')} ({allKeyLabel})
                     </button>
                   </div>
                 )}

@@ -14,12 +14,17 @@ export type TankAbilityType =
   | 'ambush_ap'
   | 'coalition_barrage'
   | 'archer_mrsi'
-  | 'paladin_excalibur';
+  | 'paladin_excalibur'
+  | 'katyusha_overdrive'
+  | 'katyusha_recon';
 
 export interface TankAbilitySpec {
   type: TankAbilityType;
+  key?: 'E' | 'F' | 'G';
   cooldown: number;        // seconds
-  duration?: number;       // seconds (for overdrive, thermal_sight, ap_barrage, afghanit_shield, trophy_reflect)
+  duration?: number;       // seconds (for overdrive, thermal_sight, ap_barrage, afghanit_shield, trophy_reflect, katyusha_*)
+  reconMinRange?: number;  // Katyusha recon minimum range (m)
+  reconMaxRange?: number;  // Katyusha recon maximum range (m)
   speedMult?: number;      // max-speed multiplier while active
   accelMult?: number;      // acceleration multiplier while active
   smokeDuration?: number;  // seconds smoke clouds linger
@@ -125,7 +130,9 @@ export function canActivateAbility(
       spec.type === 'thermal_sight' ||
       spec.type === 'ap_barrage' ||
       spec.type === 'afghanit_shield' ||
-      spec.type === 'trophy_reflect') &&
+      spec.type === 'trophy_reflect' ||
+      spec.type === 'katyusha_overdrive' ||
+      spec.type === 'katyusha_recon') &&
     state.activeRemaining > 0.001
   ) {
     return false;
@@ -206,6 +213,26 @@ export function activateAbility(
     return {
       activated: true,
       type: 'amp_homing',
+      spawnSmoke: false,
+      primed: false,
+    };
+  }
+  if (spec.type === 'katyusha_overdrive') {
+    state.activeRemaining = spec.duration ?? 5;
+    state.cooldownRemaining = spec.cooldown ?? 18;
+    return {
+      activated: true,
+      type: 'katyusha_overdrive',
+      spawnSmoke: false,
+      primed: false,
+    };
+  }
+  if (spec.type === 'katyusha_recon') {
+    state.activeRemaining = spec.duration ?? 8;
+    state.cooldownRemaining = spec.cooldown ?? 25;
+    return {
+      activated: true,
+      type: 'katyusha_recon',
       spawnSmoke: false,
       primed: false,
     };
@@ -342,12 +369,17 @@ export function getOverdriveMultipliers(
   state: TankAbilityState | null | undefined,
   spec: TankAbilitySpec | undefined,
 ): { speedMult: number; accelMult: number; active: boolean } {
-  if (!state || !spec || spec.type !== 'galix_overdrive' || state.activeRemaining <= 0) {
+  if (
+    !state ||
+    !spec ||
+    (spec.type !== 'galix_overdrive' && spec.type !== 'katyusha_overdrive') ||
+    state.activeRemaining <= 0
+  ) {
     return { speedMult: 1, accelMult: 1, active: false };
   }
   return {
-    speedMult: spec.speedMult ?? 1.28,
-    accelMult: spec.accelMult ?? 1.45,
+    speedMult: spec.speedMult ?? (spec.type === 'katyusha_overdrive' ? 1.2 : 1.28),
+    accelMult: spec.accelMult ?? (spec.type === 'katyusha_overdrive' ? 1.35 : 1.45),
     active: true,
   };
 }
@@ -371,6 +403,48 @@ export function isThermalActive(
   spec: TankAbilitySpec | undefined,
 ): boolean {
   return Boolean(state && spec && spec.type === 'thermal_sight' && state.activeRemaining > 0);
+}
+
+export function isKatyushaReconActive(
+  state: TankAbilityState | null | undefined,
+  spec: TankAbilitySpec | undefined,
+): boolean {
+  return Boolean(state && spec && spec.type === 'katyusha_recon' && state.activeRemaining > 0);
+}
+
+export function isKatyushaTargetInDeadZone(distMeters: number, minRange = 60): boolean {
+  return Number.isFinite(distMeters) && distMeters < minRange;
+}
+
+export function isKatyushaReconEnemyInRange(
+  distMeters: number,
+  minRange = 60,
+  maxRange = 10000,
+): boolean {
+  return Number.isFinite(distMeters) && distMeters >= minRange && distMeters <= maxRange;
+}
+
+export function computeKatyushaHomingFlightTime(distMeters: number): number {
+  const norm = Math.max(0, Math.min(1, (distMeters - 60) / 1400));
+  return Number((1.0 + norm).toFixed(2));
+}
+
+/**
+ * 3-zone BM-13 Katyusha rocket blast damage:
+ * - <= 30m: instant lethal oneshot (100% of any tank/SPG HP)
+ * - 30..40m: -50 HP shrapnel damage
+ * - 40..50m: -35 HP outer blast wave damage
+ * - > 50m or ally/self: 0 damage
+ */
+export function computeKatyushaZoneDamage(
+  distMeters: number,
+  isAllyOrSelf = false,
+  targetMaxHp = 1000,
+): number {
+  if (isAllyOrSelf || !Number.isFinite(distMeters) || distMeters < 0 || distMeters > 50) return 0;
+  if (distMeters <= 30) return Math.max(targetMaxHp + 999, 9999);
+  if (distMeters <= 40) return 50;
+  return 35;
 }
 
 export function isAfghanitActive(

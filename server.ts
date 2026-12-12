@@ -48,33 +48,74 @@ export function normalizeIpCandidate(raw: string | undefined | null): string {
   return family === 6 ? val.toLowerCase() : val;
 }
 
-export function extractClientIp(req: Request): string {
-  const cfHeader = req.headers['cf-connecting-ip'];
-  const realIpHeader = req.headers['x-real-ip'];
-  const xffHeader = req.headers['x-forwarded-for'];
+function isPrivateOrLoopbackIpServer(ip: string): boolean {
+  const family = net.isIP(ip);
+  if (family === 0) return true;
+  if (family === 4) {
+    const [a, b] = ip.split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    return false;
+  }
+  const lower = ip.toLowerCase();
+  if (lower === '::' || lower === '::1') return true;
+  if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
+  if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
+    return true;
+  }
+  return false;
+}
 
-  const candidates: string[] = [];
-  if (typeof cfHeader === 'string') candidates.push(cfHeader);
-  if (typeof xffHeader === 'string') {
-    for (const part of xffHeader.split(',')) {
-      candidates.push(part);
-    }
-  } else if (Array.isArray(xffHeader)) {
-    for (const item of xffHeader) {
+function pushHeaderCandidates(candidates: string[], val: string | string[] | undefined, splitComma = false): void {
+  if (!val) return;
+  const items = Array.isArray(val) ? val : [val];
+  for (const item of items) {
+    if (typeof item !== 'string') continue;
+    if (splitComma) {
       for (const part of item.split(',')) {
         candidates.push(part);
       }
+    } else {
+      candidates.push(item);
     }
   }
-  if (typeof realIpHeader === 'string') candidates.push(realIpHeader);
+}
+
+export function extractClientIp(req: Request): string {
+  const candidates: string[] = [];
+  pushHeaderCandidates(candidates, req.headers['cf-connecting-ip']);
+  pushHeaderCandidates(candidates, req.headers['true-client-ip']);
+  pushHeaderCandidates(candidates, req.headers['fastly-client-ip']);
+  pushHeaderCandidates(candidates, req.headers['x-client-ip']);
+  pushHeaderCandidates(candidates, req.headers['x-appengine-user-ip']);
+  pushHeaderCandidates(candidates, req.headers['x-forwarded-for'], true);
+
+  const forwardedHeader = req.headers.forwarded;
+  const forwardedList = Array.isArray(forwardedHeader) ? forwardedHeader : forwardedHeader ? [forwardedHeader] : [];
+  for (const entry of forwardedList) {
+    for (const part of entry.split(',')) {
+      const m = /for\s*=\s*"?([^";,\s]+)"?/i.exec(part);
+      if (m?.[1]) candidates.push(m[1]);
+    }
+  }
+
+  pushHeaderCandidates(candidates, req.headers['x-real-ip']);
   if (typeof req.ip === 'string') candidates.push(req.ip);
   if (typeof req.socket?.remoteAddress === 'string') candidates.push(req.socket.remoteAddress);
 
+  const validNormalized: string[] = [];
   for (const raw of candidates) {
     const normalized = normalizeIpCandidate(raw);
-    if (normalized) return normalized;
+    if (!normalized) continue;
+    if (!isPrivateOrLoopbackIpServer(normalized)) {
+      return normalized;
+    }
+    validNormalized.push(normalized);
   }
-  return '127.0.0.1';
+  return validNormalized[0] || '127.0.0.1';
 }
 
 export function maskIp(ip: string): string {
@@ -121,6 +162,7 @@ async function startServer(): Promise<void> {
     res.json({
       ok: true,
       ip,
+      isPublic: !isPrivateOrLoopbackIpServer(ip),
       ipHash,
       maskedIp,
     });

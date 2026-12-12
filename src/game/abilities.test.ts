@@ -25,11 +25,16 @@ import {
   isTankConcealedBySmoke,
   isLineBlockedBySmoke,
   computeHeSplashDamage,
+  computeKatyushaHomingFlightTime,
+  computeKatyushaZoneDamage,
+  isKatyushaReconActive,
+  isKatyushaReconEnemyInRange,
+  isKatyushaTargetInDeadZone,
   isVehicleVisibleToObserver,
   solveArtilleryVelocity,
   type TankAbilitySpec,
 } from './abilities.ts';
-import { getTankSpec } from './tanks.ts';
+import { getTankSpec, getVehiclesByCategory } from './tanks.ts';
 import { pickRandomBotTankId } from './bots.ts';
 import { heightAt } from './world.ts';
 
@@ -542,11 +547,77 @@ describe('SPG Artillery abilities, HE splash, ambush stealth, solver & bot pool'
   });
 
   it('restricts bot tank pool to standard tanks and PT-SAU (never spawning bots in new SPGs)', () => {
-    const forbidden = new Set(['marder_ii', 'su14_2', 'm109a6_paladin', 'gct_auf1', 'koalitsiya_sv', 'archer']);
+    const forbidden = new Set([
+      'marder_ii',
+      'su14_2',
+      'm109a6_paladin',
+      'gct_auf1',
+      'koalitsiya_sv',
+      'archer',
+      'katyusha',
+    ]);
     for (let i = 0; i < 400; i++) {
       const id = pickRandomBotTankId();
       assert.equal(forbidden.has(id), false, `bot pool must not pick ${id}`);
     }
+  });
+
+  it('configures BM-13 Katyusha stats, abilities, dead zone, recon range, homing flight, and 3 blast zones', () => {
+    const kat = getTankSpec('katyusha');
+    assert.equal(kat.category, 'artillery');
+    assert.equal(kat.maxHp, 75);
+    assert.equal(kat.maxSpeedKmh, 65);
+    assert.equal(kat.reload, 25);
+    assert.equal(kat.noMg, true);
+    assert.equal(kat.salvoCount, 10);
+    assert.equal(kat.salvoFlightTime, 2.5);
+    assert.equal(kat.minFireRange, 60);
+    assert.ok(getVehiclesByCategory('artillery').some((v) => v.id === 'katyusha'));
+
+    // [E] Overdrive: +20% speed for 5s, 18s cooldown (~78 km/h)
+    const ab1 = createAbilityState();
+    const res1 = activateAbility(ab1, kat.ability);
+    assert.equal(res1.activated, true);
+    assert.equal(res1.type, 'katyusha_overdrive');
+    assert.ok(Math.abs(getOverdriveMultipliers(ab1, kat.ability).speedMult - 1.2) < 1e-6);
+    assert.equal(ab1.activeRemaining, 5);
+    assert.equal(ab1.cooldownRemaining, 18);
+
+    // [F] Recon: 8s duration, 25s cooldown, scans 60..10000m
+    assert.equal(kat.secondaryAbility?.key, 'F');
+    const ab2 = createAbilityState();
+    const res2 = activateAbility(ab2, kat.secondaryAbility);
+    assert.equal(res2.activated, true);
+    assert.equal(res2.type, 'katyusha_recon');
+    assert.equal(isKatyushaReconActive(ab2, kat.secondaryAbility), true);
+    assert.equal(ab2.activeRemaining, 8);
+    assert.equal(ab2.cooldownRemaining, 25);
+    assert.equal(isKatyushaReconEnemyInRange(59.5, 60, 10000), false);
+    assert.equal(isKatyushaReconEnemyInRange(60, 60, 10000), true);
+    assert.equal(isKatyushaReconEnemyInRange(5000, 60, 10000), true);
+    assert.equal(isKatyushaReconEnemyInRange(10001, 60, 10000), false);
+
+    // Dead zone protection (< 60m)
+    assert.equal(isKatyushaTargetInDeadZone(35, kat.minFireRange ?? 60), true);
+    assert.equal(isKatyushaTargetInDeadZone(60, kat.minFireRange ?? 60), false);
+
+    // Homing flight time stays between 1.0s and 2.0s
+    const tNear = computeKatyushaHomingFlightTime(80);
+    const tMid = computeKatyushaHomingFlightTime(800);
+    const tFar = computeKatyushaHomingFlightTime(5000);
+    assert.ok(tNear >= 1.0 && tNear <= 2.0);
+    assert.ok(tMid >= 1.0 && tMid <= 2.0);
+    assert.ok(tFar >= 1.0 && tFar <= 2.0);
+
+    // 3 blast zones: <=30m lethal oneshot, 30..40m -50 HP, 40..50m -35 HP, >50m 0, friendly 0
+    assert.ok(computeKatyushaZoneDamage(12, false, 320) >= 320);
+    assert.ok(computeKatyushaZoneDamage(30, false, 200) >= 200);
+    assert.equal(computeKatyushaZoneDamage(35, false, 200), 50);
+    assert.equal(computeKatyushaZoneDamage(40, false, 200), 50);
+    assert.equal(computeKatyushaZoneDamage(45, false, 200), 35);
+    assert.equal(computeKatyushaZoneDamage(50, false, 200), 35);
+    assert.equal(computeKatyushaZoneDamage(50.5, false, 200), 0);
+    assert.equal(computeKatyushaZoneDamage(5, true, 200), 0);
   });
 });
 

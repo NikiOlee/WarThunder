@@ -21,7 +21,8 @@ export const DEFAULT_KEYS = {
   comp: 'KeyC',
   post: 'KeyP',
   console: 'Backquote',
-  voicePtt: 'KeyV',
+  voiceTeamKey: 'KeyL',
+  voiceAllKey: 'AltLeft',
 };
 
 export type KeyAction = keyof typeof DEFAULT_KEYS;
@@ -41,7 +42,8 @@ export const KEY_LABELS: Record<KeyAction, string> = {
   comp: 'Баллистический вычислитель',
   post: 'Пост-обработка вкл/выкл',
   console: 'Консоль',
-  voicePtt: 'Голосовой чат (рация)',
+  voiceTeamKey: 'Голосовой чат (команде)',
+  voiceAllKey: 'Голосовой чат (всем)',
 };
 
 export function getKeyLabels(lang: SupportedLanguage = settings?.language || 'ru'): Record<KeyAction, string> {
@@ -59,7 +61,8 @@ export function getKeyLabels(lang: SupportedLanguage = settings?.language || 'ru
       comp: 'Balistički računar',
       post: 'Naknadna obrada uklj/isklj',
       console: 'Konzola',
-      voicePtt: 'Glasovni čet (pritisni za govor)',
+      voiceTeamKey: 'Glasovni čet (timu)',
+      voiceAllKey: 'Glasovni čet (svima)',
     };
   }
   if (lang === 'en') {
@@ -76,7 +79,8 @@ export function getKeyLabels(lang: SupportedLanguage = settings?.language || 'ru
       comp: 'Ballistic Computer',
       post: 'Post-Processing toggle',
       console: 'Console',
-      voicePtt: 'Voice Chat (Push-to-Talk)',
+      voiceTeamKey: 'Voice Chat (Team)',
+      voiceAllKey: 'Voice Chat (All)',
     };
   }
   return KEY_LABELS;
@@ -173,8 +177,14 @@ try {
   if (raw) {
     const o = JSON.parse(raw);
     for (const k in o) {
-      if (k === 'keys') Object.assign(settings.keys, o.keys);
-      else if (k in DEFAULTS) (settings as unknown as Record<string, unknown>)[k] = o[k];
+      if (k === 'keys' && o.keys && typeof o.keys === 'object') {
+        for (const action of Object.keys(DEFAULT_KEYS) as KeyAction[]) {
+          const val = (o.keys as Record<string, unknown>)[action];
+          if (typeof val === 'string' && val.length > 0 && val.length <= 32) {
+            settings.keys[action] = val;
+          }
+        }
+      } else if (k in DEFAULTS) (settings as unknown as Record<string, unknown>)[k] = o[k];
     }
   }
 } catch {
@@ -289,6 +299,7 @@ export function getSerializableSettings(): GameSettings {
 
 export function keyName(code: string, lang: SupportedLanguage = settings?.language || 'ru'): string {
   if (!code) return '—';
+  if (code === 'KeyL' && lang === 'ru') return 'L (Д)';
   if (code.startsWith('Key')) return code.slice(3);
   if (code.startsWith('Digit')) return code.slice(5);
   const mapRu: Record<string, string> = {

@@ -438,6 +438,21 @@ class AudioSys {
         this._tone(dst, 'sawtooth', 320, 720, t + 0.03, 0.25, 0.22);
         break;
       }
+      case 'katyushaRocket': {
+        // Signature screaming/roaring BM-13 M-13 solid-rocket motor whistle & rail blast
+        const pitch = 0.94 + Math.random() * 0.12;
+        this._tone(dst, 'sine', 155 * pitch, 48, t, 0.26, 0.72);
+        this._tone(dst, 'sawtooth', 260 * pitch, 640 * pitch, t, 0.42, 0.3);
+        this._tone(dst, 'triangle', 740 * pitch, 420 * pitch, t + 0.04, 0.45, 0.22);
+        this._burst(dst, t, 0.52, 0.92, 'bandpass', 1750 * pitch, 480, 0.7);
+        this._burst(dst, t + 0.03, 0.38, 0.65, 'highpass', 2400, 1400);
+        break;
+      }
+      case 'katyushaBoost': {
+        this._tone(dst, 'sawtooth', 120, 290, t, 0.4, 0.28);
+        this._burst(dst, t, 0.24, 0.45, 'bandpass', 950, 420, 0.9);
+        break;
+      }
       case 'ampHit': {
         this._explosion(dst, t, 1.65);
         this._tone(dst, 'sawtooth', 170, 36, t, 0.45, 0.64);

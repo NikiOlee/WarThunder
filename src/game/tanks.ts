@@ -96,8 +96,16 @@ export interface TankSpec {
     speedMult: number;
     turnMult: number;
   };
-  /** Колёсная формула 6×6 без гусениц (САУ Archer). */
+  /** Колёсная формула 6×6 без гусениц (САУ Archer, ЗИС-6 Катюша). */
   wheeled6x6?: boolean;
+  /** Машина не оснащена пулемётом и не может вести огонь из пулемёта. */
+  noMg?: boolean;
+  /** Параметры реактивного залпа (БМ-13 «Катюша»). */
+  salvoCount?: number;
+  salvoInterval?: number;
+  salvoFlightTime?: number;
+  /** Минимальная дистанция безопасной стрельбы (м); ближе огонь блокируется. */
+  minFireRange?: number;
   /** Набор окраски и опознавательного знака по эпохе и стране. */
   paintScheme?: 'ussr_4bo' | 'germany_grey' | 'france_nato' | 'russia_modern' | 'sweden_m90' | 'usa_carc_tan';
 }
@@ -1509,6 +1517,90 @@ export const TANK_CATALOG: Record<string, TankSpec> = {
       spread: 0.0044,
     },
   },
+  katyusha: {
+    id: 'katyusha',
+    name: 'БМ-13 «Катюша»',
+    role: 'Реактивная система залпового огня',
+    country: 'СССР',
+    gunName: '10×132-мм реактивные снаряды М-13',
+    description:
+      'Легендарная советская РСЗО на трёхосном шасси ЗИС-6 (4БО). 75 HP, 65 км/ч, без пулемёта. Залп из 10 ракет М-13 (перелёт 2.5 с, перезарядка 25 с): до 30 м — ваншот, 30–40 м — -50 HP, 40–50 м — -35 HP. Запрет стрельбы в упор. [E] — форсаж (+20% на 5 с, КД 18 с), [F] — разведка 60–10000 м и автонаведение (1–2 с, КД 25 с).',
+    category: 'artillery',
+    wheeled6x6: true,
+    noMg: true,
+    artillerySight: true,
+    artilleryHeightRange: [34, 155],
+    artillerySpread: 8.5,
+    splashDamage: 50,
+    splashRadius: 50,
+    salvoCount: 10,
+    salvoInterval: 0.11,
+    salvoFlightTime: 2.5,
+    minFireRange: 60,
+    paintScheme: 'ussr_4bo',
+    priceSilver: 215000,
+    fixedPrice: true,
+    maxSpeedKmh: 65,
+    maxSpeed: 65 / 3.6,
+    maxReverse: 8.5,
+    traverseRate: 32 * DEG,
+    elevRate: 24 * DEG,
+    elevMin: 0 * DEG,
+    elevMax: 65 * DEG,
+    reload: 25,
+    muzzleVelocity: 420,
+    maxRange: 1850,
+    caliber: 0.132,
+    penetrationMm: 180,
+    maxHp: 75,
+    gunDamage: 120,
+    frontDamageReduction: 0,
+    bossDamageCoef: 2.5,
+    accelBoost: 1.35,
+    pivotBoost: 1.15,
+    ability: {
+      type: 'katyusha_overdrive',
+      key: 'E',
+      cooldown: 18,
+      duration: 5,
+      speedMult: 1.2,
+      accelMult: 1.35,
+    },
+    secondaryAbility: {
+      type: 'katyusha_recon',
+      key: 'F',
+      cooldown: 25,
+      duration: 8,
+      reconMinRange: 60,
+      reconMaxRange: 10000,
+    },
+    armor: {
+      hullFront: 14,
+      hullSide: 10,
+      hullRear: 8,
+      deck: 8,
+      turretFront: 12,
+      turretSide: 10,
+      turretRear: 10,
+      turretTop: 8,
+    },
+    damage: {
+      front: 75,
+      sideRear: 75,
+      fuel: 999,
+    },
+    mg: {
+      name: 'Отсутствует',
+      damage: 0,
+      fireRate: 1,
+      magSize: 0,
+      totalAmmo: 0,
+      reloadTime: 1,
+      muzzleVelocity: 0,
+      maxRange: 0,
+      spread: 0,
+    },
+  },
 };
 
 export const BOSS_TANK_ID = 'maus';
@@ -1626,6 +1718,10 @@ export function getTankPowerBreakdown(spec: TankSpec): TankPowerBreakdown {
         return 190;
       case 'galix_overdrive':
         return 165;
+      case 'katyusha_overdrive':
+        return 145;
+      case 'katyusha_recon':
+        return 205;
       case 'ap_barrage':
         return 135;
       case 'ambush_ap':

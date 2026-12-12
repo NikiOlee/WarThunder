@@ -47,6 +47,7 @@ import {
   RemoteTankRig,
   ampShotToNetData,
   applyRemoteAbilityActivation,
+  katyushaShotToNetData,
   kstamShotToNetData,
   readShotNetData,
   readTankNetState,
@@ -81,9 +82,13 @@ import { shouldApplyRockDamage } from './envCollision';
 import { isShotIntoSky, SKY_EASTER_MSG } from './damage';
 import {
   canActivateAbility,
-  createSmokeRing,
   computeGalixArcPosition,
+  computeKatyushaHomingFlightTime,
+  createSmokeRing,
   findNearestEnemyIndex,
+  isKatyushaReconActive,
+  isKatyushaReconEnemyInRange,
+  isKatyushaTargetInDeadZone,
   isThermalActive,
   pruneSmokeClouds,
   solveArtilleryVelocity,
@@ -653,6 +658,22 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     };
   }
   const pendingArtilleryBursts: PendingArtilleryBurst[] = [];
+  interface PendingKatyushaSalvo {
+    owner: Tank;
+    targetPos: THREE.Vector3;
+    targetTank: Tank | null;
+    remaining: number;
+    nextFireAt: number;
+    interval: number;
+    flightTime: number;
+    spreadRad: number;
+    salvoId: number;
+    homing: boolean;
+  }
+  let pendingKatyushaSalvo: PendingKatyushaSalvo | null = null;
+  let wasKatyushaReloading = false;
+  let lastKatyushaWarnAt = -10;
+  let katyushaLockedTarget: Tank | null = null;
 
   const hitcam = new HitCam($<HTMLCanvasElement>('hitcam'));
   const minimap = new Minimap($<HTMLCanvasElement>('minimap'));
@@ -843,6 +864,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     menuTank.turretYaw = lim
       ? clampShowcaseYaw(menuTank, Math.sin(menuTime * 0.42) * 0.16)
       : 0.28 + Math.sin(menuTime * 0.42) * 0.14;
+    if (menuTank.spec.id === 'katyusha') menuTank.gunElev = 0.34;
     menuTank.root.updateMatrixWorld(true);
   }
 
@@ -1049,6 +1071,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     const chosenTankId = netTankIdOverride || getSelectedTankId();
     ballistics.clear();
     pendingArtilleryBursts.length = 0;
+    pendingKatyushaSalvo = null;
+    wasKatyushaReloading = false;
+    katyushaLockedTarget = null;
     artyAimGroup.visible = false;
     smokeClouds.length = 0;
     clearGalixGrenades();
@@ -1433,6 +1458,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     mode = 'third';
     artyAimGroup.visible = false;
     pendingArtilleryBursts.length = 0;
+    pendingKatyushaSalvo = null;
+    wasKatyushaReloading = false;
+    katyushaLockedTarget = null;
     zoomIdx = 0;
     binocFrozen = false;
     fovCur = settings.fov;
@@ -1551,6 +1579,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       previewTank.reset(0, 0, 0, tankId);
       previewTank.setDetailLevel('high', !isSoftwareGl);
       previewTank.turretYaw = clampShowcaseYaw(previewTank, Math.sin(menuAngle * 0.55) * 0.24);
+      if (previewTank.spec.id === 'katyusha') previewTank.gunElev = 0.34;
       previewTank.root.updateMatrixWorld(true);
       syncMenuTank(tankId);
       if (!battleStarted) {
@@ -1566,6 +1595,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       previewTank.reset(0, 0, 0, tankId);
       previewTank.setDetailLevel('high', !isSoftwareGl);
       previewTank.turretYaw = clampShowcaseYaw(previewTank, Math.sin(menuAngle * 0.55) * 0.24);
+      if (previewTank.spec.id === 'katyusha') previewTank.gunElev = 0.34;
       previewTank.root.updateMatrixWorld(true);
       if (engineReady && hangarOpen) {
         menuCamera(0);
@@ -1582,6 +1612,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         previewTank.reset(0, 0, 0, getSelectedTankId());
         previewTank.setDetailLevel('high', !isSoftwareGl);
         previewTank.turretYaw = clampShowcaseYaw(previewTank, Math.sin(menuAngle * 0.55) * 0.24);
+        if (previewTank.spec.id === 'katyusha') previewTank.gunElev = 0.34;
         previewTank.root.updateMatrixWorld(true);
         syncVisualGrade();
         if (engineReady) {
@@ -1762,6 +1793,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       spawnGalixSmokeEffect(tank);
       audio.play('galix', tank.root.position, 0.9, true);
       showMsg(t('msgGalixActivated'), '#78f0ff');
+    } else if (res.type === 'katyusha_overdrive') {
+      audio.play('katyushaBoost', tank.root.position, 0.9, true);
+      showMsg(t('msgKatyushaOverdriveActivated'), '#78f0ff');
+    } else if (res.type === 'galix_overdrive') {
+      audio.play('galix', tank.root.position, 0.9, true);
     } else if (res.type === 'thermal_sight') {
       audio.play('thermal', tank.root.position, 0.85, true);
       showMsg(t('msgThermalActivated'), '#66f4d4');
@@ -1793,7 +1829,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       audio.play('dm63', tank.root.position, 0.65, true);
       showMsg(t('msgDm63Primed'), '#ffd27a');
     }
-    if (netActive && (res.type === 'galix_overdrive' || res.type === 'afghanit_shield' || res.type === 'trophy_reflect')) {
+    if (
+      netActive &&
+      (res.type === 'galix_overdrive' ||
+        res.type === 'katyusha_overdrive' ||
+        res.type === 'afghanit_shield' ||
+        res.type === 'trophy_reflect')
+    ) {
       netHooks.onLocalAbility?.(res.type);
     }
   }
@@ -1802,6 +1844,14 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (state !== 'play' || !tank.alive || spectating || matchEnded || consoleOpen || scoreboardOpen) return;
     const ab2 = tank.spec.secondaryAbility;
     if (!ab2) return;
+    if (ab2.type === 'katyusha_recon') {
+      const res = tank.activateSecondaryAbility();
+      if (!res.activated) return;
+      audio.play('thermal', tank.root.position, 0.85, true);
+      showMsg(t('msgKatyushaReconActivated'), '#ff5a4a');
+      feed(t('msgKatyushaReconActivated'), 'crit');
+      return;
+    }
     if (ab2.type === 'amp_homing') {
       if (!canActivateAbility(tank.secondaryAbilityState, ab2)) return;
       const idx = findNearestEnemyIndex(
@@ -2042,6 +2092,113 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
   }
 
+  const _kLaunchPos = new THREE.Vector3();
+  const _kLaunchDir = new THREE.Vector3();
+  function findKatyushaReconTarget(): Tank | null {
+    if (!isKatyushaReconActive(tank.secondaryAbilityState, tank.spec.secondaryAbility)) return null;
+    if (isArtilleryMode()) {
+      let best: Tank | null = null;
+      let bestHoverDist = 38;
+      for (let i = 0; i < allTanksList.length; i++) {
+        const cand = allTanksList[i];
+        if (!cand.alive || cand.team === tank.team) continue;
+        const range = cand.root.position.distanceTo(tank.root.position);
+        if (!isKatyushaReconEnemyInRange(range, 60, 10000)) continue;
+        const hover = Math.hypot(cand.root.position.x - artyTarget.x, cand.root.position.z - artyTarget.z);
+        if (hover < bestHoverDist) {
+          bestHoverDist = hover;
+          best = cand;
+        }
+      }
+      return best;
+    }
+    lookDir(_dir, cam.yaw, cam.pitch);
+    let best: Tank | null = null;
+    let bestDot = 0.955;
+    for (let i = 0; i < allTanksList.length; i++) {
+      const cand = allTanksList[i];
+      if (!cand.alive || cand.team === tank.team) continue;
+      const tankDist = cand.root.position.distanceTo(tank.root.position);
+      if (!isKatyushaReconEnemyInRange(tankDist, 60, 10000)) continue;
+      _candV.set(
+        cand.root.position.x - camOrigin.x,
+        cand.root.position.y + 1.4 - camOrigin.y,
+        cand.root.position.z - camOrigin.z,
+      );
+      const camDistLen = _candV.length();
+      if (camDistLen < 1) continue;
+      const dot = (_candV.x * _dir.x + _candV.y * _dir.y + _candV.z * _dir.z) / camDistLen;
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = cand;
+      }
+    }
+    return best;
+  }
+
+  function launchSingleKatyushaRocket(
+    ownerTank: Tank,
+    targetPos: THREE.Vector3,
+    targetTank: Tank | null,
+    flightTime: number,
+    spreadRad: number,
+    salvoId: number,
+    homing: boolean,
+    rocketOrdinal: number,
+    remainingAfter: number,
+  ) {
+    ownerTank.muzzleWorld(_kLaunchPos);
+    const rightX = Math.cos(ownerTank.turretWorldYaw);
+    const rightZ = -Math.sin(ownerTank.turretWorldYaw);
+    const railSlot = ((rocketOrdinal % 5) - 2) * 0.34;
+    _kLaunchPos.x += rightX * railSlot;
+    _kLaunchPos.z += rightZ * railSlot;
+    _kLaunchPos.y += Math.floor(rocketOrdinal / 5) * 0.24;
+
+    const finalPt = targetPos.clone();
+    if (homing && targetTank && targetTank.alive) {
+      finalPt.set(targetTank.root.position.x, targetTank.root.position.y + 1.15, targetTank.root.position.z);
+    } else if (spreadRad > 0.1) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = Math.sqrt(Math.random()) * spreadRad;
+      finalPt.x += Math.cos(ang) * rad;
+      finalPt.z += Math.sin(ang) * rad;
+      finalPt.y = sampleGroundSurfaceY(finalPt.x, finalPt.z);
+    }
+
+    ownerTank.setKatyushaRocketsRemaining(remainingAfter);
+    ownerTank.recoil = 0.55;
+    ownerTank.recentShotT = 4.5;
+    ballistics.fireKatyushaRocket({
+      pos: _kLaunchPos,
+      target: homing ? targetTank : null,
+      targetPoint: finalPt,
+      duration: flightTime,
+      salvoId,
+      homing,
+      visualOnly: netActive && !netIsHost,
+      owner: ownerTank,
+    });
+    if (netActive && ownerTank === tank) {
+      _kLaunchDir.subVectors(finalPt, _kLaunchPos);
+      _kLaunchDir.y = Math.max(0.55, _kLaunchDir.y + 0.45);
+      _kLaunchDir.normalize();
+      const ids = netTargetIds(homing ? targetTank : null);
+      netHooks.onLocalShot?.(
+        katyushaShotToNetData({
+          pos: _kLaunchPos,
+          dir: _kLaunchDir,
+          targetUid: ids.targetUid,
+          targetBotIndex: ids.targetBotIndex,
+          targetPos: finalPt,
+          flightTime,
+          salvoId,
+        }),
+        false,
+      );
+    }
+  }
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (ui.rebinding) return;
     if (
@@ -2104,9 +2261,10 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     else if (e.code === K.comp) ballComp = !ballComp;
     else if (e.code === K.post) setSetting('post', !settings.post);
     else if (e.code === K.ability && mode !== 'binoc') triggerPlayerAbility();
-    else if (e.code === 'KeyG' && mode !== 'binoc' && tank.spec.secondaryAbility) triggerPlayerSecondaryAbility();
-    else if (e.code === 'KeyR' && mode !== 'binoc') tank.reloadMg();
-    if (e.code === K.mg && mode !== 'binoc' && isMgExhausted(tank.mgState)) {
+    else if (e.code === 'KeyF' && mode !== 'binoc' && tank.spec.secondaryAbility?.key === 'F') triggerPlayerSecondaryAbility();
+    else if (e.code === 'KeyG' && mode !== 'binoc' && tank.spec.secondaryAbility && tank.spec.secondaryAbility.key !== 'F') triggerPlayerSecondaryAbility();
+    else if (e.code === 'KeyR' && mode !== 'binoc' && !tank.spec.noMg) tank.reloadMg();
+    if (e.code === K.mg && mode !== 'binoc' && !tank.spec.noMg && isMgExhausted(tank.mgState)) {
       showMsg(t('msgMgOutToast'), '#ff6a4a');
     }
   };
@@ -2387,6 +2545,24 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       const horiz = Math.hypot(_t.x, _t.z);
       const dist = _t.length();
       aim.range = dist;
+      if (tank.spec.id === 'katyusha') {
+        katyushaLockedTarget = findKatyushaReconTarget();
+        const lockDist = katyushaLockedTarget
+          ? katyushaLockedTarget.root.position.distanceTo(tank.root.position)
+          : dist;
+        artyLastFlightT = katyushaLockedTarget
+          ? computeKatyushaHomingFlightTime(lockDist)
+          : (tank.spec.salvoFlightTime ?? 2.5);
+        artyLastSpread = katyushaLockedTarget ? 1.5 : 14;
+        if (horiz > 3) {
+          aim.yaw = Math.atan2(_t.x, _t.z);
+          aim.elev = clamp(Math.atan2(dist * 0.25 + 14, Math.max(20, dist)), 0.16, 0.72);
+        }
+        mgAim.yaw = aim.yaw;
+        mgAim.elev = 0;
+        return;
+      }
+      katyushaLockedTarget = null;
       const flightT = clamp(dist / 72 + 2.4, 2.5, 9.2);
       artyLastFlightT = flightT;
       const isPinpoint = Boolean(
@@ -2419,6 +2595,18 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     const p = aim.point;
     if (hit) p.copy(hit.point);
     else p.copy(camOrigin).addScaledVector(_dir, 2500);
+    if (tank.spec.id === 'katyusha') {
+      katyushaLockedTarget = findKatyushaReconTarget();
+      if (katyushaLockedTarget) {
+        p.set(
+          katyushaLockedTarget.root.position.x,
+          katyushaLockedTarget.root.position.y + 1.15,
+          katyushaLockedTarget.root.position.z,
+        );
+      }
+    } else {
+      katyushaLockedTarget = null;
+    }
     tank.gunPivotWorld(_g);
     _t.subVectors(p, _g);
     const horiz = Math.hypot(_t.x, _t.z);
@@ -2468,8 +2656,18 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       artyAimGroup.visible = true;
       artyAimGroup.position.set(artyTarget.x, artyTarget.y + 0.38, artyTarget.z);
       artySpreadRing.scale.setScalar(artyLastSpread);
-      const splashRad =
-        tank.abilityState?.primed && tank.spec.ability?.type === 'paladin_excalibur'
+      const isKatyusha = tank.spec.id === 'katyusha';
+      const deadZoneBlocked =
+        isKatyusha &&
+        isKatyushaTargetInDeadZone(
+          artyTarget.distanceTo(tank.root.position),
+          tank.spec.minFireRange ?? 60,
+        );
+      artySpreadMat.color.setHex(deadZoneBlocked ? 0xff3b30 : katyushaLockedTarget ? 0x45ff7a : 0xffd27a);
+      artySplashMat.color.setHex(deadZoneBlocked ? 0xff3b30 : 0xff6a4a);
+      const splashRad = isKatyusha
+        ? 50
+        : tank.abilityState?.primed && tank.spec.ability?.type === 'paladin_excalibur'
           ? (tank.spec.ability.splashRadius ?? 5)
           : tank.abilityState?.primed && tank.spec.ability?.type === 'archer_mrsi'
             ? (tank.spec.ability.splashRadius ?? 10)
@@ -2623,14 +2821,28 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       const altRound = Math.round(artyAlt);
       const flightRound = artyLastFlightT.toFixed(1);
       const needAlign = tank.spec.turretless && Math.abs(wrapPi(aim.yaw - tank.turretWorldYaw)) > 0.24 ? 1 : 0;
-      const key = `ARTY|${W}x${H}|${altRound}|${distRound}|${flightRound}|${scopeBroken ? 1 : 0}|${scopeFracPct}|${rLabel}|${needAlign}`;
+      const isKatyusha = tank.spec.id === 'katyusha';
+      const katyushaDead =
+        isKatyusha &&
+        isKatyushaTargetInDeadZone(
+          artyTarget.distanceTo(tank.root.position),
+          tank.spec.minFireRange ?? 60,
+        )
+          ? 1
+          : 0;
+      const katyushaLockName = katyushaLockedTarget ? katyushaLockedTarget.spec.name : '';
+      const key = `ARTY|${W}x${H}|${altRound}|${distRound}|${flightRound}|${scopeBroken ? 1 : 0}|${scopeFracPct}|${rLabel}|${needAlign}|${katyushaDead}|${katyushaLockName}`;
       if (key === scopeState.key) return;
       scopeState.key = key;
       g.clearRect(0, 0, W, H);
       const cx = W / 2;
       const cy = H / 2;
       const br = Math.min(W, H) * 0.28;
-      g.strokeStyle = 'rgba(255, 210, 122, 0.72)';
+      g.strokeStyle = katyushaDead
+        ? 'rgba(255, 59, 48, 0.88)'
+        : katyushaLockName
+          ? 'rgba(255, 80, 64, 0.85)'
+          : 'rgba(255, 210, 122, 0.72)';
       g.lineWidth = 2;
       const arm = 22;
       const corners: Array<[number, number, number, number]> = [
@@ -2647,13 +2859,14 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         g.stroke();
       }
       const compactArty = W < 640 || H < 480;
-      const boxW = Math.min(252, W - 24);
+      const boxW = Math.min(264, W - 24);
       const boxX = compactArty ? Math.round((W - boxW) * 0.5) : 18;
       const boxY = compactArty ? Math.min(132, Math.max(88, Math.round(H * 0.16))) : 86;
-      const boxH = needAlign ? 94 : 76;
+      const extraRow = needAlign || katyushaDead || katyushaLockName ? 1 : 0;
+      const boxH = extraRow ? 94 : 76;
       g.fillStyle = 'rgba(12, 16, 14, 0.78)';
       g.fillRect(boxX, boxY, boxW, boxH);
-      g.strokeStyle = 'rgba(255, 210, 122, 0.45)';
+      g.strokeStyle = katyushaDead ? 'rgba(255, 59, 48, 0.75)' : 'rgba(255, 210, 122, 0.45)';
       g.lineWidth = 1;
       g.strokeRect(boxX, boxY, boxW, boxH);
       g.font = compactArty ? 'bold 11px Consolas, monospace' : 'bold 12px Consolas, monospace';
@@ -2665,7 +2878,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       g.fillStyle = '#e5ece8';
       g.fillText(`${t('hudArtyDist')} ${distRound} ${t('hudMetersUnit')} · ${t('hudArtyFlight')} ${flightRound}${t('hudSecShort')}`, boxX + 10, boxY + 29);
       g.fillText(`${t('hudArtyAlt')} ${altRound} ${t('hudMetersUnit')} · ${t('hudArtyWheelHint')}`, boxX + 10, boxY + 48);
-      if (needAlign) {
+      if (katyushaDead) {
+        g.fillStyle = '#ff4a3a';
+        g.fillText(t('msgKatyushaTooClose'), boxX + 10, boxY + 69);
+      } else if (katyushaLockName) {
+        g.fillStyle = '#ff5a4a';
+        g.fillText(t('hudKatyushaLockedTarget', { target: katyushaLockName }), boxX + 10, boxY + 69);
+      } else if (needAlign) {
         g.fillStyle = '#ff9c42';
         g.fillText(t('hudArtyTurnHull'), boxX + 10, boxY + 69);
       }
@@ -2873,6 +3092,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
     for (let i = 0; i < allTanksList.length; i++) {
       allTanksList[i].setThermalHighlight(false, false);
+      allTanksList[i].setReconHighlight(false, false);
     }
     if (el.weakspotHud) el.weakspotHud.classList.add('hidden');
     if (hudCache) {
@@ -2924,6 +3144,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     specVisible: false,
     specName: '',
     specHp: '',
+    mgHudVisible: true,
+    tMgVisible: true,
     mgKey: '',
     mgAmmo: '',
     mgBarW: '',
@@ -3123,44 +3345,53 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       el.tankTag.textContent = tagTxt;
     }
 
+    const mgHudVisible = !tank.spec.noMg;
+    if (mgHudVisible !== hudCache.mgHudVisible) {
+      hudCache.mgHudVisible = mgHudVisible;
+      el.mgHud.classList.toggle('hidden', !mgHudVisible);
+    }
     const mgSpec = tank.stats.mg;
     const mgSt = tank.mgState;
-    const mgKeyTxt = t('hudMgLabel', { key: keyName(settings.keys.mg).toUpperCase() });
-    if (mgKeyTxt !== hudCache.mgKey) {
-      hudCache.mgKey = mgKeyTxt;
-      el.mgKeyLabel.textContent = mgKeyTxt;
+    if (mgHudVisible) {
+      const mgKeyTxt = t('hudMgLabel', { key: keyName(settings.keys.mg).toUpperCase() });
+      if (mgKeyTxt !== hudCache.mgKey) {
+        hudCache.mgKey = mgKeyTxt;
+        el.mgKeyLabel.textContent = mgKeyTxt;
+      }
+      const mgAmmoTxt = `${mgSt.magAmmo} / ${mgSt.reserveAmmo}`;
+      if (mgAmmoTxt !== hudCache.mgAmmo) {
+        hudCache.mgAmmo = mgAmmoTxt;
+        el.mgAmmo.textContent = mgAmmoTxt;
+      }
     }
-    const mgAmmoTxt = `${mgSt.magAmmo} / ${mgSt.reserveAmmo}`;
-    if (mgAmmoTxt !== hudCache.mgAmmo) {
-      hudCache.mgAmmo = mgAmmoTxt;
-      el.mgAmmo.textContent = mgAmmoTxt;
-    }
-    const mgReloading = mgSt.reloadT > 0;
-    const mgEmpty = !mgReloading && isMgExhausted(mgSt);
-    if (mgReloading !== hudCache.mgReloading) {
-      hudCache.mgReloading = mgReloading;
-      el.mgHud.classList.toggle('reloading', mgReloading);
-    }
-    if (mgEmpty !== hudCache.mgEmpty) {
-      hudCache.mgEmpty = mgEmpty;
-      el.mgHud.classList.toggle('empty', mgEmpty);
-    }
-    const mgFrac = mgReloading ? 1 - mgSt.reloadT / Math.max(0.1, mgSpec.reloadTime) : mgSt.magAmmo / Math.max(1, mgSpec.magSize);
-    const mgBarW = Math.round(clamp(mgFrac, 0, 1) * 100) + '%';
-    if (mgBarW !== hudCache.mgBarW) {
-      hudCache.mgBarW = mgBarW;
-      el.mgBarFill.style.width = mgBarW;
-    }
-    const mgTxt = mgReloading
-      ? t('hudMgReloading', { t: mgSt.reloadT.toFixed(1) })
-      : mgEmpty
-        ? t('hudMgOutOfAmmo')
-        : mgSt.magAmmo < mgSpec.magSize && mgSt.reserveAmmo > 0
-          ? t('hudMgReloadPrompt')
-          : t('hudMgReady');
-    if (mgTxt !== hudCache.mgStateTxt) {
-      hudCache.mgStateTxt = mgTxt;
-      el.mgStateTxt.textContent = mgTxt;
+    const mgReloading = mgHudVisible && mgSt.reloadT > 0;
+    const mgEmpty = mgHudVisible && !mgReloading && isMgExhausted(mgSt);
+    if (mgHudVisible) {
+      if (mgReloading !== hudCache.mgReloading) {
+        hudCache.mgReloading = mgReloading;
+        el.mgHud.classList.toggle('reloading', mgReloading);
+      }
+      if (mgEmpty !== hudCache.mgEmpty) {
+        hudCache.mgEmpty = mgEmpty;
+        el.mgHud.classList.toggle('empty', mgEmpty);
+      }
+      const mgFrac = mgReloading ? 1 - mgSt.reloadT / Math.max(0.1, mgSpec.reloadTime) : mgSt.magAmmo / Math.max(1, mgSpec.magSize);
+      const mgBarW = Math.round(clamp(mgFrac, 0, 1) * 100) + '%';
+      if (mgBarW !== hudCache.mgBarW) {
+        hudCache.mgBarW = mgBarW;
+        el.mgBarFill.style.width = mgBarW;
+      }
+      const mgTxt = mgReloading
+        ? t('hudMgReloading', { t: mgSt.reloadT.toFixed(1) })
+        : mgEmpty
+          ? t('hudMgOutOfAmmo')
+          : mgSt.magAmmo < mgSpec.magSize && mgSt.reserveAmmo > 0
+            ? t('hudMgReloadPrompt')
+            : t('hudMgReady');
+      if (mgTxt !== hudCache.mgStateTxt) {
+        hudCache.mgStateTxt = mgTxt;
+        el.mgStateTxt.textContent = mgTxt;
+      }
     }
 
     const apsVisible = !!(tank.spec.aps && tank.apsState && !spectating && tank.alive);
@@ -3197,7 +3428,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     let abMode = 'ready';
     let abStateShort = t('hudAbilityReady');
     if (abSpec && abSt) {
-      if (abSpec.type === 'galix_overdrive' && abSt.activeRemaining > 0.01) {
+      if ((abSpec.type === 'galix_overdrive' || abSpec.type === 'katyusha_overdrive') && abSt.activeRemaining > 0.01) {
         abMode = 'active';
         abStateShort = t('hudAbilityActive', { t: abSt.activeRemaining.toFixed(1) });
       } else if (abSpec.type === 'thermal_sight' && abSt.activeRemaining > 0.01) {
@@ -3230,23 +3461,25 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       const abLbl =
         abSpec.type === 'galix_overdrive'
           ? t('hudAbilityGalix', { key: abKeyStr })
-          : abSpec.type === 'thermal_sight'
-            ? t('hudAbilityThermal', { key: abKeyStr })
-            : abSpec.type === 'kstam_missile'
-              ? t('hudAbilityKstam', { key: abKeyStr })
-              : abSpec.type === 'afghanit_shield'
-                ? t('hudAbilityAfghanit', { key: abKeyStr })
-                : abSpec.type === 'trophy_reflect'
-                  ? t('hudAbilityTrophyReflect', { key: abKeyStr })
-                  : abSpec.type === 'ambush_ap'
-                    ? t('hudAbilityAmbushAp', { key: abKeyStr })
-                    : abSpec.type === 'coalition_barrage'
-                      ? t('hudAbilityCoalitionBarrage', { key: abKeyStr })
-                      : abSpec.type === 'archer_mrsi'
-                        ? t('hudAbilityArcherMrsi', { key: abKeyStr })
-                        : abSpec.type === 'paladin_excalibur'
-                          ? t('hudAbilityPaladinExcalibur', { key: abKeyStr })
-                          : t('hudAbilityDm63', { key: abKeyStr });
+          : abSpec.type === 'katyusha_overdrive'
+            ? t('hudAbilityKatyushaOverdrive', { key: abKeyStr })
+            : abSpec.type === 'thermal_sight'
+              ? t('hudAbilityThermal', { key: abKeyStr })
+              : abSpec.type === 'kstam_missile'
+                ? t('hudAbilityKstam', { key: abKeyStr })
+                : abSpec.type === 'afghanit_shield'
+                  ? t('hudAbilityAfghanit', { key: abKeyStr })
+                  : abSpec.type === 'trophy_reflect'
+                    ? t('hudAbilityTrophyReflect', { key: abKeyStr })
+                    : abSpec.type === 'ambush_ap'
+                      ? t('hudAbilityAmbushAp', { key: abKeyStr })
+                      : abSpec.type === 'coalition_barrage'
+                        ? t('hudAbilityCoalitionBarrage', { key: abKeyStr })
+                        : abSpec.type === 'archer_mrsi'
+                          ? t('hudAbilityArcherMrsi', { key: abKeyStr })
+                          : abSpec.type === 'paladin_excalibur'
+                            ? t('hudAbilityPaladinExcalibur', { key: abKeyStr })
+                            : t('hudAbilityDm63', { key: abKeyStr });
       if (abLbl !== hudCache.abilityLbl) {
         hudCache.abilityLbl = abLbl;
         el.abilityBadgeLbl.textContent = abLbl;
@@ -3276,17 +3509,23 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (ab2Spec && ab2St) {
       if (ab2St.activeRemaining > 0.01) {
         ab2Mode = 'active';
-        ab2StateShort = t('hudAbilityBarrageActive', { t: ab2St.activeRemaining.toFixed(1) });
+        ab2StateShort =
+          ab2Spec.type === 'katyusha_recon'
+            ? t('hudAbilityReconActive', { t: ab2St.activeRemaining.toFixed(1) })
+            : t('hudAbilityBarrageActive', { t: ab2St.activeRemaining.toFixed(1) });
       } else if (ab2St.cooldownRemaining > 0.01) {
         ab2Mode = 'cooling';
         ab2StateShort = t('hudAbilityCooldown', { t: ab2St.cooldownRemaining.toFixed(1) });
       }
     }
     if (ability2Visible && ab2Spec && ab2St) {
+      const ab2KeyStr = ab2Spec.key ?? 'G';
       const ab2Lbl =
         ab2Spec.type === 'amp_homing'
-          ? t('hudAbility2Amp', { key: 'G' })
-          : t('hudAbility2Barrage', { key: 'G' });
+          ? t('hudAbility2Amp', { key: ab2KeyStr })
+          : ab2Spec.type === 'katyusha_recon'
+            ? t('hudAbility2KatyushaRecon', { key: ab2KeyStr })
+            : t('hudAbility2Barrage', { key: ab2KeyStr });
       if (ab2Lbl !== hudCache.ability2Lbl) {
         hudCache.ability2Lbl = ab2Lbl;
         el.ability2BadgeLbl.textContent = ab2Lbl;
@@ -3404,18 +3643,24 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         el.tBtnFire.classList.toggle('broken', broken);
       }
 
-      const tMgTxt = mgReloading ? `${mgSt.reloadT.toFixed(1)}${t('hudSecShort')}` : `${mgSt.magAmmo}/${mgSt.reserveAmmo}`;
-      if (tMgTxt !== hudCache.tMgTxt) {
-        hudCache.tMgTxt = tMgTxt;
-        el.tMgAmmoTxt.textContent = tMgTxt;
+      if (mgHudVisible !== hudCache.tMgVisible) {
+        hudCache.tMgVisible = mgHudVisible;
+        el.tBtnMg.classList.toggle('hidden', !mgHudVisible);
       }
-      if (mgReloading !== hudCache.tMgReloading) {
-        hudCache.tMgReloading = mgReloading;
-        el.tBtnMg.classList.toggle('reloading', mgReloading);
-      }
-      if (mgEmpty !== hudCache.tMgEmpty) {
-        hudCache.tMgEmpty = mgEmpty;
-        el.tBtnMg.classList.toggle('empty', mgEmpty);
+      if (mgHudVisible) {
+        const tMgTxt = mgReloading ? `${mgSt.reloadT.toFixed(1)}${t('hudSecShort')}` : `${mgSt.magAmmo}/${mgSt.reserveAmmo}`;
+        if (tMgTxt !== hudCache.tMgTxt) {
+          hudCache.tMgTxt = tMgTxt;
+          el.tMgAmmoTxt.textContent = tMgTxt;
+        }
+        if (mgReloading !== hudCache.tMgReloading) {
+          hudCache.tMgReloading = mgReloading;
+          el.tBtnMg.classList.toggle('reloading', mgReloading);
+        }
+        if (mgEmpty !== hudCache.tMgEmpty) {
+          hudCache.tMgEmpty = mgEmpty;
+          el.tBtnMg.classList.toggle('empty', mgEmpty);
+        }
       }
 
       const sniperActive = mode === 'sniper';
@@ -3443,23 +3688,25 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         const tAbTxt =
           abSpec.type === 'galix_overdrive'
             ? t('tBtnAbilityGalix', { state: abStateShort })
-            : abSpec.type === 'thermal_sight'
-              ? t('tBtnAbilityThermal', { state: abStateShort })
-              : abSpec.type === 'kstam_missile'
-                ? t('tBtnAbilityKstam', { state: abStateShort })
-                : abSpec.type === 'afghanit_shield'
-                  ? t('tBtnAbilityAfghanit', { state: abStateShort })
-                  : abSpec.type === 'trophy_reflect'
-                    ? t('tBtnAbilityTrophyReflect', { state: abStateShort })
-                    : abSpec.type === 'ambush_ap'
-                      ? t('tBtnAbilityAmbushAp', { state: abStateShort })
-                      : abSpec.type === 'coalition_barrage'
-                        ? t('tBtnAbilityCoalitionBarrage', { state: abStateShort })
-                        : abSpec.type === 'archer_mrsi'
-                          ? t('tBtnAbilityArcherMrsi', { state: abStateShort })
-                          : abSpec.type === 'paladin_excalibur'
-                            ? t('tBtnAbilityPaladinExcalibur', { state: abStateShort })
-                            : t('tBtnAbilityDm63', { state: abStateShort });
+            : abSpec.type === 'katyusha_overdrive'
+              ? t('tBtnAbilityKatyushaOverdrive', { state: abStateShort })
+              : abSpec.type === 'thermal_sight'
+                ? t('tBtnAbilityThermal', { state: abStateShort })
+                : abSpec.type === 'kstam_missile'
+                  ? t('tBtnAbilityKstam', { state: abStateShort })
+                  : abSpec.type === 'afghanit_shield'
+                    ? t('tBtnAbilityAfghanit', { state: abStateShort })
+                    : abSpec.type === 'trophy_reflect'
+                      ? t('tBtnAbilityTrophyReflect', { state: abStateShort })
+                      : abSpec.type === 'ambush_ap'
+                        ? t('tBtnAbilityAmbushAp', { state: abStateShort })
+                        : abSpec.type === 'coalition_barrage'
+                          ? t('tBtnAbilityCoalitionBarrage', { state: abStateShort })
+                          : abSpec.type === 'archer_mrsi'
+                            ? t('tBtnAbilityArcherMrsi', { state: abStateShort })
+                            : abSpec.type === 'paladin_excalibur'
+                              ? t('tBtnAbilityPaladinExcalibur', { state: abStateShort })
+                              : t('tBtnAbilityDm63', { state: abStateShort });
         if (tAbTxt !== hudCache.tAbilityTxt) {
           hudCache.tAbilityTxt = tAbTxt;
           el.tBtnAbility.textContent = tAbTxt;
@@ -3479,7 +3726,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         const tAb2Txt =
           ab2Spec.type === 'amp_homing'
             ? t('tBtnAbilityAmp', { state: ab2StateShort })
-            : t('tBtnAbilityBarrage', { state: ab2StateShort });
+            : ab2Spec.type === 'katyusha_recon'
+              ? t('tBtnAbilityKatyushaRecon', { state: ab2StateShort })
+              : t('tBtnAbilityBarrage', { state: ab2StateShort });
         if (tAb2Txt !== hudCache.tAbility2Txt) {
           hudCache.tAbility2Txt = tAb2Txt;
           el.tBtnAbility2.textContent = tAb2Txt;
@@ -3549,6 +3798,14 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         hudCache.gunTop = topPx;
         el.gun.style.top = topPx;
       }
+    }
+
+    if (tank.spec.noMg) {
+      if (hudCache.mgDisplay !== 'none') {
+        hudCache.mgDisplay = 'none';
+        el.mgMark.style.display = 'none';
+      }
+      return;
     }
 
     tank.mgMuzzleWorld(_gm);
@@ -4324,7 +4581,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   };
   addEventListener('resize', onResize);
 
-  const clock = new THREE.Clock();
+  const clock = new THREE.Timer();
+  clock.connect(document);
   function render() {
     const activeScene = hangarOpen ? hangarShowcase.scene : state === 'menu' ? menuShowcase.scene : scene;
     if (renderPass) renderPass.scene = activeScene;
@@ -4758,6 +5016,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       lastPacedMs = nowMs;
     }
 
+    clock.update(nowMs);
     const rawDt = clock.getDelta();
     let dt = Math.min(rawDt, 0.05);
 
@@ -4940,6 +5199,45 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         fireSolvedArtilleryRound(b.owner, b.targetPos, b.flightTime, b.spreadRad, b.shot, true);
         pendingArtilleryBursts.splice(i, 1);
       }
+    }
+    if (pendingKatyushaSalvo) {
+      const s = pendingKatyushaSalvo;
+      if (!s.owner.alive) {
+        pendingKatyushaSalvo = null;
+      } else {
+        while (pendingKatyushaSalvo && simTime >= s.nextFireAt && s.remaining > 0) {
+          const totalCount = s.owner.spec.salvoCount ?? 10;
+          const ordinal = totalCount - s.remaining;
+          const remainingAfter = s.remaining - 1;
+          launchSingleKatyushaRocket(
+            s.owner,
+            s.targetPos,
+            s.targetTank,
+            s.flightTime,
+            s.spreadRad,
+            s.salvoId,
+            s.homing,
+            ordinal,
+            remainingAfter,
+          );
+          s.remaining = remainingAfter;
+          s.nextFireAt += s.interval;
+          if (s.remaining <= 0) {
+            pendingKatyushaSalvo = null;
+            const reloadSec = s.owner.stats.reload;
+            s.owner.startReload(reloadSec);
+            wasKatyushaReloading = true;
+            showMsg(t('msgKatyushaReloading'), '#ff9c42');
+            feed(t('msgKatyushaReloading'), 'crit');
+          }
+        }
+      }
+    }
+    if (tank.spec.id === 'katyusha' && wasKatyushaReloading && tank.reloadTimer <= 0 && tank.alive) {
+      wasKatyushaReloading = false;
+      tank.setKatyushaRocketsRemaining(tank.spec.salvoCount ?? 10);
+      showMsg(t('msgKatyushaReady'), '#8fe36a');
+      feed(t('msgKatyushaReady'), '');
     }
     if (smokeClouds.length > 0) {
       smokeEmitAcc += dt;
@@ -5402,81 +5700,142 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     const firingPrimary = !isPausedOnline && (mouseDown || fireQueued || (touchActive && touchCtl!.state.fireHeld));
     fireQueued = false;
     if (!isPausedOnline && !spectating && firingPrimary && (locked || touchActive) && mode !== 'binoc' && !consoleOpen && !scoreboardOpen) {
-      const shot = tank.fire();
-      if (shot) {
-        recordPlayerShot();
-        matchShots++;
-        const isArtyBurst = shot.type === 'COALITION_BARRAGE' || shot.type === 'ARCHER_MRSI';
-        const useSolvedArc = isArtilleryMode() || isArtyBurst || shot.type === 'PALADIN_EXCALIBUR';
-        if (useSolvedArc) {
-          const targetPt = (isArtilleryMode() ? artyTarget : aim.point).clone();
-          if (isArtilleryMode() && tank.spec.turretless && Math.abs(wrapPi(aim.yaw - tank.turretWorldYaw)) > 0.28) {
-            const dHoriz = Math.hypot(targetPt.x - shot.pos.x, targetPt.z - shot.pos.z);
-            targetPt.x = shot.pos.x + Math.sin(tank.turretWorldYaw) * dHoriz;
-            targetPt.z = shot.pos.z + Math.cos(tank.turretWorldYaw) * dHoriz;
-            targetPt.y = sampleGroundSurfaceY(targetPt.x, targetPt.z);
-          }
-          const dist = Math.hypot(targetPt.x - shot.pos.x, targetPt.z - shot.pos.z);
-          const baseFlight = clamp(dist / 72 + 2.4, 2.5, 9.2);
-          const spreadRad = shot.pinpoint
-            ? 0
-            : (tank.spec.artillerySpread ?? 12) * clamp(dist / 500, 0.35, 1.45);
-          if (shot.type === 'ARCHER_MRSI') {
-            const count = shot.burstCount ?? 4;
-            const interval = shot.burstInterval ?? 0.5;
-            const totalOffset = (count - 1) * interval;
-            fireSolvedArtilleryRound(tank, targetPt, baseFlight + totalOffset, spreadRad, shot, true);
-            for (let k = 1; k < count; k++) {
-              pendingArtilleryBursts.push({
-                fireAt: simTime + k * interval,
-                owner: tank,
-                targetPos: targetPt.clone(),
-                flightTime: baseFlight + (count - 1 - k) * interval,
-                spreadRad,
-                shot,
-              });
+      if (tank.spec.id === 'katyusha') {
+        if (!pendingKatyushaSalvo && tank.alive && tank.gunDownT <= 0 && tank.ready) {
+          const lockedTarget = findKatyushaReconTarget();
+          const targetPt = lockedTarget
+            ? new THREE.Vector3(
+                lockedTarget.root.position.x,
+                lockedTarget.root.position.y + 1.15,
+                lockedTarget.root.position.z,
+              )
+            : (isArtilleryMode() ? artyTarget : aim.point).clone();
+          const targetDist = targetPt.distanceTo(tank.root.position);
+          if (isKatyushaTargetInDeadZone(targetDist, tank.spec.minFireRange ?? 60)) {
+            if (simTime - lastKatyushaWarnAt >= 0.7) {
+              lastKatyushaWarnAt = simTime;
+              showMsg(t('msgKatyushaTooClose'), '#ff3b30');
+              audio.play('nopen', tank.root.position, 0.75, true);
             }
-            showMsg(t('msgArcherMrsiFired'), '#78f0ff');
-          } else if (shot.type === 'COALITION_BARRAGE') {
-            const count = shot.burstCount ?? 3;
-            const interval = shot.burstInterval ?? 0.8;
-            fireSolvedArtilleryRound(tank, targetPt, baseFlight, spreadRad * 1.15, shot, true);
-            for (let k = 1; k < count; k++) {
-              pendingArtilleryBursts.push({
-                fireAt: simTime + k * interval,
-                owner: tank,
-                targetPos: targetPt.clone(),
-                flightTime: baseFlight,
-                spreadRad: spreadRad * 1.15,
-                shot,
-              });
-            }
-            showMsg(t('msgCoalitionBarrageFired'), '#ffd27a');
           } else {
-            fireSolvedArtilleryRound(tank, targetPt, baseFlight, spreadRad, shot, true);
-            if (shot.type === 'PALADIN_EXCALIBUR') {
+            const kShot = tank.fire();
+            if (kShot) {
+              tank.reloadTimer = 0; // 25s reload starts after the 10th rocket launches
+              recordPlayerShot();
+              matchShots++;
+              const salvoCount = tank.spec.salvoCount ?? 10;
+              const salvoInterval = tank.spec.salvoInterval ?? 0.11;
+              const homing = Boolean(lockedTarget);
+              const flightT = homing
+                ? computeKatyushaHomingFlightTime(targetDist)
+                : (tank.spec.salvoFlightTime ?? 2.5);
+              const spreadRad = homing ? 0 : 12;
+              const salvoId = ballistics.nextKatyushaSalvoId();
+              launchSingleKatyushaRocket(
+                tank,
+                targetPt,
+                lockedTarget,
+                flightT,
+                spreadRad,
+                salvoId,
+                homing,
+                0,
+                salvoCount - 1,
+              );
+              pendingKatyushaSalvo = {
+                owner: tank,
+                targetPos: targetPt,
+                targetTank: lockedTarget,
+                remaining: salvoCount - 1,
+                nextFireAt: simTime + salvoInterval,
+                interval: salvoInterval,
+                flightTime: flightT,
+                spreadRad,
+                salvoId,
+                homing,
+              };
+              kick += mode === 'third' ? 0.014 : 0.004;
+              shake = mode === 'third' ? 0.14 : 0.06;
+            }
+          }
+        }
+      } else {
+        const shot = tank.fire();
+        if (shot) {
+          recordPlayerShot();
+          matchShots++;
+          const isArtyBurst = shot.type === 'COALITION_BARRAGE' || shot.type === 'ARCHER_MRSI';
+          const useSolvedArc = isArtilleryMode() || isArtyBurst || shot.type === 'PALADIN_EXCALIBUR';
+          if (useSolvedArc) {
+            const targetPt = (isArtilleryMode() ? artyTarget : aim.point).clone();
+            if (isArtilleryMode() && tank.spec.turretless && Math.abs(wrapPi(aim.yaw - tank.turretWorldYaw)) > 0.28) {
+              const dHoriz = Math.hypot(targetPt.x - shot.pos.x, targetPt.z - shot.pos.z);
+              targetPt.x = shot.pos.x + Math.sin(tank.turretWorldYaw) * dHoriz;
+              targetPt.z = shot.pos.z + Math.cos(tank.turretWorldYaw) * dHoriz;
+              targetPt.y = sampleGroundSurfaceY(targetPt.x, targetPt.z);
+            }
+            const dist = Math.hypot(targetPt.x - shot.pos.x, targetPt.z - shot.pos.z);
+            const baseFlight = clamp(dist / 72 + 2.4, 2.5, 9.2);
+            const spreadRad = shot.pinpoint
+              ? 0
+              : (tank.spec.artillerySpread ?? 12) * clamp(dist / 500, 0.35, 1.45);
+            if (shot.type === 'ARCHER_MRSI') {
+              const count = shot.burstCount ?? 4;
+              const interval = shot.burstInterval ?? 0.5;
+              const totalOffset = (count - 1) * interval;
+              fireSolvedArtilleryRound(tank, targetPt, baseFlight + totalOffset, spreadRad, shot, true);
+              for (let k = 1; k < count; k++) {
+                pendingArtilleryBursts.push({
+                  fireAt: simTime + k * interval,
+                  owner: tank,
+                  targetPos: targetPt.clone(),
+                  flightTime: baseFlight + (count - 1 - k) * interval,
+                  spreadRad,
+                  shot,
+                });
+              }
+              showMsg(t('msgArcherMrsiFired'), '#78f0ff');
+            } else if (shot.type === 'COALITION_BARRAGE') {
+              const count = shot.burstCount ?? 3;
+              const interval = shot.burstInterval ?? 0.8;
+              fireSolvedArtilleryRound(tank, targetPt, baseFlight, spreadRad * 1.15, shot, true);
+              for (let k = 1; k < count; k++) {
+                pendingArtilleryBursts.push({
+                  fireAt: simTime + k * interval,
+                  owner: tank,
+                  targetPos: targetPt.clone(),
+                  flightTime: baseFlight,
+                  spreadRad: spreadRad * 1.15,
+                  shot,
+                });
+              }
+              showMsg(t('msgCoalitionBarrageFired'), '#ffd27a');
+            } else {
+              fireSolvedArtilleryRound(tank, targetPt, baseFlight, spreadRad, shot, true);
+              if (shot.type === 'PALADIN_EXCALIBUR') {
+                showMsg(t('msgPaladinExcaliburFired'), '#66f4d4');
+              }
+            }
+            kick += mode === 'third' ? 0.018 : 0.004;
+            shake = mode === 'third' ? 0.18 : 0.08;
+          } else {
+            const isSkyShot = shot.dir.y > 0.08 && isShotIntoSky(shot.dir.y, aim.range, !!world.raycast(shot.pos, shot.dir, 650));
+            ballistics.fire({ ...shot, owner: tank, suppressMissVoice: isSkyShot, visualOnly: netActive && !netIsHost });
+            if (netActive) netHooks.onLocalShot?.(readShotNetData(shot), false);
+            if (shot.type === 'DM63') {
+              showMsg(t('msgDm63Fired'), '#78f0ff');
+            } else if (shot.type === 'AMBUSH_AP') {
+              showMsg(t('msgAmbushApFired'), '#ffd27a');
+            } else if (shot.type === 'PALADIN_EXCALIBUR') {
               showMsg(t('msgPaladinExcaliburFired'), '#66f4d4');
             }
-          }
-          kick += mode === 'third' ? 0.018 : 0.004;
-          shake = mode === 'third' ? 0.18 : 0.08;
-        } else {
-          const isSkyShot = shot.dir.y > 0.08 && isShotIntoSky(shot.dir.y, aim.range, !!world.raycast(shot.pos, shot.dir, 650));
-          ballistics.fire({ ...shot, owner: tank, suppressMissVoice: isSkyShot, visualOnly: netActive && !netIsHost });
-          if (netActive) netHooks.onLocalShot?.(readShotNetData(shot), false);
-          if (shot.type === 'DM63') {
-            showMsg(t('msgDm63Fired'), '#78f0ff');
-          } else if (shot.type === 'AMBUSH_AP') {
-            showMsg(t('msgAmbushApFired'), '#ffd27a');
-          } else if (shot.type === 'PALADIN_EXCALIBUR') {
-            showMsg(t('msgPaladinExcaliburFired'), '#66f4d4');
-          }
-          kick += mode === 'third' ? 0.018 : 0.0035;
-          shake = mode === 'third' ? 0.18 : 0;
-          if (isSkyShot) {
-            showMsg(t('skyEaster'), '#ffd27a');
-            lastSkyMsgTime = simTime;
-            audio.playVoice('skyEaster');
+            kick += mode === 'third' ? 0.018 : 0.0035;
+            shake = mode === 'third' ? 0.18 : 0;
+            if (isSkyShot) {
+              showMsg(t('skyEaster'), '#ffd27a');
+              lastSkyMsgTime = simTime;
+              audio.playVoice('skyEaster');
+            }
           }
         }
       }
@@ -5545,6 +5904,23 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       if (hudCache.weakspotVisible) {
         hudCache.weakspotVisible = false;
         el.weakspotHud.classList.add('hidden');
+      }
+    }
+
+    const reconOn =
+      state === 'play' &&
+      tank.alive &&
+      !spectating &&
+      !matchEnded &&
+      !hangarOpen &&
+      isKatyushaReconActive(tank.secondaryAbilityState, tank.spec.secondaryAbility);
+    for (let i = 0; i < allTanksList.length; i++) {
+      const tk = allTanksList[i];
+      if (!reconOn || tk === tank || tk.team === tank.team) {
+        tk.setReconHighlight(false, false);
+      } else {
+        const d = tk.root.position.distanceTo(tank.root.position);
+        tk.setReconHighlight(isKatyushaReconEnemyInRange(d, 60, 10000), true);
       }
     }
 
@@ -5761,6 +6137,12 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     } else {
       if (!rig.tank.alive) rig.tank.reset(s.x, s.z, s.heading, rig.tank.spec.id);
       rig.tank.hp = s.hp;
+      if (typeof s.immobT === 'number') {
+        rig.tank.immobT = s.immobT > 0 ? Math.max(rig.tank.immobT, s.immobT) : rig.tank.immobT <= 0.45 ? 0 : rig.tank.immobT;
+      }
+      if (typeof s.gunDownT === 'number') {
+        rig.tank.gunDownT = s.gunDownT > 0 ? Math.max(rig.tank.gunDownT, s.gunDownT) : rig.tank.gunDownT <= 0.45 ? 0 : rig.tank.gunDownT;
+      }
     }
     rig.tank.matchKills = s.kills;
     rig.tank.matchDeaths = s.deaths;
@@ -5787,6 +6169,20 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       tank.destroy(true);
     } else if (s.alive) {
       tank.hp = Math.max(1, s.hp);
+      if (typeof s.immobT === 'number') {
+        if (s.immobT > 0) {
+          if (Math.abs(tank.immobT - s.immobT) > 0.45) tank.immobT = Math.max(tank.immobT, s.immobT);
+        } else if (tank.immobT <= 0.45) {
+          tank.immobT = 0;
+        }
+      }
+      if (typeof s.gunDownT === 'number') {
+        if (s.gunDownT > 0) {
+          if (Math.abs(tank.gunDownT - s.gunDownT) > 0.45) tank.gunDownT = Math.max(tank.gunDownT, s.gunDownT);
+        } else if (tank.gunDownT <= 0.45) {
+          tank.gunDownT = 0;
+        }
+      }
     }
     kills = s.kills;
     tank.matchKills = s.kills;
@@ -5858,6 +6254,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   function netFireRemoteShot(uid: string, shot: ShotNetData, isMg: boolean) {
     const rig = remoteRigs.get(uid);
     if (!rig || !rig.tank.alive) return;
+    if (!isMg && rig.tank.gunDownT > 0.25) return;
     if (shot.kind === 'amp') {
       const ab2 = rig.tank.spec.secondaryAbility;
       if (!ab2 || ab2.type !== 'amp_homing' || !rig.tank.secondaryAbilityState) return;
@@ -5894,6 +6291,23 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         targetPoint,
         splashRadius: ab.splashRadius ?? shot.splashRadius ?? 10,
         damage: ab.damage ?? shot.gunDamage ?? 500,
+        owner: rig.tank,
+      });
+      return;
+    }
+    if (shot.kind === 'katyusha') {
+      const target = netTankByUidOrBot(shot.targetUid, shot.targetBotIndex);
+      const targetPoint = target
+        ? new THREE.Vector3(target.root.position.x, target.root.position.y + 1.15, target.root.position.z)
+        : new THREE.Vector3(shot.targetX ?? shot.x, shot.targetY ?? shot.y, shot.targetZ ?? shot.z);
+      rig.tank.recoil = 0.55;
+      ballistics.fireKatyushaRocket({
+        pos: new THREE.Vector3(shot.x, shot.y, shot.z),
+        target,
+        targetPoint,
+        duration: shot.flightTime ?? 2.5,
+        salvoId: shot.salvoId ?? 1,
+        homing: Boolean(target && (shot.flightTime ?? 2.5) <= 2.05),
         owner: rig.tank,
       });
       return;
@@ -5935,6 +6349,23 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       });
       return;
     }
+    if (shot.kind === 'katyusha') {
+      const target = netTankByUidOrBot(shot.targetUid, shot.targetBotIndex);
+      const targetPoint = target
+        ? new THREE.Vector3(target.root.position.x, target.root.position.y + 1.15, target.root.position.z)
+        : new THREE.Vector3(shot.targetX ?? shot.x, shot.targetY ?? shot.y, shot.targetZ ?? shot.z);
+      ballistics.fireKatyushaRocket({
+        pos: new THREE.Vector3(shot.x, shot.y, shot.z),
+        target,
+        targetPoint,
+        duration: shot.flightTime ?? 2.5,
+        salvoId: shot.salvoId ?? 1,
+        homing: Boolean(target && (shot.flightTime ?? 2.5) <= 2.05),
+        visualOnly: true,
+        owner,
+      });
+      return;
+    }
     ballistics.fire({ ...shotFromNetData(shot, isMg), owner, visualOnly: true });
   }
 
@@ -5947,6 +6378,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       rig.tank.triggerGalixPodAnim();
       spawnGalixSmokeEffect(rig.tank);
       audio.play('galix', rig.tank.root.position, 0.9, false);
+    } else if (res.type === 'katyusha_overdrive') {
+      audio.play('katyushaBoost', rig.tank.root.position, 0.9, false);
     } else if (res.type === 'afghanit_shield') {
       audio.play('afghanit', rig.tank.root.position, 0.85, false);
     } else if (res.type === 'trophy_reflect') {
@@ -6022,6 +6455,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       kills: rig.tank.matchKills,
       deaths: rig.tank.matchDeaths,
       assists: rig.tank.matchAssists,
+      immobT: rig.tank.alive && rig.tank.immobT > 0 ? Number(rig.tank.immobT.toFixed(2)) : 0,
+      gunDownT: rig.tank.alive && rig.tank.gunDownT > 0 ? Number(rig.tank.gunDownT.toFixed(2)) : 0,
     };
   }
 
@@ -6096,22 +6531,40 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       return;
     }
     if (asVictim) {
-      shake = Math.max(shake, 0.5);
+      shake = Math.max(shake, result === 'fuel' ? 1.1 : 0.5);
+      if (!destroyed) {
+        if (result === 'track') {
+          tank.immobilize(10);
+          audio.play('track', tank.root.position);
+        } else if (result === 'barrel') {
+          tank.disableGun(10);
+          audio.play('barrel', tank.root.position);
+        }
+        const victimCue = resolveVoiceCueForHit({
+          isPlayerOwner: false,
+          isPlayerTarget: true,
+          isMg: false,
+          result,
+          destroyed: false,
+          isBenchmark: false,
+        });
+        if (victimCue) audio.playVoice(victimCue);
+      }
       showMsg(t('msgYouWereHit', { res: getCombatResultText(result) }), '#ff9a7a');
       return;
     }
+    const cue = resolveVoiceCueForHit({
+      isPlayerOwner: true,
+      isPlayerTarget: false,
+      isMg: false,
+      result: destroyed && result !== 'fuel' ? 'pen' : result,
+      destroyed,
+      isBenchmark: false,
+    });
+    if (cue) audio.playVoice(cue);
     if (destroyed) {
       // Same message and voice line the killer gets offline.
       showMsg(t(result === 'fuel' ? 'msgFuelDestroyed' : 'msgTargetDestroyed'), '#ff6a4a');
-      const cue = resolveVoiceCueForHit({
-        isPlayerOwner: true,
-        isPlayerTarget: false,
-        isMg: false,
-        result: 'pen',
-        destroyed: true,
-        isBenchmark: false,
-      });
-      if (cue) audio.playVoice(cue);
     } else if (result === 'fuel') {
       showMsg(t('msgFuelDestroyed'), '#ff4c2a');
     } else if (damage >= 450) {
@@ -6349,6 +6802,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
 
   return () => {
     disposed = true;
+    clock.dispose();
     cancelAnimationFrame(frameId);
     clearTimeout(frameId);
     clearTimeout(lockTimer);
@@ -6385,6 +6839,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     audio.music('off');
     clearGalixGrenades();
     pendingArtilleryBursts.length = 0;
+    pendingKatyushaSalvo = null;
     scene.remove(artyAimGroup);
     artySpreadGeo.dispose();
     artySpreadMat.dispose();

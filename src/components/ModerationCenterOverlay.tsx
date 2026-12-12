@@ -10,8 +10,11 @@ import {
 } from '../firebase/accountStore';
 import {
   banIpAddress,
+  fetchClientIpInfo,
   fetchIpBanAdminRecords,
+  recordUserIpPrivate,
   unbanIpAddress,
+  type ClientIpInfo,
   type IpBanAdminEntry,
 } from '../firebase/ipBanStore';
 import {
@@ -262,6 +265,7 @@ export function ModerationCenterOverlay({
   const [cmdIpDuration, setCmdIpDuration] = useState<IpBanDurationId>('24h');
   const [ipBans, setIpBans] = useState<IpBanAdminEntry[]>([]);
   const [ipUnbanNotes, setIpUnbanNotes] = useState<Record<string, string>>({});
+  const [ownIpInfo, setOwnIpInfo] = useState<ClientIpInfo | null>(null);
 
   // Announcements state
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
@@ -333,7 +337,12 @@ export function ModerationCenterOverlay({
           if (rList.length > 0) setRoster(rList);
         } else if (tabToLoad === 'moderation') {
           if (rank >= 8) {
-            setIpBans(await fetchIpBanAdminRecords());
+            const [bans, ownIp] = await Promise.all([
+              fetchIpBanAdminRecords(),
+              recordUserIpPrivate(profile.uid).catch(() => null),
+            ]);
+            setIpBans(bans);
+            setOwnIpInfo(ownIp || (await fetchClientIpInfo(false)));
           }
         } else if (tabToLoad === 'announcements') {
           setAnnouncements(await fetchAllAnnouncements(profile.role));
@@ -1454,6 +1463,28 @@ export function ModerationCenterOverlay({
                           ? t('modScopeAdmin8')
                           : t('modScopeAdmin5')}
                 </div>
+                {rank >= 8 && (
+                  <div className="mod-ip-row" data-testid="mod-own-ip-row">
+                    <span>
+                      <b>{t('modOwnIpLabel')}</b>{' '}
+                      {ownIpInfo?.ip ? `${ownIpInfo.ip} (${ownIpInfo.maskedIp})` : t('modOwnIpDetecting')}
+                    </span>
+                    <button
+                      type="button"
+                      className="account-chip-btn"
+                      onClick={() => {
+                        setBusy(true);
+                        void recordUserIpPrivate(profile.uid, true)
+                          .then((info) => setOwnIpInfo(info))
+                          .finally(() => setBusy(false));
+                      }}
+                      disabled={busy}
+                      data-testid="mod-btn-refresh-own-ip"
+                    >
+                      {t('modOwnIpRefresh')}
+                    </button>
+                  </div>
+                )}
 
                 <label className="auth-field">
                   <span>{t('authCmdTargetNick')}</span>

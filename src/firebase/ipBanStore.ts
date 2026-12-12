@@ -13,6 +13,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
+  auth,
   db,
   handleFirestoreError,
   OperationType,
@@ -21,6 +22,7 @@ import {
   canManageIpBan,
   computeIpBanExpiresAtMs,
   isIpBanActive,
+  isPrivateOrLoopbackIp,
   isValidSha256Hex,
   maskIpAddress,
   normalizeIpAddress,
@@ -206,12 +208,55 @@ export function getIpBanSnapshot(): CurrentIpBanSnapshot {
   return { ...currentSnapshot };
 }
 
+export function getCachedClientIpInfo(): ClientIpInfo | null {
+  return cachedClientIp ? { ...cachedClientIp } : null;
+}
+
 export function subscribeCurrentIpBan(cb: IpBanListener): () => void {
   ipBanListeners.add(cb);
   cb(getIpBanSnapshot());
   return () => {
     ipBanListeners.delete(cb);
   };
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 2500): Promise<Record<string, unknown> | null> {
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: ctrl?.signal,
+    });
+    if (!res.ok) return null;
+    const ctype = res.headers.get('content-type') || '';
+    if (ctype && !ctype.toLowerCase().includes('json')) {
+      return null;
+    }
+    const parsed = await res.json();
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function fetchPublicIpFallback(): Promise<string> {
+  const endpoints = [
+    'https://api.ipify.org?format=json',
+    'https://api64.ipify.org?format=json',
+  ];
+  for (const endpoint of endpoints) {
+    const body = await fetchJsonWithTimeout(endpoint, 2400);
+    const candidate = normalizeIpAddress(body?.ip);
+    if (candidate && !isPrivateOrLoopbackIp(candidate)) {
+      return candidate;
+    }
+  }
+  return '';
 }
 
 export async function fetchClientIpInfo(force = false): Promise<ClientIpInfo | null> {
@@ -225,27 +270,37 @@ export async function fetchClientIpInfo(force = false): Promise<ClientIpInfo | n
 
   ipFetchInFlight = (async () => {
     try {
-      const res = await fetch('/api/client-ip', {
-        method: 'GET',
-        cache: 'no-store',
-        headers: { Accept: 'application/json' },
-      });
-      if (!res.ok) return null;
-      const body = (await res.json()) as {
-        ok?: boolean;
-        ip?: unknown;
-        ipHash?: unknown;
-        maskedIp?: unknown;
-      };
-      const ip = normalizeIpAddress(body.ip);
-      if (!ip) return null;
-      const ipHash = isValidSha256Hex(body.ipHash) ? body.ipHash : await sha256Hex(ip);
-      const maskedIp =
-        typeof body.maskedIp === 'string' && body.maskedIp.trim().length > 0
-          ? body.maskedIp.trim()
-          : maskIpAddress(ip);
+      let serverIp = '';
+      let serverHash = '';
+      let serverMasked = '';
+
+      const serverBody = await fetchJsonWithTimeout('/api/client-ip', 2500);
+      if (serverBody) {
+        serverIp = normalizeIpAddress(serverBody.ip);
+        if (isValidSha256Hex(serverBody.ipHash)) serverHash = serverBody.ipHash;
+        if (typeof serverBody.maskedIp === 'string' && serverBody.maskedIp.trim().length > 0) {
+          serverMasked = serverBody.maskedIp.trim();
+        }
+      }
+
+      let resolvedIp = serverIp;
+      if (!resolvedIp || isPrivateOrLoopbackIp(resolvedIp)) {
+        const publicIp = await fetchPublicIpFallback();
+        if (publicIp) {
+          resolvedIp = publicIp;
+          serverHash = '';
+          serverMasked = '';
+        }
+      }
+
+      if (!resolvedIp) {
+        return cachedClientIp;
+      }
+
+      const ipHash = serverHash || (await sha256Hex(resolvedIp));
+      const maskedIp = serverMasked || maskIpAddress(resolvedIp);
       const info: ClientIpInfo = {
-        ip,
+        ip: resolvedIp,
         ipHash,
         maskedIp,
         fetchedAtMs: Date.now(),
@@ -338,15 +393,17 @@ export function initIpBanMonitor(): void {
   void refreshCurrentIpBan();
 }
 
-export async function recordUserIpPrivate(uid: string): Promise<void> {
-  if (!uid) return;
-  const info = await fetchClientIpInfo(false);
-  if (!info) return;
+export async function recordUserIpPrivate(uid: string, force = false): Promise<ClientIpInfo | null> {
+  if (!uid || auth.currentUser?.uid !== uid) return null;
+  let info = await fetchClientIpInfo(force);
+  if (!info && !force) {
+    info = await fetchClientIpInfo(true);
+  }
+  if (!info) return null;
 
   const key = `${uid}:${info.ipHash}`;
-  if (lastRecordedNetworkKey === key) return;
+  if (!force && lastRecordedNetworkKey === key) return info;
 
-  const netPath = `users/${uid}/private/network`;
   const netRef = doc(db, 'users', uid, 'private', 'network');
   const batch = writeBatch(db);
   batch.set(netRef, {
@@ -362,9 +419,10 @@ export async function recordUserIpPrivate(uid: string): Promise<void> {
     lastRecordedNetworkKey = key;
   } catch (err) {
     if (isPermissionError(err)) {
-      handleFirestoreError(err, OperationType.WRITE, netPath);
+      console.warn('Private IP network write skipped:', err instanceof Error ? err.message : String(err));
     }
   }
+  return info;
 }
 
 export async function fetchPlayerPrivateNetwork(

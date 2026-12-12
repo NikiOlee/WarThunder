@@ -749,7 +749,7 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
   setAllPersistence(true);
   hydrateGameFromProfile(profile, isInitialLoad);
   await loadCloudMatchHistory(user.uid);
-  void recordUserIpPrivate(user.uid);
+  void recordUserIpPrivate(user.uid).catch(() => undefined);
   currentStatus = 'authenticated';
   emit();
 
@@ -1683,6 +1683,9 @@ export async function runAdminCommand(payload: {
   if (payload.action === 'lookup_player') {
     let netInfo: Awaited<ReturnType<typeof fetchPlayerPrivateNetwork>> = null;
     if (getRoleRank(currentProfile.role) >= 8) {
+      if (isSelf) {
+        await recordUserIpPrivate(currentUser.uid).catch(() => undefined);
+      }
       netInfo = await fetchPlayerPrivateNetwork(target.uid);
     }
     return {

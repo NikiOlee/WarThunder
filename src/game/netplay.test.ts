@@ -3,14 +3,17 @@ import test from 'node:test';
 import {
   ampShotToNetData,
   applyRemoteAbilityActivation,
+  katyushaShotToNetData,
   kstamShotToNetData,
   NET_ABILITY_COOLDOWN_TOLERANCE_SEC,
+  readTankNetState,
   shouldFreezeSimulationOnPause,
   syncVisualShieldAndOverdriveFromNetState,
 } from './netplay.ts';
 import { createAbilityState, stepAbilityState } from './abilities.ts';
 import { createApsState, stepApsState, triggerApsIntercept } from './aps.ts';
 import { getTankSpec } from './tanks.ts';
+import type { Tank } from './tank.ts';
 
 test('shouldFreezeSimulationOnPause keeps online matches running when paused', () => {
   assert.equal(shouldFreezeSimulationOnPause('pause', false), true);
@@ -124,6 +127,22 @@ test('ampShotToNetData and kstamShotToNetData serialize homing target & splash m
   assert.equal(kstam.targetX, -50);
   assert.equal(kstam.targetZ, 80);
   assert.equal(kstam.splashRadius, 10);
+
+  const kat = katyushaShotToNetData({
+    pos: { x: 10, y: 3, z: 20 },
+    dir: { x: 100, y: 40, z: 0 },
+    targetUid: 'enemy-1',
+    targetBotIndex: null,
+    targetPos: { x: 310, y: 0, z: 20 },
+    flightTime: 1.45,
+    salvoId: 7,
+  });
+  assert.equal(kat.kind, 'katyusha');
+  assert.equal(kat.type, 'KATYUSHA');
+  assert.equal(kat.targetUid, 'enemy-1');
+  assert.equal(kat.flightTime, 1.45);
+  assert.equal(kat.salvoId, 7);
+  assert.equal(kat.splashRadius, 50);
 });
 
 test('remote APS cooldown and ability timers recharge symmetrically when stepped with real dt', () => {
@@ -146,4 +165,34 @@ test('remote APS cooldown and ability timers recharge symmetrically when stepped
   for (let i = 0; i < 40; i++) stepAbilityState(abState, 0.1);
   assert.equal(abState.activeRemaining, 0);
   assert.ok(abState.cooldownRemaining > 11.9 && abState.cooldownRemaining < 12.1);
+});
+
+test('readTankNetState exports immobT and gunDownT when tank is alive and clears when dead', () => {
+  const spec = getTankSpec('t72');
+  const stub = {
+    team: 'A',
+    root: { position: { x: 10, y: 2, z: -5 } },
+    heading: 0.4,
+    turretYaw: 0.5,
+    gunElev: 0.1,
+    hp: 850,
+    maxHp: 1100,
+    alive: true,
+    matchKills: 1,
+    matchDeaths: 0,
+    matchAssists: 2,
+    immobT: 8.432,
+    gunDownT: 6.128,
+    abilityState: createAbilityState(),
+    spec,
+  } as unknown as Tank;
+
+  const aliveSnap = readTankNetState(stub, 'u1');
+  assert.equal(aliveSnap.immobT, 8.43);
+  assert.equal(aliveSnap.gunDownT, 6.13);
+
+  (stub as unknown as { alive: boolean }).alive = false;
+  const deadSnap = readTankNetState(stub, 'u1');
+  assert.equal(deadSnap.immobT, 0);
+  assert.equal(deadSnap.gunDownT, 0);
 });

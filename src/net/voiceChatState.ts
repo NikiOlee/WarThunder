@@ -115,6 +115,25 @@ export function isPeerAllowedByChannel(params: {
   return params.localTeam !== 'none' && params.localTeam === params.peerTeam;
 }
 
+export function resolveVoiceChannelOnInputModeChange(
+  nextMode: VoiceInputMode,
+  currentChannel: VoiceChannel,
+): VoiceChannel {
+  if (nextMode === 'vad') return 'team';
+  return currentChannel === 'all' ? 'all' : 'team';
+}
+
+export function resolveVoiceKeyChannel(params: {
+  code: string;
+  voiceTeamKey: string;
+  voiceAllKey: string;
+}): VoiceChannel | null {
+  if (!params.code) return null;
+  if (params.code === params.voiceTeamKey) return 'team';
+  if (params.code === params.voiceAllKey) return 'all';
+  return null;
+}
+
 export function computeAudioLevel(samples: ArrayLike<number>): number {
   if (!samples || samples.length === 0) return 0;
   let sumSq = 0;

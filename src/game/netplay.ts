@@ -138,7 +138,7 @@ export function syncVisualShieldAndOverdriveFromNetState(
   } else if (spec.type === 'trophy_reflect') {
     if (netState.shield === 'trophy_reflect') state.activeRemaining = Math.max(state.activeRemaining, 0.25);
     else if (netState.shield !== undefined) state.activeRemaining = 0;
-  } else if (spec.type === 'galix_overdrive') {
+  } else if (spec.type === 'galix_overdrive' || spec.type === 'katyusha_overdrive') {
     if (netState.overdrive === true) state.activeRemaining = Math.max(state.activeRemaining, 0.25);
     else if (netState.overdrive === false) state.activeRemaining = 0;
   }
@@ -212,7 +212,15 @@ export class RemoteTankRig {
       t.matchKills = target.kills;
       t.matchDeaths = target.deaths;
       t.matchAssists = target.assists;
-      if (target.alive) t.hp = target.hp;
+      if (target.alive) {
+        t.hp = target.hp;
+        if (typeof target.immobT === 'number') {
+          t.immobT = target.immobT > 0 ? Math.max(t.immobT, target.immobT) : t.immobT <= 0.45 ? 0 : t.immobT;
+        }
+        if (typeof target.gunDownT === 'number') {
+          t.gunDownT = target.gunDownT > 0 ? Math.max(t.gunDownT, target.gunDownT) : t.gunDownT <= 0.45 ? 0 : t.gunDownT;
+        }
+      }
       syncVisualShieldAndOverdriveFromNetState(t.abilityState, t.spec.ability, target);
     }
 
@@ -316,6 +324,8 @@ export function readTankNetState(tank: Tank, uid: string): TankNetState {
     assists: tank.matchAssists,
     shield,
     overdrive,
+    immobT: tank.alive && tank.immobT > 0 ? Number(tank.immobT.toFixed(2)) : 0,
+    gunDownT: tank.alive && tank.gunDownT > 0 ? Number(tank.gunDownT.toFixed(2)) : 0,
   };
 }
 
@@ -435,6 +445,43 @@ export function kstamShotToNetData(params: {
     targetY: params.targetPos.y,
     targetZ: params.targetPos.z,
     splashRadius: params.splashRadius,
+  };
+}
+
+export function katyushaShotToNetData(params: {
+  pos: { x: number; y: number; z: number };
+  dir: { x: number; y: number; z: number };
+  targetUid: string | null;
+  targetBotIndex: number | null;
+  targetPos: { x: number; y: number; z: number };
+  flightTime: number;
+  salvoId: number;
+}): ShotNetData {
+  return {
+    x: params.pos.x,
+    y: params.pos.y,
+    z: params.pos.z,
+    dx: params.dir.x,
+    dy: params.dir.y,
+    dz: params.dir.z,
+    speed: 140,
+    caliber: 0.132,
+    penetrationMm: 9999,
+    maxRange: 10000,
+    gunDamage: 120,
+    ignoreArmor: true,
+    ignoreAps: true,
+    type: 'KATYUSHA',
+    kind: 'katyusha',
+    targetUid: params.targetUid,
+    targetBotIndex: params.targetBotIndex,
+    targetX: params.targetPos.x,
+    targetY: params.targetPos.y,
+    targetZ: params.targetPos.z,
+    splashRadius: 50,
+    splashDamage: 50,
+    flightTime: params.flightTime,
+    salvoId: params.salvoId,
   };
 }
 

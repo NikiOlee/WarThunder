@@ -30,6 +30,11 @@ test('tank MG specs deal < 1 HP per shot and scale damage with tank price', () =
   const t90m = getTankSpec('t90m');
 
   for (const spec of [...tanks, MAUS_SPEC]) {
+    if (spec.noMg) {
+      assert.equal(spec.mg.damage, 0, `${spec.id} with noMg must have 0 MG damage`);
+      assert.equal(spec.mg.magSize, 0, `${spec.id} with noMg must have 0 MG magSize`);
+      continue;
+    }
     assert.ok(spec.mg.damage > 0 && spec.mg.damage < 1, `${spec.id} MG damage must be < 1`);
     assert.ok(spec.mg.fireRate >= 8, `${spec.id} MG must fire rapidly`);
     assert.ok(spec.mg.magSize > 0 && spec.mg.totalAmmo >= spec.mg.magSize);

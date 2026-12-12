@@ -119,7 +119,7 @@ export interface PresenceDoc {
 /* Netcode payloads                                                    */
 /* ------------------------------------------------------------------ */
 
-export type NetAbilityType = 'galix_overdrive' | 'afghanit_shield' | 'trophy_reflect';
+export type NetAbilityType = 'galix_overdrive' | 'afghanit_shield' | 'trophy_reflect' | 'katyusha_overdrive';
 
 export interface TankNetState {
   uid: string;
@@ -142,6 +142,10 @@ export interface TankNetState {
   shield?: 'afghanit' | 'trophy_reflect' | null;
   /** Active GALIX overdrive state replicated from host authoritative state. */
   overdrive?: boolean;
+  /** Remaining track immobilization timer (seconds) from host authoritative state. */
+  immobT?: number;
+  /** Remaining gun barrel disable timer (seconds) from host authoritative state. */
+  gunDownT?: number;
 }
 
 export interface ShotNetData {
@@ -162,7 +166,7 @@ export interface ShotNetData {
   type?: string;
   mgDamage?: number;
   isMg?: boolean;
-  kind?: 'ballistic' | 'amp' | 'kstam';
+  kind?: 'ballistic' | 'amp' | 'kstam' | 'katyusha';
   targetUid?: string | null;
   targetBotIndex?: number | null;
   targetX?: number;
@@ -174,6 +178,8 @@ export interface ShotNetData {
   maxFlightTime?: number;
   customGravity?: number;
   pinpoint?: boolean;
+  salvoId?: number;
+  flightTime?: number;
 }
 
 export interface RaidPlaneNetState {

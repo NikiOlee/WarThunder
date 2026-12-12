@@ -14,6 +14,10 @@ import {
 } from './settings';
 import { audio } from './audio';
 import {
+  resolveVoiceChannelOnInputModeChange,
+  type VoiceInputMode,
+} from '../net/voiceChatState';
+import {
   getAllTanks,
   getSelectedTankId,
   getTankPowerRating,
@@ -1061,7 +1065,9 @@ export function createUI(h: UIHandlers) {
     | 'shoot_and_scoot'
     | 'coalition_barrage'
     | 'archer_mrsi'
-    | 'paladin_excalibur';
+    | 'paladin_excalibur'
+    | 'katyusha_overdrive'
+    | 'katyusha_recon';
 
   const ABILITY_SVGS: Record<AbilityIconId, string> = {
     trophy_aps:
@@ -1104,6 +1110,10 @@ export function createUI(h: UIHandlers) {
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18C6 5 15 5 19 17"/><path d="M3 18C8 10 14 10 19 17"/><circle cx="19" cy="18" r="2.2"/><path d="M16 18h6"/></svg>',
     paladin_excalibur:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><path d="m12 2 1.8 4.2L18 8l-4.2 1.8L12 14l-1.8-4.2L6 8l4.2-1.8z"/><circle cx="12" cy="19" r="1.5" fill="currentColor"/></svg>',
+    katyusha_overdrive:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L4 14h7l-1 7 9-11h-7z"/><path d="M3 9h3M2 14h2"/></svg>',
+    katyusha_recon:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><path d="M12 12l5.5-5.5M12 2v2M12 20v2M2 12h2M20 12h2"/></svg>',
   };
 
   interface HangarAbilityCard {
@@ -1228,7 +1238,7 @@ export function createUI(h: UIHandlers) {
     }
 
     const pushActive = (ab: NonNullable<TankSpec['ability']>, isSecondary = false): void => {
-      const keyStr = isSecondary ? 'G' : abKey;
+      const keyStr = ab.key ?? (isSecondary ? 'G' : abKey);
       switch (ab.type) {
         case 'galix_overdrive':
           activeCards.push({
@@ -1335,6 +1345,24 @@ export function createUI(h: UIHandlers) {
             title: t('hangarAbPaladinExcaliburTitle'),
             badge: t('hangarAbBadgeKeyCd', { key: keyStr, cd: ab.cooldown }),
             desc: t('hangarAbPaladinExcaliburDesc'),
+            accent: 'amber',
+          });
+          break;
+        case 'katyusha_overdrive':
+          activeCards.push({
+            icon: 'katyusha_overdrive',
+            title: t('hangarAbKatyushaOverdriveTitle'),
+            badge: t('hangarAbBadgeKeyCd', { key: keyStr, cd: ab.cooldown }),
+            desc: t('hangarAbKatyushaOverdriveDesc'),
+            accent: 'cyan',
+          });
+          break;
+        case 'katyusha_recon':
+          activeCards.push({
+            icon: 'katyusha_recon',
+            title: t('hangarAbKatyushaReconTitle'),
+            badge: t('hangarAbBadgeKeyCd', { key: keyStr, cd: ab.cooldown }),
+            desc: t('hangarAbKatyushaReconDesc'),
             accent: 'amber',
           });
           break;
@@ -1517,7 +1545,11 @@ export function createUI(h: UIHandlers) {
       <div class="hstat"><span>${t('hstatMaxRange')}</span><b>${t('unitMeters', { m: spec.maxRange })}</b></div>
       <div class="hstat"><span>${t('hstatMaxHp')}</span><b>${t('unitDamage', { dmg: spec.maxHp })}</b></div>
       <div class="hstat"><span>${t('hstatGun')}</span><b>${tText.gunName}</b></div>
-      <div class="hstat"><span>${t('hstatMg', { mag: spec.mg.magSize, total: spec.mg.totalAmmo })}</span><b>${tText.mgName} · ${t('unitDamage', { dmg: spec.mg.damage.toFixed(2) })}</b></div>
+      ${
+        spec.noMg
+          ? ''
+          : `<div class="hstat"><span>${t('hstatMg', { mag: spec.mg.magSize, total: spec.mg.totalAmmo })}</span><b>${tText.mgName} · ${t('unitDamage', { dmg: spec.mg.damage.toFixed(2) })}</b></div>`
+      }
       <div class="hstat"><span>${t('hstatFrontArmor')}</span><b>${frontArmorLabel}</b></div>
       <div class="hstat"><span>${t('hstatFrontDmg')}</span><b>${frontDmgLabel}</b></div>
       <div class="hstat${srMult > 1 ? ' hstat-warn' : ''}"><span>${t('hstatSideRearDmg')}</span><b>${sideRearDmgLabel}</b></div>
@@ -1798,7 +1830,16 @@ export function createUI(h: UIHandlers) {
           sel.appendChild(o);
         }
         sel.onchange = () => {
-          setSetting(key, (it.num ? parseFloat(sel.value) : sel.value) as never);
+          const nextVal = it.num ? parseFloat(sel.value) : sel.value;
+          setSetting(key, nextVal as never);
+          if (key === 'voiceInputMode') {
+            const nextChan = resolveVoiceChannelOnInputModeChange(
+              nextVal as VoiceInputMode,
+              settings.voiceChannel,
+            );
+            setSetting('voiceChannel', nextChan);
+            renderSettings();
+          }
           audio.ui('click');
         };
         row.appendChild(sel);

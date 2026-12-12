@@ -4,7 +4,9 @@ import {
   computeAudioLevel,
   isPeerAllowedByChannel,
   isVoiceInitiator,
+  resolveVoiceChannelOnInputModeChange,
   resolveVoiceContext,
+  resolveVoiceKeyChannel,
   shouldTransmitMic,
   voicePairId,
 } from './voiceChatState.ts';
@@ -127,6 +129,15 @@ test('isPeerAllowedByChannel separates PvP team vs all while allowing coop/party
     }),
     true,
   );
+});
+
+test('resolveVoiceChannelOnInputModeChange defaults VAD to team and resolveVoiceKeyChannel maps L / Left Alt', () => {
+  assert.equal(resolveVoiceChannelOnInputModeChange('vad', 'all'), 'team');
+  assert.equal(resolveVoiceChannelOnInputModeChange('vad', 'team'), 'team');
+  assert.equal(resolveVoiceChannelOnInputModeChange('ptt', 'all'), 'all');
+  assert.equal(resolveVoiceKeyChannel({ code: 'KeyL', voiceTeamKey: 'KeyL', voiceAllKey: 'AltLeft' }), 'team');
+  assert.equal(resolveVoiceKeyChannel({ code: 'AltLeft', voiceTeamKey: 'KeyL', voiceAllKey: 'AltLeft' }), 'all');
+  assert.equal(resolveVoiceKeyChannel({ code: 'KeyW', voiceTeamKey: 'KeyL', voiceAllKey: 'AltLeft' }), null);
 });
 
 test('computeAudioLevel scales silence near 0 and peaks near 1', () => {

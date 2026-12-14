@@ -43,6 +43,7 @@ import {
   validateRegistrationInput,
 } from './accountValidation';
 import {
+  addSilver,
   clearPrivateEconomyState,
   hydrateEconomyFromAccount,
   setEconomyPersistence,
@@ -63,8 +64,10 @@ import {
   hydrateSettingsFromAccount,
   onSettings,
   setSettingsPersistence,
+  setTutorialSettings,
   settings,
   type GameSettings,
+  type TutorialDepth,
 } from '../game/settings';
 import {
   clearPrivateSelectedTank,
@@ -1345,6 +1348,96 @@ export async function recordMatchViaServer(payload: {
   }
 }
 
+export const TUTORIAL_REWARD_SILVER = 250;
+
+export async function claimTutorialRewardSilver(
+  depth: TutorialDepth,
+  rewardAmount = TUTORIAL_REWARD_SILVER,
+): Promise<{ granted: boolean; silverAwarded: number; newBalance: number }> {
+  const safeReward = Math.max(0, Math.min(5000, Math.floor(rewardAmount)));
+  const alreadyClaimed = Boolean(settings.tutorial?.rewardClaimed);
+
+  setTutorialSettings({
+    completed: true,
+    skipped: false,
+    depth,
+    lastCompletedDepth: depth,
+    rewardClaimed: true,
+  });
+
+  if (alreadyClaimed || safeReward <= 0) {
+    return {
+      granted: false,
+      silverAwarded: 0,
+      newBalance: addSilver(0),
+    };
+  }
+
+  let newBalance = addSilver(safeReward);
+
+  if (
+    currentStatus === 'authenticated' &&
+    currentUser &&
+    currentProfile &&
+    currentProfile.emailVerified &&
+    !currentProfile.banned
+  ) {
+    const uid = currentUser.uid;
+    const userRef = doc(db, 'users', uid);
+    try {
+      await ensureVerifiedJwtClaim(currentUser);
+      const snap = await getDoc(userRef);
+      if (snap.exists()) {
+        const rawData = snap.data() as Record<string, unknown>;
+        const fresh = normalizeProfileData(uid, rawData);
+        const cloudSettings = fresh.settings as { tutorial?: { rewardClaimed?: boolean } } | undefined;
+        if (cloudSettings?.tutorial?.rewardClaimed) {
+          return {
+            granted: false,
+            silverAwarded: 0,
+            newBalance: fresh.money,
+          };
+        }
+        const repairPatch = buildSchemaRepairPatch(rawData, currentUser);
+        delete repairPatch.emailVerified;
+        const nextMoney = Math.max(0, Math.floor(fresh.money + safeReward));
+        const payload = {
+          ...repairPatch,
+          money: nextMoney,
+          settings: getSerializableSettings(),
+          updatedAt: serverTimestamp(),
+        };
+        try {
+          await updateDoc(userRef, payload);
+        } catch (err) {
+          if (isPermissionError(err)) {
+            await ensureVerifiedJwtClaim(currentUser, true);
+            await updateDoc(userRef, payload);
+          } else {
+            throw err;
+          }
+        }
+        newBalance = nextMoney;
+        currentProfile = {
+          ...fresh,
+          money: nextMoney,
+          settings: getSerializableSettings(),
+        };
+        hydrateEconomyFromAccount(nextMoney, currentProfile.ownedTanks);
+        emit();
+      }
+    } catch (err) {
+      console.warn('Tutorial reward cloud sync skipped:', err);
+    }
+  }
+
+  return {
+    granted: true,
+    silverAwarded: safeReward,
+    newBalance,
+  };
+}
+
 export async function clearMatchHistoryInCloud(): Promise<void> {
   clearMatchHistory();
   if (currentStatus !== 'authenticated' || !currentUser) return;
@@ -1491,6 +1584,9 @@ export async function setUserRoleByNickname(params: {
   if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
     throw new Error(t('storeErrAuthReq'));
   }
+  const actorUser = currentUser;
+  const actorProfile = currentProfile;
+
   const nickCheck = validateNickname(params.targetNickname);
   if (!nickCheck.ok) throw new Error(nickCheck.error);
   const nickLower = normalizeNickname(params.targetNickname);
@@ -1499,13 +1595,15 @@ export async function setUserRoleByNickname(params: {
     throw new Error(t('modErrReasonMin3'));
   }
 
+  await ensureVerifiedJwtClaim(actorUser);
+
   const nickSnap = await getDoc(doc(db, 'nicknames', nickLower));
   if (!nickSnap.exists()) {
     throw new Error(t('storeErrPlayerNotFoundNick', { nick: params.targetNickname.trim() }));
   }
   const targetUid = String(nickSnap.data()?.uid || '');
   if (!targetUid) throw new Error(t('storeErrBadPlayerRec'));
-  if (targetUid === currentUser.uid) {
+  if (targetUid === actorUser.uid) {
     throw new Error(t('storeErrOwnerSelfRole'));
   }
 
@@ -1513,17 +1611,25 @@ export async function setUserRoleByNickname(params: {
   const targetAdminRef = doc(db, 'admins', targetUid);
   const rosterRef = doc(db, 'system', 'adminRoster');
 
-  const [targetUserSnap, rosterSnap] = await Promise.all([
+  const [targetUserSnap, rosterSnap, targetAdminSnap] = await Promise.all([
     getDoc(targetUserRef),
     getDoc(rosterRef),
+    params.newRole === 'player' ? getDoc(targetAdminRef) : Promise.resolve(null),
   ]);
   if (!targetUserSnap.exists()) {
     throw new Error(t('storeErrProfileMissing'));
   }
   const targetProfile = normalizeProfileData(targetUid, targetUserSnap.data() as Record<string, unknown>);
-  if (!canAssignRole(currentProfile.role, targetProfile.role, params.newRole, false)) {
+  if (!canAssignRole(actorProfile.role, targetProfile.role, params.newRole, false)) {
     throw new Error(t('modErrRoleAssignDenied'));
   }
+
+  const safeTargetNick = validateNickname(targetProfile.nickname).ok
+    ? targetProfile.nickname.trim()
+    : params.targetNickname.trim();
+  const safeActorNick = validateNickname(actorProfile.nickname).ok
+    ? actorProfile.nickname.trim()
+    : 'Admin';
 
   const existingEntries = rosterSnap.exists() ? normalizeRosterEntries(rosterSnap.data().entries) : [];
   if (params.newRole !== 'player' && existingEntries.length >= 50 && !existingEntries.some((e) => e.uid === targetUid)) {
@@ -1537,90 +1643,112 @@ export async function setUserRoleByNickname(params: {
           ...existingEntries.filter((e) => e.uid !== targetUid),
           {
             uid: targetUid,
-            nickname: targetProfile.nickname,
+            nickname: safeTargetNick,
             role: params.newRole,
-            assignedBy: currentProfile.nickname,
+            assignedBy: safeActorNick,
             assignedAtMs: Date.now(),
           },
         ]);
 
   if (nextEntries.length === 0) {
     nextEntries.push({
-      uid: currentProfile.uid,
-      nickname: currentProfile.nickname,
-      role: currentProfile.role,
+      uid: actorProfile.uid,
+      nickname: safeActorNick,
+      role: actorProfile.role,
       assignedBy: 'system-bootstrap',
       assignedAtMs: Date.now(),
     });
   }
 
-  const coreBatch = writeBatch(db);
-  coreBatch.update(targetUserRef, {
-    role: params.newRole,
-    updatedAt: serverTimestamp(),
-  });
-  if (params.newRole === 'player') {
-    coreBatch.delete(targetAdminRef);
-  } else {
-    coreBatch.set(targetAdminRef, {
-      uid: targetUid,
-      nickname: targetProfile.nickname,
-      role: params.newRole,
-      assignedBy: currentProfile.nickname,
-      assignedAt: serverTimestamp(),
-    });
-  }
-
-  try {
-    await coreBatch.commit();
-  } catch (err) {
-    if (isPermissionError(err)) {
-      handleFirestoreError(err, OperationType.WRITE, `users_admins/${targetUid}`);
+  const commitWithJwtRetry = async (
+    buildAndCommit: () => Promise<void>,
+    opType: OperationType,
+    errPath: string,
+  ): Promise<void> => {
+    try {
+      await buildAndCommit();
+    } catch (err) {
+      if (isPermissionError(err)) {
+        await ensureVerifiedJwtClaim(actorUser, true);
+        try {
+          await buildAndCommit();
+          return;
+        } catch (retryErr) {
+          if (isPermissionError(retryErr)) {
+            handleFirestoreError(retryErr, opType, errPath);
+          }
+          throw new Error(mapFirebaseErrorMessage(retryErr));
+        }
+      }
+      throw new Error(mapFirebaseErrorMessage(err));
     }
-    throw new Error(mapFirebaseErrorMessage(err));
-  }
+  };
 
-  const rosterBatch = writeBatch(db);
-  if (rosterSnap.exists()) {
-    rosterBatch.update(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
-  } else {
-    rosterBatch.set(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
-  }
-  try {
-    await rosterBatch.commit();
-  } catch (err) {
-    if (isPermissionError(err)) {
-      handleFirestoreError(err, OperationType.WRITE, 'system/adminRoster');
-    }
-    throw new Error(mapFirebaseErrorMessage(err));
-  }
+  await commitWithJwtRetry(
+    async () => {
+      const coreBatch = writeBatch(db);
+      coreBatch.update(targetUserRef, {
+        role: params.newRole,
+        updatedAt: serverTimestamp(),
+      });
+      if (params.newRole === 'player') {
+        if (targetAdminSnap?.exists()) {
+          coreBatch.delete(targetAdminRef);
+        }
+      } else {
+        coreBatch.set(targetAdminRef, {
+          uid: targetUid,
+          nickname: safeTargetNick,
+          role: params.newRole,
+          assignedBy: safeActorNick,
+          assignedAt: serverTimestamp(),
+        });
+      }
+      await coreBatch.commit();
+    },
+    OperationType.WRITE,
+    `users_admins/${targetUid}`,
+  );
+
+  await commitWithJwtRetry(
+    async () => {
+      const rosterBatch = writeBatch(db);
+      if (rosterSnap.exists()) {
+        rosterBatch.update(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
+      } else {
+        rosterBatch.set(rosterRef, { entries: nextEntries, updatedAt: serverTimestamp() });
+      }
+      await rosterBatch.commit();
+    },
+    OperationType.WRITE,
+    'system/adminRoster',
+  );
 
   const logRef = doc(collection(db, 'auditLogs'));
-  const logBatch = writeBatch(db);
-  logBatch.set(logRef, {
-    id: logRef.id,
-    actorUid: currentUser.uid,
-    actorNick: currentProfile.nickname,
-    actorRole: currentProfile.role,
-    targetUid,
-    targetNick: targetProfile.nickname,
-    targetRole: targetProfile.role,
-    action: 'set_role',
-    reasonCategory: 'role_management',
-    reason,
-    details: `${targetProfile.role} -> ${params.newRole}`,
-    createdAt: serverTimestamp(),
-  });
-  try {
-    await logBatch.commit();
-  } catch (err) {
-    if (isPermissionError(err)) {
-      handleFirestoreError(err, OperationType.CREATE, `auditLogs/${logRef.id}`);
-    }
-    throw new Error(mapFirebaseErrorMessage(err));
-  }
+  await commitWithJwtRetry(
+    async () => {
+      const logBatch = writeBatch(db);
+      logBatch.set(logRef, {
+        id: logRef.id,
+        actorUid: actorUser.uid,
+        actorNick: safeActorNick,
+        actorRole: actorProfile.role,
+        targetUid,
+        targetNick: safeTargetNick,
+        targetRole: targetProfile.role,
+        action: 'set_role',
+        reasonCategory: 'role_management',
+        reason,
+        details: `${targetProfile.role} -> ${params.newRole}`,
+        createdAt: serverTimestamp(),
+      });
+      await logBatch.commit();
+    },
+    OperationType.CREATE,
+    `auditLogs/${logRef.id}`,
+  );
 
-  return { nickname: targetProfile.nickname, role: params.newRole };
+  return { nickname: safeTargetNick, role: params.newRole };
 }
 
 export async function promoteAdminByNickname(nicknameRaw: string): Promise<{ nickname: string }> {

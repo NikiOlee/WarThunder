@@ -111,7 +111,13 @@ test('Mode tdm100 (Бой до 100 киллов) finishes at 100 kills and locks
 
 test('Training mode unlocks cheats and bot accuracy, while 5v5 rounds mode enables spectator and round wins', () => {
   const all = getAllModes();
-  assert.equal(all.length, 8);
+  assert.equal(all.length, 9);
+
+  const tutRange = getModeDef('tutorial_range');
+  assert.equal(tutRange.mapOnly, 'firing_range');
+  assert.equal(tutRange.silverRewards, false);
+  assert.equal(tutRange.recordHistory, false);
+  assert.equal(tutRange.allowCheats, false);
 
   const netPvp = getModeDef('netpvp');
   assert.equal(netPvp.silverRewards, false);

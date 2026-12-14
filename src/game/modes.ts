@@ -1,4 +1,12 @@
-export type GameModeId = 'tdm100' | 'rounds5v5' | 'training' | 'juggernaut' | 'dead' | 'bombardment' | (string & {});
+export type GameModeId =
+  | 'tdm100'
+  | 'rounds5v5'
+  | 'training'
+  | 'tutorial_range'
+  | 'juggernaut'
+  | 'dead'
+  | 'bombardment'
+  | (string & {});
 
 export interface GameModeDef {
   id: GameModeId;
@@ -79,6 +87,24 @@ export const GAME_MODES: Record<string, GameModeDef> = {
     allowConsole: true,
     allowCheats: true,
     allowBotAccuracy: true,
+    silverRewards: false,
+    victoryRewardSilver: 0,
+    recordHistory: false,
+  },
+  tutorial_range: {
+    id: 'tutorial_range',
+    name: 'Учебный полигон',
+    shortDesc: 'Интерактивный курс обучения управлению, баллистике, броне и спецоборудованию.',
+    teamSize: 1,
+    enemyCount: 0,
+    mapOnly: 'firing_range',
+    targetKills: 0,
+    roundsToWin: 0,
+    respawns: true,
+    spectatorOnDeath: false,
+    allowConsole: false,
+    allowCheats: false,
+    allowBotAccuracy: false,
     silverRewards: false,
     victoryRewardSilver: 0,
     recordHistory: false,

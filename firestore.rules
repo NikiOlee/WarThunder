@@ -122,7 +122,7 @@ service cloud.firestore {
     }
 
     function isOwnerRole() {
-      return isActorActive() && actorRole() == 'owner';
+      return isActorActive() && (actorRole() == 'owner' || isBootstrappedOwnerAccount());
     }
 
     function isUserNotMuted(uData) {
@@ -847,6 +847,7 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(userId)
+        && resource != null
         && isActorActive()
         && (
           (isOwnerRole() && existing().role != 'owner')

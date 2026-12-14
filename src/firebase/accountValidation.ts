@@ -139,6 +139,7 @@ const MODE_REWARD_CAPS: Record<
   dead: { silverRewards: true, victoryReward: 1500, maxKillsPerMatch: 120 },
   bombardment: { silverRewards: true, victoryReward: 1000, maxKillsPerMatch: 0 },
   training: { silverRewards: false, victoryReward: 0, maxKillsPerMatch: 200 },
+  tutorial_range: { silverRewards: false, victoryReward: 0, maxKillsPerMatch: 0 },
   netpvp: { silverRewards: false, xpRewards: true, victoryReward: 0, maxKillsPerMatch: 60 },
   netcoop: { silverRewards: false, xpRewards: true, victoryReward: 0, maxKillsPerMatch: 100 },
 };

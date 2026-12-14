@@ -6524,3 +6524,383 @@ body.play[data-control="touch"] .voice-hud.in-battle {
   bottom: auto;
 }
 
+/* ---- Interactive Firing Range Tutorial ---- */
+#tutorialCard {
+  left: 14px;
+  bottom: 268px;
+  width: min(356px, calc(100vw - 28px));
+  z-index: 8;
+  pointer-events: auto;
+  background: rgba(14, 18, 12, 0.92);
+  border: 1px solid #ffd27a;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72), inset 0 0 0 1px rgba(255, 210, 122, 0.16);
+  padding: 10px 12px;
+  color: #e6e2cf;
+  text-shadow: none;
+}
+
+#tutorialCard.hidden {
+  display: none !important;
+}
+
+#tutorialCard.done {
+  border-color: #8fe36a;
+  box-shadow: 0 0 24px rgba(143, 227, 106, 0.35);
+}
+
+#tutorialCard.collapsed .tut-body-wrap,
+#tutorialCard.collapsed .tut-depth-bar {
+  display: none;
+}
+
+.tut-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.tut-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.tut-step-badge {
+  font-size: 10px;
+  font-weight: bold;
+  letter-spacing: 1.5px;
+  color: #ffd27a;
+  background: rgba(255, 210, 122, 0.12);
+  border: 1px solid rgba(255, 210, 122, 0.45);
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+.tut-vehicle-badge {
+  font-size: 10px;
+  color: #9fc78e;
+  background: rgba(40, 56, 32, 0.75);
+  border: 1px solid rgba(143, 227, 106, 0.35);
+  padding: 2px 6px;
+  white-space: nowrap;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tut-vehicle-badge:empty {
+  display: none;
+}
+
+.tut-head-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.tut-mini-btn {
+  font-family: inherit;
+  font-size: 9.5px;
+  letter-spacing: 0.6px;
+  padding: 3px 7px;
+  background: rgba(34, 42, 26, 0.9);
+  color: #d6d3bd;
+  border: 1px solid #5f6b50;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tut-mini-btn:hover {
+  border-color: #ffd27a;
+  color: #fff;
+}
+
+.tut-mini-btn.danger:hover {
+  border-color: #ff7a5c;
+  color: #ffb3a1;
+}
+
+.tut-depth-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.tut-depth-btn {
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  padding: 4px 6px;
+  background: rgba(24, 30, 18, 0.9);
+  color: #b9b59a;
+  border: 1px solid #4c563f;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.tut-depth-btn:hover {
+  border-color: #9aa58a;
+  color: #fff;
+}
+
+.tut-depth-btn.active {
+  background: rgba(74, 83, 51, 0.95);
+  color: #ffd27a;
+  border-color: #ffd27a;
+  font-weight: bold;
+}
+
+.tut-title {
+  font-size: 13px;
+  font-weight: bold;
+  letter-spacing: 0.8px;
+  color: #ffd27a;
+  margin-bottom: 4px;
+}
+
+.tut-desc {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #e2dfd0;
+  margin-bottom: 6px;
+}
+
+.tut-hint {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #c7d4b2;
+  background: rgba(32, 42, 24, 0.82);
+  border-left: 2px solid #8fe36a;
+  padding: 5px 8px;
+  margin-bottom: 8px;
+}
+
+.tut-hint:empty {
+  display: none;
+}
+
+.tut-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.tut-progress-track {
+  flex: 1;
+  height: 6px;
+  background: #262920;
+  border: 1px solid #4f5a40;
+  overflow: hidden;
+}
+
+.tut-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #c99738, #ffd27a);
+  transition: width 0.16s ease;
+}
+
+#tutorialCard.done .tut-progress-fill {
+  background: linear-gradient(90deg, #5fb442, #8fe36a);
+}
+
+.tut-progress-txt {
+  font-size: 11px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  color: #ffd27a;
+  white-space: nowrap;
+}
+
+.tut-foot-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.tut-foot-btn {
+  flex: 1;
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  padding: 5px 8px;
+  background: rgba(34, 42, 26, 0.9);
+  color: #e6e2cf;
+  border: 1px solid #5f6b50;
+  cursor: pointer;
+}
+
+.tut-foot-btn:hover {
+  border-color: #ffd27a;
+  color: #fff;
+  background: rgba(58, 66, 38, 0.95);
+}
+
+body.play.tutorial-active[data-control="pc"] #help {
+  display: none !important;
+}
+
+body.play.tutorial-active[data-control="pc"] #dmgStat {
+  left: 182px;
+  bottom: 232px;
+}
+
+body.play[data-control="touch"] #tutorialCard {
+  left: max(10px, env(safe-area-inset-left));
+  top: calc(max(10px, env(safe-area-inset-top)) + 116px);
+  bottom: auto;
+  width: min(264px, 46vw);
+  padding: 7px 9px;
+}
+
+body.play[data-control="touch"] #tutorialCard .tut-title {
+  font-size: 11.5px;
+}
+
+body.play[data-control="touch"] #tutorialCard .tut-desc {
+  font-size: 10.5px;
+  line-height: 1.32;
+}
+
+body.play[data-control="touch"] #tutorialCard .tut-hint {
+  font-size: 9.5px;
+  padding: 4px 6px;
+  margin-bottom: 6px;
+}
+
+@media (max-width: 900px) {
+  body.play.tutorial-active[data-control="pc"] #tutorialCard {
+    left: 8px;
+    bottom: 118px;
+    width: min(300px, calc(100vw - 16px));
+    padding: 8px 10px;
+  }
+
+  body.play.tutorial-active[data-control="pc"] #dmgStat {
+    left: 94px;
+    bottom: 92px;
+  }
+}
+
+@media (max-width: 640px) {
+  body.play[data-control="touch"] #tutorialCard {
+    left: max(8px, env(safe-area-inset-left));
+    top: calc(max(6px, env(safe-area-inset-top)) + 132px);
+    width: min(244px, 56vw);
+    padding: 6px 8px;
+  }
+
+  body.play[data-control="touch"] #tutorialCard .tut-depth-btn,
+  body.play[data-control="touch"] #tutorialCard .tut-foot-btn {
+    font-size: 9px;
+    padding: 4px 5px;
+  }
+}
+
+@keyframes tutPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px #ffd27a, 0 0 14px rgba(255, 210, 122, 0.78);
+  }
+  50% {
+    box-shadow: 0 0 0 4px #ffd27a, 0 0 26px rgba(255, 210, 122, 0.98);
+  }
+}
+
+.tut-highlight {
+  animation: tutPulse 0.95s ease-in-out infinite !important;
+  outline: 2px solid #ffd27a !important;
+  outline-offset: 2px;
+  z-index: 12 !important;
+}
+
+.tut-offer-intro,
+.tut-complete-msg {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #d6d3bd;
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.tut-depth-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.tut-depth-card {
+  text-align: left;
+  font-family: inherit;
+  padding: 12px 14px;
+  background: rgba(24, 30, 18, 0.92);
+  border: 1px solid #5f6b50;
+  color: #e6e2cf;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.tut-depth-card:hover {
+  border-color: #b9b48a;
+  background: rgba(36, 44, 26, 0.94);
+}
+
+.tut-depth-card.selected {
+  border-color: #ffd27a;
+  background: rgba(54, 62, 34, 0.94);
+  box-shadow: 0 0 18px rgba(255, 210, 122, 0.25), inset 0 0 0 1px rgba(255, 210, 122, 0.35);
+}
+
+.tut-depth-card-title {
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  color: #ffd27a;
+  margin-bottom: 4px;
+}
+
+.tut-depth-card-desc {
+  font-size: 12px;
+  line-height: 1.42;
+  color: #c6c3ad;
+}
+
+.tut-complete-reward {
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  background: rgba(24, 34, 18, 0.9);
+  border: 1px solid #8fe36a;
+  color: #8fe36a;
+  font-size: 14px;
+  font-weight: bold;
+  text-align: center;
+  letter-spacing: 0.8px;
+}
+
+.tut-complete-reward.dim {
+  border-color: #5f6b50;
+  color: #c6c3ad;
+  font-weight: normal;
+  font-size: 12.5px;
+}
+
+#bTutorialMain.done {
+  border-left-color: #8fe36a !important;
+}
+
+.tut-settings-status {
+  font-size: 11px;
+  color: #8fe36a;
+  margin-top: 4px;
+}
+
+.tut-settings-status.pending {
+  color: #ffd27a;
+}
+

@@ -24,7 +24,7 @@ import { Tank } from './tank';
 import { BallisticsSystem, G, DRAG_K, SUBSTEP } from './ballistics';
 import { Bot, pickRandomBotTankId, setMap } from './bots';
 import { JuggernautBoss, BOSS_RAM_DISTANCE } from './boss';
-import { settings, onSettings, setSetting, applySettingsPatch, keyName, type GameSettings } from './settings';
+import { settings, onSettings, setSetting, setTutorialSettings, applySettingsPatch, keyName, type GameSettings, type TutorialDepth } from './settings';
 import {
   BENCHMARK_DURATION_SEC,
   BENCHMARK_STRESS_GRAPHICS,
@@ -108,13 +108,28 @@ import {
 import { recordPlayerDeath, recordPlayerHit, recordPlayerKill, recordPlayerShot } from './playerSkill';
 import { recordMatchHistory } from './matchHistory';
 import { applyDocumentLanguage, getLanguage, getMapText, getModeText, t } from './i18n';
-import { getAccountSnapshot, recordMatchViaServer, subscribeAccount } from '../firebase/accountStore';
+import { getAccountSnapshot, recordMatchViaServer, subscribeAccount, claimTutorialRewardSilver, TUTORIAL_REWARD_SILVER } from '../firebase/accountStore';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { VisibilityController, resolveTankLod } from './visibility';
+import { createFiringRangeWorld, FIRING_RANGE_SPAWN, FIRING_RANGE_TARGETS, type RangeTargetSpot } from './firingRange';
+import {
+  advanceTutorialTick,
+  applyTutorialEvent,
+  createTutorialSession,
+  formatTutorialStepView,
+  getCurrentTutorialStep,
+  resolveStepVehicle,
+  skipTutorialStep,
+  switchTutorialDepth,
+  type TutorialEvent,
+  type TutorialHudTarget,
+  type TutorialSession,
+  type TutorialStepDef,
+} from './tutorial';
 
 const DEG = Math.PI / 180;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -190,6 +205,12 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       name: 'Лондон',
       desc: 'Лондон времён Блица 1940 года: разрушенные кирпичные кварталы, телефонные будки, противотанковые ежи и ночные налёты Люфтваффе.',
       build: createLondonWorld,
+    },
+    {
+      id: 'firing_range',
+      name: 'Учебный полигон',
+      desc: 'Специализированный полигон для обучения вождению, стрельбе, разбору брони и спецтехнике.',
+      build: createFiringRangeWorld,
     },
   ];
 
@@ -401,7 +422,37 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     return n;
   }
 
+  interface RangeDummyEntry {
+    bot: Bot;
+    spot: RangeTargetSpot;
+    respawnAt: number;
+  }
+  const rangeDummyMap = new Map<RangeTargetSpot['id'], RangeDummyEntry>();
+  const tankRangeId = new WeakMap<Tank, RangeTargetSpot['id']>();
+
   function syncTeamRoster(modeDef: GameModeDef) {
+    if (modeDef.id === 'tutorial_range') {
+      syncBoss(false);
+      for (let i = bots.length - 1; i >= 0; i--) {
+        scene.remove(bots[i].tank.root);
+        ballistics.targets = ballistics.targets.filter((t) => t !== bots[i].tank);
+        bots.splice(i, 1);
+      }
+      rangeDummyMap.clear();
+      const spots = Object.values(FIRING_RANGE_TARGETS);
+      for (let i = 0; i < spots.length; i++) {
+        const spot = spots[i];
+        const b = new Bot(scene, world, ballistics, 'B', i, spot.specId);
+        getTankId(b.tank);
+        tankRangeId.set(b.tank, spot.id);
+        bots.push(b);
+        rangeDummyMap.set(spot.id, { bot: b, spot, respawnAt: 0 });
+      }
+      rebuildTankLists();
+      syncMarkers();
+      return;
+    }
+    rangeDummyMap.clear();
     syncBoss(!!modeDef.boss);
     let wantAllies = Math.max(0, modeDef.teamSize - 1);
     let wantEnemies = modeDef.boss ? 0 : Math.max(0, modeDef.enemyCount ?? modeDef.teamSize);
@@ -520,6 +571,19 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   let spectateIdx = 0;
   let spectateTarget: Tank | null = null;
   let simTime = 0;
+  let tutorialSession: TutorialSession | null = null;
+  let tutPrevModeId: string = DEFAULT_MODE_ID;
+  let tutPrevMapId = 'hills';
+  let tutCollapsed = false;
+  let tutHintPulseEnd = 0;
+  let tutApsShootTimer = 1.4;
+  let tutSmokeRefreshTimer = 0;
+  const tutLastPos = new THREE.Vector3();
+  let tutHasLastPos = false;
+  let tutLastHullHeading = 0;
+  let tutLastTurretYaw = 0;
+  let tutCardCacheKey = '';
+  let tutSpotEl: HTMLElement | null = null;
   let cutsceneActive = false;
   let cutsceneElapsed = 0;
   let cutsceneBomberSfxPlayed = false;
@@ -845,6 +909,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         locked = document.pointerLockElement === renderer.domElement || fallback || isSoftwareGl;
       }
     }
+    if (k === 'language' || k === 'controlMode' || k === 'keys' || k === '*') {
+      updateTutorialCardUi(true);
+    }
     if (GFX_KEYS.has(k)) applyGraphics();
   });
 
@@ -997,6 +1064,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
 
   function updateModeScoreHud() {
     const activeMode = getModeDef(currentModeId);
+    const isTut = activeMode.id === 'tutorial_range';
     const isBomb = isBombardmentMode(activeMode.id);
     const isCoopLondon = isLondonCoopOnline();
     const aliveStr = isBomb
@@ -1009,7 +1077,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     const isSurvival = isSurvivalModeActive(activeMode);
     document.body.classList.toggle('bombardment-active', isBomb || isCoopLondon);
     $('modeScore').classList.toggle('bombardment-mode', isBomb || isCoopLondon);
-    $('modeScoreTeams').classList.toggle('hidden', isSurvival);
+    $('modeScoreTeams').classList.toggle('hidden', isSurvival || isTut);
     $('modeScoreSurvival').classList.toggle('hidden', !isSurvival);
 
     const isB = tank.team === 'B';
@@ -1018,7 +1086,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     const myRounds = isB ? teamBRounds : teamARounds;
     const oppRounds = isB ? teamARounds : teamBRounds;
 
-    if (isSurvival) {
+    if (isTut) {
+      $('modeTitleHud').textContent = t('tutHudModeLabel');
+    } else if (isSurvival) {
       $('modeTitleHud').textContent = getModeText(activeMode.id).name.toUpperCase();
       const timerTxt = formatCountdown(survivalRemaining);
       const urgent = survivalRemaining <= 30;
@@ -1103,18 +1173,28 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
     jugVictoryT = 0;
     $('victoryBanner').classList.add('hidden');
-    for (const b of bots) {
-      b.respawn({
-        randomTank: !!(activeMode.randomEnemyTanks && b.team === 'B'),
-        avoidPos: activeMode.survivalSeconds && b.team === 'B' ? tank.root.position : undefined,
-      });
-      if (isFirstRound) {
-        b.tank.matchKills = 0;
-        b.tank.matchDeaths = 0;
-        b.tank.matchAssists = 0;
+    if (activeMode.id === 'tutorial_range') {
+      resetTutorialBots(getCurrentTutorialStep(tutorialSession));
+      tutLastPos.copy(tank.root.position);
+      tutHasLastPos = true;
+      tutLastHullHeading = tank.heading;
+      tutLastTurretYaw = tank.turretWorldYaw;
+      tutApsShootTimer = 1.4;
+      tutSmokeRefreshTimer = 0;
+    } else {
+      for (const b of bots) {
+        b.respawn({
+          randomTank: !!(activeMode.randomEnemyTanks && b.team === 'B'),
+          avoidPos: activeMode.survivalSeconds && b.team === 'B' ? tank.root.position : undefined,
+        });
+        if (isFirstRound) {
+          b.tank.matchKills = 0;
+          b.tank.matchDeaths = 0;
+          b.tank.matchAssists = 0;
+        }
       }
+      syncMarkers();
     }
-    syncMarkers();
     spectating = false;
     spectateTarget = null;
     spectateIdx = 0;
@@ -1415,6 +1495,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     audio.music('off');
     document.body.dataset.state = 'paused';
     ui.show('pause');
+    updateTutorialCardUi(true);
   }
 
   function resumeGame() {
@@ -1430,6 +1511,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     state = 'play';
     document.body.dataset.state = 'playing';
     ui.show(null);
+    updateTutorialCardUi(true);
     if (cutsceneActive) {
       syncCutsceneDom(stepCutscene(cutsceneElapsed));
     }
@@ -1501,9 +1583,26 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (!getModeDef(currentModeId).allowCheats) enforceCheatsOff();
     $('bossBar').classList.add('hidden');
     hudCache.bossVisible = false;
-    document.body.classList.remove('play', 'bombardment-active', 'thermal-active', 'cutscene-active', 'benchmark-active');
+    document.body.classList.remove('play', 'bombardment-active', 'thermal-active', 'cutscene-active', 'benchmark-active', 'tutorial-active');
     document.body.classList.add('menu');
     document.body.dataset.state = 'title';
+    clearTutorialSpotlight();
+    $('tutorialCard')?.classList.add('hidden');
+    if (currentModeId === 'tutorial_range' || tutorialSession) {
+      tutorialSession = null;
+      tutCardCacheKey = '';
+      battleStarted = false;
+      currentModeId = tutPrevModeId !== 'tutorial_range' ? tutPrevModeId : DEFAULT_MODE_ID;
+      const restoreMapId = tutPrevMapId && tutPrevMapId !== 'firing_range' ? tutPrevMapId : 'hills';
+      if (currentMap !== restoreMapId) {
+        loadMap(restoreMapId);
+      } else {
+        selectedMap = restoreMapId;
+      }
+      applyModeSelection(currentModeId);
+      tank.reset(world.spawnPlayer.x, world.spawnPlayer.z, 0, getSelectedTankId());
+      tank.name = getPlayerTankDisplayName();
+    }
     mouseDown = false;
     fireQueued = false;
     menuOrbit.dragging = false;
@@ -1534,6 +1633,499 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
 
   let engineReady = false;
 
+  function clearTutorialSpotlight() {
+    if (tutSpotEl) {
+      tutSpotEl.classList.remove('tut-highlight');
+      tutSpotEl = null;
+    }
+  }
+
+  function resolveHudTargetElement(target: TutorialHudTarget): HTMLElement | null {
+    if (!target) return null;
+    if (target === 'minimap') return $('minimap');
+    if (target === 'rangeBox') return $('rangeBox');
+    if (target === 'mgHud') return $('mgHud');
+    if (target === 'abilityBadge') {
+      const ab = $('abilityBadge');
+      return ab && !ab.classList.contains('hidden') ? ab : $('reloadRing');
+    }
+    if (target === 'ability2Badge') {
+      const ab2 = $('ability2Badge');
+      return ab2 && !ab2.classList.contains('hidden') ? ab2 : $('reloadRing');
+    }
+    if (target === 'apsBadge') {
+      const aps = $('apsBadge');
+      return aps && !aps.classList.contains('hidden') ? aps : $('abilityBadge');
+    }
+    if (target === 'reloadRing') return $('reloadRing');
+    if (target === 'joy') return $('touchJoyBase');
+    if (target === 'fire') return $('tBtnFire');
+    if (target === 'sniper') return $('tBtnSniper');
+    if (target === 'binoc') return $('tBtnBinoc');
+    if (target === 'zoom') {
+      const z = $('tBtnZoom');
+      return z && !z.classList.contains('hidden') ? z : $('tBtnSniper');
+    }
+    if (target === 'mg') return $('tBtnMg');
+    if (target === 'mgReload') return $('tBtnMgReload');
+    if (target === 'ability') {
+      const ab = $('tBtnAbility');
+      return ab && !ab.classList.contains('hidden') ? ab : $('tBtnFire');
+    }
+    if (target === 'kstam') {
+      const k = $('tBtnKstamLock');
+      if (k && !k.classList.contains('hidden')) return k;
+      const ab = $('tBtnAbility');
+      return ab && !ab.classList.contains('hidden') ? ab : $('tBtnFire');
+    }
+    return null;
+  }
+
+  function syncTutorialSpotlight(target: TutorialHudTarget) {
+    if (state !== 'play' || !tutorialSession || tutorialSession.finished || currentModeId !== 'tutorial_range') {
+      clearTutorialSpotlight();
+      return;
+    }
+    const nextEl = resolveHudTargetElement(target);
+    if (tutSpotEl && tutSpotEl !== nextEl) {
+      tutSpotEl.classList.remove('tut-highlight');
+      tutSpotEl = null;
+    }
+    if (nextEl && !nextEl.classList.contains('hidden')) {
+      nextEl.classList.add('tut-highlight');
+      tutSpotEl = nextEl;
+    }
+  }
+
+  function hideRangeDummy(entry: RangeDummyEntry) {
+    entry.bot.tank.alive = false;
+    entry.bot.tank.hp = 0;
+    entry.bot.tank.root.visible = false;
+    entry.bot.syncMarker(tank.team, false);
+    entry.respawnAt = 0;
+  }
+
+  function resetRangeDummy(entry: RangeDummyEntry) {
+    entry.bot.tank.reset(entry.spot.x, entry.spot.z, entry.spot.heading, entry.spot.specId);
+    entry.bot.tank.name = `${entry.bot.tank.spec.name}`;
+    entry.bot.tank.root.visible = true;
+    entry.bot.syncMarker(tank.team, flags.enemyHighlight);
+    entry.respawnAt = 0;
+  }
+
+  function isRangeDummyActiveForStep(spotId: RangeTargetSpot['id'], step: TutorialStepDef | null): boolean {
+    if (spotId === 'aps_shooter') return Boolean(step?.apsDemoShooter);
+    if (spotId === 'close_light') return !step?.apsDemoShooter;
+    if (spotId === 'duel_bot') return step?.duelMode === 'passive' || step?.duelMode === 'active';
+    if (spotId === 'medium_static') return !(step?.duelMode === 'passive' || step?.duelMode === 'active');
+    return true;
+  }
+
+  function resetTutorialBots(step: TutorialStepDef | null) {
+    for (const entry of rangeDummyMap.values()) {
+      if (isRangeDummyActiveForStep(entry.spot.id, step)) {
+        resetRangeDummy(entry);
+      } else {
+        hideRangeDummy(entry);
+      }
+    }
+  }
+
+  function syncTutorialTargetsForStep(step: TutorialStepDef | null) {
+    for (const entry of rangeDummyMap.values()) {
+      const shouldBeActive = isRangeDummyActiveForStep(entry.spot.id, step);
+      if (!shouldBeActive) {
+        hideRangeDummy(entry);
+      } else if (!entry.bot.tank.root.visible || !entry.bot.tank.alive) {
+        resetRangeDummy(entry);
+      }
+    }
+  }
+
+  function syncTutorialVehicle() {
+    if (!tutorialSession) return;
+    const step = getCurrentTutorialStep(tutorialSession);
+    if (!step) return;
+    const wantTankId = resolveStepVehicle(step, tutorialSession.originTankId, tutorialSession.flags);
+    if (tank.spec.id === wantTankId) return;
+    const px = tank.alive ? tank.root.position.x : FIRING_RANGE_SPAWN.x;
+    const pz = tank.alive ? tank.root.position.z : FIRING_RANGE_SPAWN.z;
+    const ph = tank.alive ? tank.heading : FIRING_RANGE_SPAWN.heading;
+    pendingArtilleryBursts.length = 0;
+    pendingKatyushaSalvo = null;
+    wasKatyushaReloading = false;
+    katyushaLockedTarget = null;
+    kstamHolding = false;
+    kstamLockProg = 0;
+    kstamLockTarget = null;
+    kstamLockedAnnounced = false;
+    clearThermalVisuals();
+    tank.reset(px, pz, ph, wantTankId);
+    tank.name = getPlayerTankDisplayName();
+    $('mv').textContent = String(tank.stats.muzzleVelocity);
+    if (mode === 'sniper' && !tank.spec.artillerySight) {
+      setMode('third');
+    } else if (tank.spec.artillerySight && mode !== 'third') {
+      setMode('third');
+    }
+    aim.yaw = cam.yaw;
+    aim.elev = 0;
+    tutLastHullHeading = tank.heading;
+    tutLastTurretYaw = tank.turretWorldYaw;
+    tutLastPos.copy(tank.root.position);
+  }
+
+  function updateTutorialCardUi(force = false) {
+    const card = $('tutorialCard');
+    if (!card) return;
+    if (!tutorialSession || currentModeId !== 'tutorial_range' || state !== 'play') {
+      card.classList.add('hidden');
+      clearTutorialSpotlight();
+      return;
+    }
+    const view = formatTutorialStepView(tutorialSession, settings.controlMode, getLanguage(), settings);
+    if (!view) {
+      card.classList.add('hidden');
+      clearTutorialSpotlight();
+      return;
+    }
+    card.classList.remove('hidden');
+    card.classList.toggle('collapsed', tutCollapsed);
+    card.classList.toggle('done', view.justCompleted);
+
+    const cacheKey = `${tutorialSession.depth}|${view.step.id}|${view.progress}|${view.goalTarget}|${view.activeTankId}|${getLanguage()}|${settings.controlMode}|${tutCollapsed ? '1' : '0'}`;
+    if (force || cacheKey !== tutCardCacheKey) {
+      tutCardCacheKey = cacheKey;
+      $('tutStepBadge').textContent = t('tutStepBadge', { cur: view.stepNumber, total: view.totalSteps });
+      $('tutVehicleBadge').textContent = t('tutVehicleLabel', { tank: view.activeTankName });
+      $('tutTitle').textContent = view.title;
+      $('tutDesc').textContent = view.desc;
+      $('tutHintBox').textContent = view.hint;
+      const pct = Math.round((Math.min(view.progress, view.goalTarget) / Math.max(1, view.goalTarget)) * 100);
+      $('tutProgressFill').style.width = `${pct}%`;
+      $('tutProgressTxt').textContent = `${Math.min(view.progress, view.goalTarget)} / ${view.goalTarget}`;
+      $('bTutDepthBrief').classList.toggle('active', tutorialSession.depth === 'brief');
+      $('bTutDepthStd').classList.toggle('active', tutorialSession.depth === 'standard');
+      $('bTutDepthFull').classList.toggle('active', tutorialSession.depth === 'detailed');
+      $('bTutCollapse').textContent = tutCollapsed ? t('tutBtnExpand') : t('tutBtnCollapse');
+      $('bTutDepthBrief').textContent = t('tutDepthShortBtn');
+      $('bTutDepthStd').textContent = t('tutDepthStdBtn');
+      $('bTutDepthFull').textContent = t('tutDepthFullBtn');
+      $('bTutHint').textContent = t('tutBtnHint');
+      $('bTutSkipStep').textContent = t('tutBtnSkipStep');
+      $('bTutExit').textContent = t('tutBtnExit');
+    }
+    syncTutorialSpotlight(view.hudTarget);
+  }
+
+  function onTutorialStepEntered() {
+    if (!tutorialSession) return;
+    const step = getCurrentTutorialStep(tutorialSession);
+    syncTutorialVehicle();
+    syncTutorialTargetsForStep(step);
+    tutApsShootTimer = 1.2;
+    tutSmokeRefreshTimer = 0;
+    if (
+      settings.controlMode === 'touch' &&
+      step &&
+      (step.id === 'brief_ballistic_comp' || step.id === 'std_ballistic_range' || step.id === 'det_recon_zoom')
+    ) {
+      ballComp = true;
+      applyTutorialEvent(tutorialSession, { type: 'comp_toggle', enabled: true });
+    }
+    updateTutorialCardUi(true);
+  }
+
+  function emitTutorialEvent(ev: TutorialEvent) {
+    if (!tutorialSession || currentModeId !== 'tutorial_range' || state !== 'play') return;
+    const hadGalix = tutorialSession.flags.usedGalix;
+    const changed = applyTutorialEvent(tutorialSession, ev);
+    if (!hadGalix && tutorialSession.flags.usedGalix) {
+      syncTutorialVehicle();
+    }
+    if (changed) {
+      updateTutorialCardUi(true);
+      if (tutorialSession.progress >= tutorialSession.goalTarget) {
+        showMsg(t('tutStepDoneToast'), '#8fe36a');
+        audio.ui('tick');
+      }
+    }
+  }
+
+  function startTutorial(depth: TutorialDepth) {
+    if (currentModeId !== 'tutorial_range') {
+      tutPrevModeId = currentModeId;
+      tutPrevMapId = selectedMap !== 'firing_range' ? selectedMap : 'hills';
+    }
+    netActive = false;
+    document.body.dataset.net = '0';
+    tank.team = 'A';
+    tutorialSession = createTutorialSession(depth, getSelectedTankId());
+    tutCollapsed = false;
+    tutCardCacheKey = '';
+    setTutorialSettings({ depth, skipped: false });
+    if (currentMap !== 'firing_range') {
+      loadMap('firing_range');
+    }
+    applyModeSelection('tutorial_range');
+    document.body.classList.add('tutorial-active');
+    startPlay(true);
+    onTutorialStepEntered();
+  }
+
+  function exitTutorialToMenu() {
+    toMenu();
+  }
+
+  function completeTutorialCourse() {
+    if (!tutorialSession) return;
+    const finishedDepth = tutorialSession.depth;
+    tutorialSession = null;
+    tutCardCacheKey = '';
+    clearTutorialSpotlight();
+    $('tutorialCard')?.classList.add('hidden');
+    document.body.classList.remove('tutorial-active');
+
+    toMenu();
+    ui.refreshSilver();
+
+    void claimTutorialRewardSilver(finishedDepth, TUTORIAL_REWARD_SILVER)
+      .then((res) => {
+        ui.refreshSilver();
+        if (res.granted && res.silverAwarded > 0) {
+          audio.ui('silver');
+        } else {
+          audio.ui('victory');
+        }
+        ui.showTutorialComplete({
+          depth: finishedDepth,
+          rewardGranted: res.granted,
+          rewardSilver: res.silverAwarded,
+        });
+      })
+      .catch(() => {
+        ui.showTutorialComplete({
+          depth: finishedDepth,
+          rewardGranted: false,
+          rewardSilver: 0,
+        });
+      });
+  }
+
+  function stepTutorialRange(dt: number) {
+    const activeStep = getCurrentTutorialStep(tutorialSession);
+    for (const entry of rangeDummyMap.values()) {
+      const b = entry.bot;
+      if (!isRangeDummyActiveForStep(entry.spot.id, activeStep)) {
+        if (b.tank.root.visible) hideRangeDummy(entry);
+        continue;
+      }
+      if (!b.tank.alive) {
+        const keepDeadExam =
+          entry.spot.id === 'duel_bot' &&
+          (activeStep?.id === 'std_ability_duel' || activeStep?.id === 'det_final_exam') &&
+          Boolean(tutorialSession?.flags.botKilled);
+        if (!keepDeadExam && entry.respawnAt > 0 && simTime >= entry.respawnAt) {
+          resetRangeDummy(entry);
+        } else {
+          b.syncMarker(tank.team, flags.enemyHighlight);
+          continue;
+        }
+      }
+
+      if (entry.spot.id === 'moving_far') {
+        const phase = simTime * 0.45;
+        const x = Math.sin(phase) * 95;
+        const vx = Math.cos(phase) * 95 * 0.45;
+        b.tank.heading = vx >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        b.tank.update(dt, { throttle: 0, steer: 0, brake: true }, ballistics.fx);
+        b.tank.root.position.x = x;
+        b.tank.root.position.z = entry.spot.z;
+        b.tank.root.position.y = world.heightAt(x, entry.spot.z);
+        b.tank.speed = Math.abs(vx);
+        b.tank.syncAfterCollision();
+        b.tank.root.updateMatrixWorld(true);
+        b.syncMarker(tank.team, flags.enemyHighlight);
+      } else if (entry.spot.id === 'aps_shooter') {
+        b.tank.update(dt, { throttle: 0, steer: 0, brake: true }, ballistics.fx);
+        const dx = tank.root.position.x - b.tank.root.position.x;
+        const dz = tank.root.position.z - b.tank.root.position.z;
+        const dist = Math.hypot(dx, dz);
+        const aimYaw = Math.atan2(dx, dz);
+        b.tank.updateTurret(dt, aimYaw, 0.01);
+        b.tank.root.updateMatrixWorld(true);
+        b.syncMarker(tank.team, flags.enemyHighlight);
+        if (tank.alive && dist >= 25 && !tutorialSession?.flags.apsIntercepted) {
+          tutApsShootTimer -= dt;
+          if (tutApsShootTimer <= 0) {
+            tutApsShootTimer = 2.4;
+            const muzzle = new THREE.Vector3();
+            b.tank.muzzleWorld(muzzle);
+            const targetPt = new THREE.Vector3(tank.root.position.x, tank.root.position.y + 1.25, tank.root.position.z);
+            const dir = targetPt.sub(muzzle).normalize();
+            b.tank.recoil = 0.65;
+            audio.play('fire', muzzle, 0.75, false);
+            ballistics.fire({
+              pos: muzzle,
+              dir,
+              speed: 95,
+              caliber: 0.115,
+              penetrationMm: 180,
+              maxRange: 500,
+              gunDamage: 10,
+              customGravity: 0.01,
+              suppressMissVoice: true,
+              owner: b.tank,
+            });
+            showMsg(t('tutApsIncomingMsg', { ability: keyName(settings.keys.ability, getLanguage()).toUpperCase() }), '#78f0ff');
+          }
+        }
+      } else if (entry.spot.id === 'duel_bot' && activeStep?.duelMode === 'active') {
+        b.update(dt, teamATanks, ballistics.fx, {
+          respawns: false,
+          botRespawns: false,
+          allowBotAccuracy: false,
+          allies: teamBTanks,
+          smokeClouds,
+          simTime,
+          playerTeam: tank.team,
+          showEnemyMarkers: flags.enemyHighlight,
+        });
+      } else if (entry.spot.id === 'duel_bot' && activeStep?.duelMode === 'passive') {
+        b.tank.update(dt, { throttle: 0, steer: 0, brake: true }, ballistics.fx);
+        b.tank.updateTurret(dt, entry.spot.heading + Math.sin(simTime * 0.65) * 0.4, 0);
+        b.tank.root.updateMatrixWorld(true);
+        b.syncMarker(tank.team, flags.enemyHighlight);
+      } else {
+        b.tank.update(dt, { throttle: 0, steer: 0, brake: true }, ballistics.fx);
+        b.tank.root.updateMatrixWorld(true);
+        b.syncMarker(tank.team, flags.enemyHighlight);
+      }
+    }
+
+    if (activeStep?.smokeScreenTarget && tutorialSession?.flags.usedGalix) {
+      tutSmokeRefreshTimer -= dt;
+      if (tutSmokeRefreshTimer <= 0) {
+        tutSmokeRefreshTimer = 5.5;
+        const sx = FIRING_RANGE_TARGETS.medium_static.x;
+        const sz = FIRING_RANGE_TARGETS.medium_static.z;
+        const sy = world.heightAt(sx, sz) + 1.0;
+        smokeClouds.push(...createSmokeRing(sx, sy, sz, simTime, 7, 15, 11));
+      }
+    }
+
+    if (activeStep?.apsDemoShooter && tank.alive) {
+      tank.hp = Math.max(tank.hp, Math.ceil(tank.maxHp * 0.55));
+    }
+  }
+
+  function stepTutorialLogic(dt: number, isPausedOnline: boolean) {
+    if (!tutorialSession || currentModeId !== 'tutorial_range' || state !== 'play') return;
+
+    if (!isPausedOnline && tank.alive) {
+      if (!tutHasLastPos) {
+        tutLastPos.copy(tank.root.position);
+        tutLastHullHeading = tank.heading;
+        tutLastTurretYaw = tank.turretWorldYaw;
+        tutHasLastPos = true;
+      } else {
+        const dist = Math.hypot(tank.root.position.x - tutLastPos.x, tank.root.position.z - tutLastPos.z);
+        const hullTurn = Math.abs(wrapPi(tank.heading - tutLastHullHeading));
+        const turretTurn = Math.abs(wrapPi(tank.turretWorldYaw - tutLastTurretYaw));
+        tutLastPos.copy(tank.root.position);
+        tutLastHullHeading = tank.heading;
+        tutLastTurretYaw = tank.turretWorldYaw;
+        const pitchRad = Math.abs(tank.root.rotation.x || 0);
+        const altDelta = tank.root.position.y - world.heightAt(FIRING_RANGE_SPAWN.x, FIRING_RANGE_SPAWN.z);
+        const bearingDiffDeg = (wrapPi(tank.heading - tank.turretWorldYaw) * 180) / Math.PI;
+        if (dist > 0.001 || hullTurn > 0.001 || turretTurn > 0.001 || pitchRad > 0.02 || altDelta > 0.5) {
+          emitTutorialEvent({
+            type: 'move',
+            distance: dist,
+            hullTurnRad: hullTurn,
+            turretTurnRad: turretTurn,
+            pitchRad,
+            altitudeDelta: altDelta,
+            bearingDiffDeg,
+          });
+        }
+      }
+    }
+
+    const adv = advanceTutorialTick(tutorialSession, dt);
+    if (adv.completedCourse) {
+      completeTutorialCourse();
+      return;
+    }
+    if (adv.advanced) {
+      onTutorialStepEntered();
+      return;
+    }
+
+    updateTutorialCardUi(false);
+  }
+
+  const onTutDepthBrief = () => {
+    if (!tutorialSession) return;
+    audio.ui('click');
+    tutorialSession = switchTutorialDepth(tutorialSession, 'brief');
+    setTutorialSettings({ depth: 'brief' });
+    onTutorialStepEntered();
+    showMsg(t('tutDepthSwitchedMsg', { depth: t('tutDepthBrief') }), '#ffd27a');
+  };
+  const onTutDepthStd = () => {
+    if (!tutorialSession) return;
+    audio.ui('click');
+    tutorialSession = switchTutorialDepth(tutorialSession, 'standard');
+    setTutorialSettings({ depth: 'standard' });
+    onTutorialStepEntered();
+    showMsg(t('tutDepthSwitchedMsg', { depth: t('tutDepthStandard') }), '#ffd27a');
+  };
+  const onTutDepthFull = () => {
+    if (!tutorialSession) return;
+    audio.ui('click');
+    tutorialSession = switchTutorialDepth(tutorialSession, 'detailed');
+    setTutorialSettings({ depth: 'detailed' });
+    onTutorialStepEntered();
+    showMsg(t('tutDepthSwitchedMsg', { depth: t('tutDepthDetailed') }), '#ffd27a');
+  };
+  const onTutCollapse = () => {
+    audio.ui('click');
+    tutCollapsed = !tutCollapsed;
+    updateTutorialCardUi(true);
+  };
+  const onTutExit = () => {
+    audio.ui('click');
+    exitTutorialToMenu();
+  };
+  const onTutHint = () => {
+    if (!tutorialSession) return;
+    audio.ui('click');
+    tutHintPulseEnd = simTime + 4.5;
+    const view = formatTutorialStepView(tutorialSession, settings.controlMode, getLanguage(), settings);
+    if (view) {
+      syncTutorialSpotlight(view.hudTarget);
+      showMsg(view.hint, '#ffd27a');
+    }
+  };
+  const onTutSkipStep = () => {
+    if (!tutorialSession) return;
+    audio.ui('click');
+    const finishedNow = skipTutorialStep(tutorialSession);
+    if (finishedNow) {
+      completeTutorialCourse();
+    } else {
+      onTutorialStepEntered();
+    }
+  };
+  $('bTutDepthBrief')?.addEventListener('click', onTutDepthBrief);
+  $('bTutDepthStd')?.addEventListener('click', onTutDepthStd);
+  $('bTutDepthFull')?.addEventListener('click', onTutDepthFull);
+  $('bTutCollapse')?.addEventListener('click', onTutCollapse);
+  $('bTutExit')?.addEventListener('click', onTutExit);
+  $('bTutHint')?.addEventListener('click', onTutHint);
+  $('bTutSkipStep')?.addEventListener('click', onTutSkipStep);
+
   function applyModeSelection(id: string) {
     const def = getModeDef(id);
     currentModeId = def.id;
@@ -1551,8 +2143,12 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     survivalRemaining = def.survivalSeconds ?? 0;
     survivalElapsed = 0;
     syncTeamRoster(def);
-    for (const b of bots) {
-      b.respawn({ randomTank: !!(def.randomEnemyTanks && b.team === 'B') });
+    if (def.id === 'tutorial_range') {
+      resetTutorialBots(getCurrentTutorialStep(tutorialSession));
+    } else {
+      for (const b of bots) {
+        b.respawn({ randomTank: !!(def.randomEnemyTanks && b.team === 'B') });
+      }
     }
     updateHelp();
   }
@@ -1641,6 +2237,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       }
     },
     startBenchmark: () => startBenchmark(),
+    startTutorial: (depth) => startTutorial(depth),
   });
 
   applyDocumentLanguage();
@@ -1849,6 +2446,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     ) {
       netHooks.onLocalAbility?.(res.type);
     }
+    emitTutorialEvent({ type: 'ability_use', abilityType: res.type ?? '' });
   }
 
   function triggerPlayerSecondaryAbility() {
@@ -2269,12 +2867,17 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
     if (e.code === K.sniper || (K.sniper === 'ShiftLeft' && e.code === 'ShiftRight')) setMode(mode === 'sniper' ? 'third' : 'sniper');
     else if (e.code === K.binoc) setMode(mode === 'binoc' ? 'third' : 'binoc');
-    else if (e.code === K.comp) ballComp = !ballComp;
+    else if (e.code === K.comp) {
+      ballComp = !ballComp;
+      emitTutorialEvent({ type: 'comp_toggle', enabled: ballComp });
+    }
     else if (e.code === K.post) setSetting('post', !settings.post);
     else if (e.code === K.ability && mode !== 'binoc') triggerPlayerAbility();
     else if (e.code === 'KeyF' && mode !== 'binoc' && tank.spec.secondaryAbility?.key === 'F') triggerPlayerSecondaryAbility();
     else if (e.code === 'KeyG' && mode !== 'binoc' && tank.spec.secondaryAbility && tank.spec.secondaryAbility.key !== 'F') triggerPlayerSecondaryAbility();
-    else if (e.code === 'KeyR' && mode !== 'binoc' && !tank.spec.noMg) tank.reloadMg();
+    else if (e.code === 'KeyR' && mode !== 'binoc' && !tank.spec.noMg) {
+      if (tank.reloadMg()) emitTutorialEvent({ type: 'mg_reload' });
+    }
     if (e.code === K.mg && mode !== 'binoc' && !tank.spec.noMg && isMgExhausted(tank.mgState)) {
       showMsg(t('msgMgOutToast'), '#ff6a4a');
     }
@@ -2304,6 +2907,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     cam.pitch -= e.movementY * s * (settings.invertY ? -1 : 1);
   };
   const onMouseDown = (e: MouseEvent) => {
+    if (e.target instanceof Element && e.target.closest('#tutorialCard')) return;
     if (settings.controlMode === 'touch' || state !== 'play' || consoleOpen) return;
     if (!locked) {
       tryLock();
@@ -2395,6 +2999,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     else {
       const n = (mode === 'sniper' ? SNIPER_FOV : BINOC_FOV).length;
       zoomIdx = clamp(zoomIdx + (dir < 0 ? 1 : -1), 0, n - 1);
+      emitTutorialEvent({ type: 'zoom', zoomIdx });
     }
   };
 
@@ -2453,10 +3058,11 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       }
       const n = (mode === 'sniper' ? SNIPER_FOV : BINOC_FOV).length;
       zoomIdx = (zoomIdx + 1) % n;
+      emitTutorialEvent({ type: 'zoom', zoomIdx });
     },
     onReloadMg: () => {
       if (spectating || scoreboardOpen || mode === 'binoc') return;
-      tank.reloadMg();
+      if (tank.reloadMg()) emitTutorialEvent({ type: 'mg_reload' });
     },
     onActivateAbility: () => {
       if (spectating || scoreboardOpen || mode === 'binoc') return;
@@ -2516,6 +3122,17 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       initArtilleryTarget();
     } else {
       artyAimGroup.visible = false;
+    }
+    emitTutorialEvent({ type: 'mode', mode: m });
+    if (settings.controlMode === 'touch' && tutorialSession && (m === 'sniper' || m === 'binoc')) {
+      const curStep = getCurrentTutorialStep(tutorialSession);
+      if (
+        curStep &&
+        (curStep.id === 'brief_ballistic_comp' || curStep.id === 'std_ballistic_range' || curStep.id === 'det_recon_zoom')
+      ) {
+        ballComp = true;
+        emitTutorialEvent({ type: 'comp_toggle', enabled: true });
+      }
     }
   }
   function snapTurretToView() {
@@ -4184,17 +4801,29 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
         else teamBKills++;
       }
 
+      const isTut = currentModeId === 'tutorial_range';
       if (target === tank) {
-        recordPlayerDeath();
+        if (!isTut) recordPlayerDeath();
         if (netActive) netHooks.onLocalDeath?.();
       }
 
+      if (isTut && target !== tank) {
+        const rangeId = tankRangeId.get(target);
+        if (rangeId) {
+          const entry = rangeDummyMap.get(rangeId);
+          if (entry) entry.respawnAt = simTime + 2.0;
+        }
+      }
+
       if (owner === tank && target.team !== tank.team) {
-        recordPlayerKill();
+        if (!isTut) recordPlayerKill();
         kills = tank.matchKills;
         el.kills.textContent = String(kills);
         hudCache.kills = String(kills);
-        if (activeMode.silverRewards) {
+        if (isTut) {
+          emitTutorialEvent({ type: 'bot_killed', targetId: tankRangeId.get(target) });
+        }
+        if (activeMode.silverRewards && !isTut) {
           const reward = computeKillReward(kills);
           addSilver(reward.totalSilver);
           matchSilverEarned += reward.totalSilver;
@@ -4485,12 +5114,23 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
 
     if (e.owner === tank) {
+      const isTut = currentModeId === 'tutorial_range';
       if (!e.isMg && e.target.team !== tank.team) {
         const isPen = e.result === 'pen' || e.result === 'crit' || e.result === 'fuel';
-        recordPlayerHit(isPen, e.damage);
+        if (!isTut) recordPlayerHit(isPen, e.damage);
         matchHits++;
         if (isPen) matchPens++;
         matchDamageDealt += Math.round(Math.max(0, e.damage));
+      }
+      if (isTut && e.target !== tank) {
+        emitTutorialEvent({
+          type: 'hit',
+          targetId: tankRangeId.get(e.target),
+          result: e.result,
+          isMg: !!e.isMg,
+          distance: e.owner.root.position.distanceTo(e.target.root.position),
+          hpDamage: e.damage,
+        });
       }
       if (e.result === 'fuel') {
         showMsg(t('msgFuelDestroyed'), '#ff4c2a');
@@ -4548,6 +5188,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (e.target === tank) {
       showMsg(t('msgTrophyIntercept'), '#78f0ff');
       shake = Math.max(shake, 0.14);
+      emitTutorialEvent({ type: 'aps_intercept' });
     } else if (e.owner === tank) {
       showMsg(t('msgTrophyEnemyBlocked'), '#ffd27a');
     }
@@ -4571,6 +5212,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       if (e.target === tank) {
         showMsg(t('msgAfghanitIntercept'), '#42f0ff');
         shake = Math.max(shake, 0.14);
+        emitTutorialEvent({ type: 'aps_intercept' });
       } else if (e.owner === tank) {
         showMsg(t('msgAfghanitEnemyBlocked'), '#ffd27a');
       }
@@ -4578,6 +5220,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       if (e.target === tank) {
         showMsg(t('msgTrophyReflectBlocked'), '#ffcb45');
         shake = Math.max(shake, 0.14);
+        emitTutorialEvent({ type: 'aps_intercept' });
       } else if (e.owner === tank) {
         showMsg(t('msgTrophyReflectedBack'), '#ff6a4a');
       }
@@ -5305,29 +5948,33 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       netHooks.onLocalState?.(localState);
     }
 
-    for (let i = 0; i < bots.length; i++) {
-      const b = bots[i];
-      // Clients never simulate bots locally: their poses arrive in snapshots.
-      if (netActive && !netIsHost) continue;
-      if (flags.ai) {
-        b.update(dt, b.team === 'A' ? teamBTanks : teamATanks, ballistics.fx, {
-          respawns: activeMode.respawns,
-          botRespawns: activeMode.respawns || !!activeMode.botRespawnSeconds,
-          respawnDelay: activeMode.botRespawnSeconds ?? 14,
-          randomTankRespawn: !!activeMode.randomEnemyTanks && b.team === 'B',
-          avoidPos: activeMode.survivalSeconds && b.team === 'B' ? tank.root.position : undefined,
-          allowBotAccuracy: activeMode.allowBotAccuracy,
-          allies: b.team === 'A' ? teamATanks : teamBTanks,
-          rushBoss: !!activeMode.boss,
-          huntPlayer: !!activeMode.huntPlayer && b.team === 'B',
-          smokeClouds,
-          simTime,
-          playerTeam: tank.team,
-          showEnemyMarkers: flags.enemyHighlight,
-        });
-      } else {
-        b.syncMarker(tank.team, flags.enemyHighlight);
-        b.tank.update(dt, { throttle: 0, steer: 0, brake: true }, ballistics.fx);
+    if (currentModeId === 'tutorial_range') {
+      stepTutorialRange(dt);
+    } else {
+      for (let i = 0; i < bots.length; i++) {
+        const b = bots[i];
+        // Clients never simulate bots locally: their poses arrive in snapshots.
+        if (netActive && !netIsHost) continue;
+        if (flags.ai) {
+          b.update(dt, b.team === 'A' ? teamBTanks : teamATanks, ballistics.fx, {
+            respawns: activeMode.respawns,
+            botRespawns: activeMode.respawns || !!activeMode.botRespawnSeconds,
+            respawnDelay: activeMode.botRespawnSeconds ?? 14,
+            randomTankRespawn: !!activeMode.randomEnemyTanks && b.team === 'B',
+            avoidPos: activeMode.survivalSeconds && b.team === 'B' ? tank.root.position : undefined,
+            allowBotAccuracy: activeMode.allowBotAccuracy,
+            allies: b.team === 'A' ? teamATanks : teamBTanks,
+            rushBoss: !!activeMode.boss,
+            huntPlayer: !!activeMode.huntPlayer && b.team === 'B',
+            smokeClouds,
+            simTime,
+            playerTeam: tank.team,
+            showEnemyMarkers: flags.enemyHighlight,
+          });
+        } else {
+          b.syncMarker(tank.team, flags.enemyHighlight);
+          b.tank.update(dt, { throttle: 0, steer: 0, brake: true }, ballistics.fx);
+        }
       }
     }
 
@@ -5623,6 +6270,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       mouseDown = false;
       fireQueued = false;
       if (canRespawnInMode(activeMode)) {
+        const respawnDelay = currentModeId === 'tutorial_range' ? 2 : 6;
         playerDeadT += dt;
         if (isPausedOnline) {
           deadEl.style.display = 'none';
@@ -5631,12 +6279,12 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
           if (netActive) {
             deadEl.textContent = netRespawnRequested
               ? t('hudNetWaitRespawn')
-              : t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
+              : t('hudDeadRespawn', { t: Math.max(0, Math.ceil(respawnDelay - playerDeadT)) });
           } else {
-            deadEl.textContent = t('hudDeadRespawn', { t: Math.max(0, Math.ceil(6 - playerDeadT)) });
+            deadEl.textContent = t('hudDeadRespawn', { t: Math.max(0, Math.ceil(respawnDelay - playerDeadT)) });
           }
         }
-        if (!isPausedOnline && playerDeadT > 6) {
+        if (!isPausedOnline && playerDeadT > respawnDelay) {
           if (netActive && !netIsHost) {
             // Host is authoritative over health: ask it to revive us and wait.
             if (!netRespawnRequested) {
@@ -5645,9 +6293,19 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
             }
           } else {
             const rSlot = ((netActive ? netLocalSlot : 0) + tank.matchDeaths) % 6;
-            const respawnAt = tank.team === 'A' ? world.spawnA(rSlot) : world.spawnB(rSlot);
+            const respawnAt =
+              currentModeId === 'tutorial_range'
+                ? FIRING_RANGE_SPAWN
+                : tank.team === 'A'
+                  ? world.spawnA(rSlot)
+                  : world.spawnB(rSlot);
             const rh = respawnAt.heading || 0;
-            tank.reset(respawnAt.x, respawnAt.z, rh, netTankIdOverride || getSelectedTankId());
+            const curStep = getCurrentTutorialStep(tutorialSession);
+            const spawnTankId =
+              currentModeId === 'tutorial_range' && tutorialSession && curStep
+                ? resolveStepVehicle(curStep, tutorialSession.originTankId, tutorialSession.flags)
+                : netTankIdOverride || getSelectedTankId();
+            tank.reset(respawnAt.x, respawnAt.z, rh, spawnTankId);
             aim.yaw = rh;
             aim.elev = 0;
             mgAim.yaw = rh;
@@ -5734,8 +6392,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
             const kShot = tank.fire();
             if (kShot) {
               tank.reloadTimer = 0; // 25s reload starts after the 10th rocket launches
-              recordPlayerShot();
+              if (currentModeId !== 'tutorial_range') recordPlayerShot();
               matchShots++;
+              emitTutorialEvent({ type: 'shot_fired', tankId: tank.spec.id, isSalvo: true });
               const salvoCount = tank.spec.salvoCount ?? 10;
               const salvoInterval = tank.spec.salvoInterval ?? 0.11;
               const homing = Boolean(lockedTarget);
@@ -5775,8 +6434,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       } else {
         const shot = tank.fire();
         if (shot) {
-          recordPlayerShot();
+          if (currentModeId !== 'tutorial_range') recordPlayerShot();
           matchShots++;
+          emitTutorialEvent({ type: 'shot_fired', tankId: tank.spec.id, isSalvo: false });
           const isArtyBurst = shot.type === 'COALITION_BARRAGE' || shot.type === 'ARCHER_MRSI';
           const useSolvedArc = isArtilleryMode() || isArtyBurst || shot.type === 'PALADIN_EXCALIBUR';
           if (useSolvedArc) {
@@ -5857,6 +6517,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (!isPausedOnline && !spectating && !matchEnded && firingMg && mode !== 'binoc' && !consoleOpen && !scoreboardOpen) {
       const mgShot = tank.fireMg();
       if (mgShot) {
+        emitTutorialEvent({ type: 'mg_fire', count: 1 });
         ballistics.fire({ ...mgShot, owner: tank, visualOnly: netActive && !netIsHost });
         if (netActive) netHooks.onLocalShot?.(readShotNetData(mgShot), true);
         if (
@@ -6015,6 +6676,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       !isPausedOnline && tank.alive && !spectating,
       tank.spec.engineAudio ?? 'diesel',
     );
+    stepTutorialLogic(dt, isPausedOnline);
     updateHud(dt);
     minimap.update(allTanksList, tank, cam.yaw, spectateTarget, dt);
     hitcam.draw(dt);
@@ -6027,8 +6689,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   /* ---------------------------------------------------------------- */
 
   function netStartMatch(cfg: NetStartConfig) {
+    tutorialSession = null;
+    tutCardCacheKey = '';
+    clearTutorialSpotlight();
+    $('tutorialCard')?.classList.add('hidden');
+    document.body.classList.remove('tutorial-active');
     const me = cfg.players.find((p) => p.uid === cfg.localUid);
-    if (!netActive) netPrevOfflineMode = currentModeId;
+    if (!netActive) netPrevOfflineMode = currentModeId === 'tutorial_range' ? tutPrevModeId : currentModeId;
     netActive = true;
     netIsHost = cfg.isHost;
     netLocalUid = cfg.localUid;
@@ -6843,9 +7510,17 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     $('bSpecPrev').removeEventListener('click', onSpecPrev);
     $('bSpecNext').removeEventListener('click', onSpecNext);
     $('bBenchStop').removeEventListener('click', onBenchStopClick);
+    $('bTutDepthBrief')?.removeEventListener('click', onTutDepthBrief);
+    $('bTutDepthStd')?.removeEventListener('click', onTutDepthStd);
+    $('bTutDepthFull')?.removeEventListener('click', onTutDepthFull);
+    $('bTutCollapse')?.removeEventListener('click', onTutCollapse);
+    $('bTutExit')?.removeEventListener('click', onTutExit);
+    $('bTutHint')?.removeEventListener('click', onTutHint);
+    $('bTutSkipStep')?.removeEventListener('click', onTutSkipStep);
+    clearTutorialSpotlight();
     renderer.domElement.removeEventListener('webglcontextlost', onWebglContextLost);
     renderer.domElement.removeEventListener('webglcontextrestored', onWebglContextRestored);
-    document.body.classList.remove('benchmark-active');
+    document.body.classList.remove('benchmark-active', 'tutorial-active');
     touchCtl?.dispose();
     clearThermalVisuals();
     audio.engineSilence();

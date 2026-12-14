@@ -5,12 +5,14 @@ import {
   resetSettings,
   setKeyBind,
   setSetting,
+  setTutorialSettings,
   settings,
   storage,
   type ControlMode,
   type GameSettings,
   type KeyAction,
   type SupportedLanguage,
+  type TutorialDepth,
 } from './settings';
 import { audio } from './audio';
 import {
@@ -257,6 +259,7 @@ export interface UIHandlers {
   onPreviewTank?: (tankId: string) => void;
   onHangarToggle: (open: boolean) => void;
   startBenchmark: () => void;
+  startTutorial: (depth: TutorialDepth) => void;
 }
 
 export function createUI(h: UIHandlers) {
@@ -275,6 +278,8 @@ export function createUI(h: UIHandlers) {
     hangar: $('hangarScreen'),
     matchEnd: $('matchEndPanel'),
     benchmarkResult: $('benchmarkResultPanel'),
+    tutorialOffer: $('tutorialOfferPanel'),
+    tutorialComplete: $('tutorialCompletePanel'),
   };
 
   document.body.dataset.control = settings.controlMode;
@@ -285,6 +290,8 @@ export function createUI(h: UIHandlers) {
     currentScreen: 'main' as string | null,
     show(which: string | null) {},
     openSettings(from: string, tTab?: string) {},
+    openTutorialOffer(from: string, onboarding?: boolean) {},
+    showTutorialComplete(opts: { depth: TutorialDepth; rewardGranted: boolean; rewardSilver: number }) {},
     showMatchEnd(summary: MatchEndSummary) {},
     showBenchmarkResults(
       summary: BenchmarkSummary,
@@ -303,6 +310,39 @@ export function createUI(h: UIHandlers) {
   let tab = 'sound';
   let inspectedTankId: string | null = null;
   let hangarCategory: VehicleCategory = 'tank';
+  let offerDepth: TutorialDepth = settings.tutorial?.depth || 'standard';
+  let offerFrom = 'main';
+  let offerOnboarding = false;
+
+  function depthDisplayName(depth: TutorialDepth): string {
+    if (depth === 'brief') return t('tutDepthBrief');
+    if (depth === 'detailed') return t('tutDepthDetailed');
+    return t('tutDepthStandard');
+  }
+
+  function syncTutorialMainButton(): void {
+    const bTut = document.getElementById('bTutorialMain');
+    if (!bTut) return;
+    const tut = settings.tutorial;
+    bTut.classList.toggle('done', Boolean(tut?.completed));
+    if (tut?.completed) {
+      bTut.textContent = `${t('btnTutorialMain')} · ${t('btnTutorialBadgeDone')}`;
+    } else if (tut?.skipped) {
+      bTut.textContent = `${t('btnTutorialMain')} · ${t('btnTutorialBadgeSkip')}`;
+    } else {
+      bTut.textContent = t('btnTutorialMain');
+    }
+  }
+
+  function syncTutorialOfferUI(): void {
+    $('bTutOfferBrief')?.classList.toggle('selected', offerDepth === 'brief');
+    $('bTutOfferStandard')?.classList.toggle('selected', offerDepth === 'standard');
+    $('bTutOfferDetailed')?.classList.toggle('selected', offerDepth === 'detailed');
+    const skipBtn = $('bTutOfferSkipOrBack');
+    if (skipBtn) {
+      skipBtn.textContent = offerOnboarding ? t('tutOfferSkipBtn') : t('tutOfferBackBtn');
+    }
+  }
 
   function applyControlChoice(nextMode: ControlMode): void {
     setSetting('controlMode', nextMode);
@@ -440,6 +480,8 @@ export function createUI(h: UIHandlers) {
     if (bResume) bResume.textContent = t('btnResume');
     const bPauseSet = $('bPauseSet');
     if (bPauseSet) bPauseSet.textContent = t('btnSettings');
+    const bTutPause = document.getElementById('bTutorialPause');
+    if (bTutPause) bTutPause.textContent = t('btnTutorialMain');
     const bToMenu = $('bToMenu');
     if (bToMenu) bToMenu.textContent = t('btnBackToMenu');
 
@@ -596,6 +638,36 @@ export function createUI(h: UIHandlers) {
     }
     const bBenchBack = $('bBenchBack');
     if (bBenchBack) bBenchBack.textContent = t('benchBackToSettings');
+
+    // Tutorial UI & Panels
+    syncTutorialMainButton();
+    const setTxt = (id: string, val: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    setTxt('tutOfferTitle', t('tutOfferTitle'));
+    setTxt('tutOfferTag', t('tutOfferTag'));
+    setTxt('tutOfferIntro', t('tutOfferIntro'));
+    setTxt('tutOfferBriefTitle', t('tutDepthBrief'));
+    setTxt('tutOfferBriefDesc', t('tutDepthBriefDesc'));
+    setTxt('tutOfferStdTitle', t('tutDepthStandard'));
+    setTxt('tutOfferStdDesc', t('tutDepthStandardDesc'));
+    setTxt('tutOfferFullTitle', t('tutDepthDetailed'));
+    setTxt('tutOfferFullDesc', t('tutDepthDetailedDesc'));
+    setTxt('bTutOfferStart', t('tutOfferStartBtn'));
+    setTxt('tutCompleteTitle', t('tutCompleteTitle'));
+    setTxt('tutCompleteTag', t('tutCompleteTag'));
+    setTxt('bTutCompleteReplay', t('tutCompleteReplay'));
+    setTxt('bTutCompleteMenu', t('tutCompleteMenu'));
+    setTxt('bTutDepthBrief', t('tutDepthShortBtn'));
+    setTxt('bTutDepthStd', t('tutDepthStdBtn'));
+    setTxt('bTutDepthFull', t('tutDepthFullBtn'));
+    setTxt('bTutHint', t('tutBtnHint'));
+    setTxt('bTutSkipStep', t('tutBtnSkipStep'));
+    setTxt('bTutExit', t('tutBtnExit'));
+    const cardEl = document.getElementById('tutorialCard');
+    setTxt('bTutCollapse', cardEl?.classList.contains('collapsed') ? t('tutBtnExpand') : t('tutBtnCollapse'));
+    syncTutorialOfferUI();
   }
   ui.updateAllStaticTexts = updateAllStaticTexts;
 
@@ -608,6 +680,8 @@ export function createUI(h: UIHandlers) {
     if (isFirstLaunch) {
       if (!settings.controlChosen) {
         show('controlSelect');
+      } else if (!settings.tutorial?.completed && !settings.tutorial?.skipped) {
+        openTutorialOffer('main', true);
       } else {
         show('main');
       }
@@ -667,6 +741,7 @@ export function createUI(h: UIHandlers) {
       if (orbitHint) {
         orbitHint.textContent = settings.controlMode === 'touch' ? t('menuOrbitHintTouch') : t('menuOrbitHint');
       }
+      syncTutorialMainButton();
       const infoEl = $('menuModeInfo');
       if (infoEl) {
         const extra =
@@ -756,14 +831,98 @@ export function createUI(h: UIHandlers) {
     show('languageSelect');
   };
 
+  function openTutorialOffer(from: string, onboarding = false): void {
+    offerFrom = from;
+    offerOnboarding = onboarding;
+    offerDepth = settings.tutorial?.depth || 'standard';
+    syncTutorialOfferUI();
+    show('tutorialOffer');
+  }
+  ui.openTutorialOffer = openTutorialOffer;
+
+  ui.showTutorialComplete = (opts) => {
+    const msgEl = $('tutCompleteMsg');
+    if (msgEl) {
+      msgEl.textContent = t('tutCompleteMsg', { depth: depthDisplayName(opts.depth) });
+    }
+    const rewardBox = $('tutCompleteRewardBox');
+    if (rewardBox) {
+      if (opts.rewardGranted && opts.rewardSilver > 0) {
+        rewardBox.className = 'tut-complete-reward';
+        rewardBox.textContent = t('tutCompleteReward', { silver: opts.rewardSilver });
+      } else {
+        rewardBox.className = 'tut-complete-reward dim';
+        rewardBox.textContent = t('tutCompleteNoRepeatReward');
+      }
+    }
+    syncTutorialMainButton();
+    show('tutorialComplete');
+  };
+
   $('bChoosePc').onclick = () => {
     click();
     applyControlChoice('pc');
-    show('main');
+    if (!settings.tutorial?.completed && !settings.tutorial?.skipped) {
+      openTutorialOffer('main', true);
+    } else {
+      show('main');
+    }
   };
   $('bChooseTouch').onclick = () => {
     click();
     applyControlChoice('touch');
+    if (!settings.tutorial?.completed && !settings.tutorial?.skipped) {
+      openTutorialOffer('main', true);
+    } else {
+      show('main');
+    }
+  };
+
+  const bTutMain = document.getElementById('bTutorialMain');
+  if (bTutMain) {
+    bTutMain.onclick = () => {
+      click();
+      openTutorialOffer('main', false);
+    };
+  }
+  const bTutPause = document.getElementById('bTutorialPause');
+  if (bTutPause) {
+    bTutPause.onclick = () => {
+      click();
+      openTutorialOffer('pause', false);
+    };
+  }
+  const pickOfferDepth = (depth: TutorialDepth) => {
+    click();
+    offerDepth = depth;
+    setTutorialSettings({ depth });
+    syncTutorialOfferUI();
+  };
+  $('bTutOfferBrief').onclick = () => pickOfferDepth('brief');
+  $('bTutOfferStandard').onclick = () => pickOfferDepth('standard');
+  $('bTutOfferDetailed').onclick = () => pickOfferDepth('detailed');
+  $('bTutOfferStart').onclick = () => {
+    click();
+    setTutorialSettings({ depth: offerDepth, skipped: false });
+    syncTutorialMainButton();
+    h.startTutorial(offerDepth);
+  };
+  $('bTutOfferSkipOrBack').onclick = () => {
+    click();
+    if (offerOnboarding) {
+      setTutorialSettings({ skipped: true });
+      syncTutorialMainButton();
+      show('main');
+    } else {
+      show(offerFrom || 'main');
+    }
+  };
+  $('bTutCompleteReplay').onclick = () => {
+    click();
+    openTutorialOffer('main', false);
+  };
+  $('bTutCompleteMenu').onclick = () => {
+    click();
     show('main');
   };
 
@@ -1620,7 +1779,7 @@ export function createUI(h: UIHandlers) {
   function renderMaps(): void {
     const box = $('mapCards');
     box.innerHTML = '';
-    for (const m of h.maps) {
+    for (const m of h.maps.filter((m) => m.id !== 'firing_range')) {
       const sel = h.getMap() === m.id;
       const mText = getMapText(m.id);
       const card = document.createElement('button');
@@ -1653,7 +1812,7 @@ export function createUI(h: UIHandlers) {
       note.textContent = t('modeLondonOnlyHint');
       box.appendChild(note);
     }
-    for (const m of getAllModes().filter((m) => m.id !== 'netpvp' && m.id !== 'netcoop')) {
+    for (const m of getAllModes().filter((m) => m.id !== 'netpvp' && m.id !== 'netcoop' && m.id !== 'tutorial_range')) {
       const sel = activeId === m.id;
       const locked = isModeOptionLocked(activeMapId, m.id);
       const mText = getModeText(m.id);
@@ -1766,6 +1925,47 @@ export function createUI(h: UIHandlers) {
 
       benchBox.append(benchCopy, startBtn);
       body.appendChild(benchBox);
+    }
+
+    if (tab === 'game') {
+      const tutBox = document.createElement('div');
+      tutBox.className = 'bench-launch-box';
+
+      const tutCopy = document.createElement('div');
+      tutCopy.className = 'bench-launch-copy';
+
+      const tutTitle = document.createElement('div');
+      tutTitle.className = 'bench-launch-title';
+      tutTitle.textContent = t('tutSettingsTitle');
+
+      const tutDesc = document.createElement('div');
+      tutDesc.className = 'bench-launch-desc';
+      tutDesc.textContent = t('tutSettingsDesc');
+
+      const tutStatus = document.createElement('div');
+      const isDone = Boolean(settings.tutorial?.completed);
+      tutStatus.className = 'tut-settings-status' + (isDone ? '' : ' pending');
+      tutStatus.textContent = isDone
+        ? t('tutSettingsStatusDone', {
+            depth: depthDisplayName(settings.tutorial.lastCompletedDepth || settings.tutorial.depth || 'standard'),
+          })
+        : t('tutSettingsStatusPending');
+
+      tutCopy.append(tutTitle, tutDesc, tutStatus);
+
+      const tutBtn = document.createElement('button');
+      tutBtn.type = 'button';
+      tutBtn.id = 'bSettingsTutorial';
+      tutBtn.className = 'btn bench-start-btn';
+      tutBtn.dataset.testid = 'btn-settings-tutorial';
+      tutBtn.textContent = t('tutSettingsLaunchBtn');
+      tutBtn.onclick = () => {
+        click();
+        openTutorialOffer('settings', false);
+      };
+
+      tutBox.append(tutCopy, tutBtn);
+      body.appendChild(tutBox);
     }
 
     const currentTabDef = tabsMap[tab] || tabsMap.sound;

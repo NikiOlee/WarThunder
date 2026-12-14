@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { initGame } from './game/engine';
+import { t } from './game/i18n';
 import { createNetHooks } from './net/battleNet';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AccountOverlay } from './components/AccountOverlay';
@@ -12,9 +13,24 @@ export default function App() {
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
-    const cleanup = initGame(el, createNetHooks());
+    let cleanup: (() => void) | undefined;
+    const errEl = document.getElementById('err');
+    if (errEl) {
+      errEl.style.display = 'none';
+      errEl.textContent = '';
+    }
+    try {
+      cleanup = initGame(el, createNetHooks());
+    } catch (err) {
+      console.error('Game initialization failed:', err);
+      const message = err instanceof Error && err.message ? err.message : t('errUiFallback');
+      if (errEl) {
+        errEl.textContent = `${t('errAppTag')}: ${message}`;
+        errEl.style.display = 'block';
+      }
+    }
     return () => {
-      cleanup();
+      cleanup?.();
     };
   }, []);
 
@@ -176,6 +192,104 @@ export default function App() {
         <div id="weakspotRows" className="ws-rows" />
       </div>
       <div id="dmgStat" className="hud" />
+      <div
+        id="tutorialCard"
+        className="hud hidden"
+        data-testid="tutorial-card"
+        data-touch-control="true"
+        aria-live="polite"
+      >
+        <div className="tut-head">
+          <div className="tut-head-left">
+            <span id="tutStepBadge" className="tut-step-badge">
+              ШАГ 1 / 5
+            </span>
+            <span id="tutVehicleBadge" className="tut-vehicle-badge" />
+          </div>
+          <div className="tut-head-actions">
+            <button
+              type="button"
+              className="tut-mini-btn"
+              id="bTutCollapse"
+              data-touch-control="true"
+              data-testid="btn-tut-collapse"
+            >
+              Свернуть
+            </button>
+            <button
+              type="button"
+              className="tut-mini-btn danger"
+              id="bTutExit"
+              data-touch-control="true"
+              data-testid="btn-tut-exit"
+            >
+              В меню
+            </button>
+          </div>
+        </div>
+        <div className="tut-depth-bar" role="group" aria-label="Уровень подробности">
+          <button
+            type="button"
+            className="tut-depth-btn"
+            id="bTutDepthBrief"
+            data-touch-control="true"
+            data-testid="btn-tut-depth-brief"
+          >
+            Кратк.
+          </button>
+          <button
+            type="button"
+            className="tut-depth-btn"
+            id="bTutDepthStd"
+            data-touch-control="true"
+            data-testid="btn-tut-depth-std"
+          >
+            Станд.
+          </button>
+          <button
+            type="button"
+            className="tut-depth-btn"
+            id="bTutDepthFull"
+            data-touch-control="true"
+            data-testid="btn-tut-depth-full"
+          >
+            Подроб.
+          </button>
+        </div>
+        <div id="tutTitle" className="tut-title" />
+        <div id="tutBodyWrap" className="tut-body-wrap">
+          <div id="tutDesc" className="tut-desc" />
+          <div id="tutHintBox" className="tut-hint" />
+          <div className="tut-progress-row">
+            <div className="tut-progress-track">
+              <div id="tutProgressFill" className="tut-progress-fill" />
+            </div>
+            <span id="tutProgressTxt" className="tut-progress-txt">
+              0 / 2
+            </span>
+          </div>
+          <div className="tut-foot-actions">
+            <button
+              type="button"
+              className="tut-foot-btn"
+              id="bTutHint"
+              data-touch-control="true"
+              data-testid="btn-tut-hint"
+            >
+              Подсказка HUD
+            </button>
+            <button
+              type="button"
+              className="tut-foot-btn"
+              id="bTutSkipStep"
+              data-touch-control="true"
+              data-testid="btn-tut-skip-step"
+            >
+              Пропустить шаг
+            </button>
+          </div>
+        </div>
+      </div>
       <div id="msg" className="hud" />
       <div id="roundBanner" className="hud hidden" data-testid="round-banner" />
       <div id="bossBar" className="hud hidden" data-testid="boss-bar">
@@ -448,6 +562,9 @@ export default function App() {
               <button type="button" className="btn menu-edge-btn" id="bMaps">
                 КАРТЫ
               </button>
+              <button type="button" className="btn menu-edge-btn" id="bTutorialMain" data-testid="btn-tutorial-main">
+                ОБУЧЕНИЕ
+              </button>
             </nav>
 
             <nav className="menu-rail menu-rail-right" aria-label="Система и статистика">
@@ -605,6 +722,9 @@ export default function App() {
           <button type="button" className="btn dim" id="bPauseSet">
             НАСТРОЙКИ
           </button>
+          <button type="button" className="btn dim" id="bTutorialPause" data-testid="btn-tutorial-pause">
+            ОБУЧЕНИЕ
+          </button>
           <button type="button" className="btn dim" id="bToMenu">
             В ГЛАВНОЕ МЕНЮ
           </button>
@@ -732,6 +852,79 @@ export default function App() {
           <div className="foot">
             <button type="button" className="btn dim" id="bBenchBack" data-testid="btn-bench-back">
               Назад в настройки
+            </button>
+          </div>
+        </div>
+
+        <div id="tutorialOfferPanel" className="panel hidden" data-testid="tutorial-offer-panel">
+          <h2 id="tutOfferTitle">УЧЕБНЫЙ ПОЛИГОН</h2>
+          <div className="tag" id="tutOfferTag">
+            ИНТЕРАКТИВНОЕ ОБУЧЕНИЕ · ВЫБЕРИТЕ УРОВЕНЬ
+          </div>
+          <div id="tutOfferIntro" className="tut-offer-intro">
+            Освойте управление, баллистику, зоны пробития и спецтехнику на безопасном полигоне. Уровень можно переключить прямо во время курса.
+          </div>
+          <div className="tut-depth-cards">
+            <button
+              type="button"
+              className="tut-depth-card"
+              id="bTutOfferBrief"
+              data-depth="brief"
+              data-testid="btn-tut-offer-brief"
+            >
+              <div className="tut-depth-card-title" id="tutOfferBriefTitle">
+                Краткое (Быстрый старт)
+              </div>
+              <div className="tut-depth-card-desc" id="tutOfferBriefDesc" />
+            </button>
+            <button
+              type="button"
+              className="tut-depth-card"
+              id="bTutOfferStandard"
+              data-depth="standard"
+              data-testid="btn-tut-offer-standard"
+            >
+              <div className="tut-depth-card-title" id="tutOfferStdTitle">
+                Стандартное (Основной курс)
+              </div>
+              <div className="tut-depth-card-desc" id="tutOfferStdDesc" />
+            </button>
+            <button
+              type="button"
+              className="tut-depth-card"
+              id="bTutOfferDetailed"
+              data-depth="detailed"
+              data-testid="btn-tut-offer-detailed"
+            >
+              <div className="tut-depth-card-title" id="tutOfferFullTitle">
+                Подробное (Полный курс)
+              </div>
+              <div className="tut-depth-card-desc" id="tutOfferFullDesc" />
+            </button>
+          </div>
+          <div className="foot">
+            <button type="button" className="btn" id="bTutOfferStart" data-testid="btn-tut-offer-start">
+              НАЧАТЬ ОБУЧЕНИЕ
+            </button>
+            <button type="button" className="btn dim" id="bTutOfferSkipOrBack" data-testid="btn-tut-offer-skip">
+              ПРОПУСТИТЬ
+            </button>
+          </div>
+        </div>
+
+        <div id="tutorialCompletePanel" className="panel hidden" data-testid="tutorial-complete-panel">
+          <h2 id="tutCompleteTitle">ОБУЧЕНИЕ ПРОЙДЕНО!</h2>
+          <div className="tag" id="tutCompleteTag">
+            УЧЕБНЫЙ ПОЛИГОН · КУРС ЗАВЕРШЁН
+          </div>
+          <div id="tutCompleteMsg" className="tut-complete-msg" />
+          <div id="tutCompleteRewardBox" className="tut-complete-reward" />
+          <div className="foot">
+            <button type="button" className="btn" id="bTutCompleteReplay" data-testid="btn-tut-complete-replay">
+              ПРОЙТИ ЕЩЁ РАЗ
+            </button>
+            <button type="button" className="btn dim" id="bTutCompleteMenu" data-testid="btn-tut-complete-menu">
+              В ГЛАВНОЕ МЕНЮ
             </button>
           </div>
         </div>

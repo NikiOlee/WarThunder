@@ -87,6 +87,15 @@ export function getKeyLabels(lang: SupportedLanguage = settings?.language || 'ru
 }
 
 export type ControlMode = 'pc' | 'touch';
+export type TutorialDepth = 'brief' | 'standard' | 'detailed';
+
+export interface TutorialSettings {
+  completed: boolean;
+  skipped: boolean;
+  depth: TutorialDepth;
+  rewardClaimed: boolean;
+  lastCompletedDepth?: TutorialDepth;
+}
 
 export interface GameSettings {
   language: SupportedLanguage;
@@ -126,7 +135,33 @@ export interface GameSettings {
   voiceVolume: number;
   micMuted: boolean;
   voiceChannel: 'team' | 'all';
+  tutorial: TutorialSettings;
   keys: Record<KeyAction, string>;
+}
+
+const VALID_TUTORIAL_DEPTHS = new Set<TutorialDepth>(['brief', 'standard', 'detailed']);
+
+function normalizeTutorialSettings(raw: unknown, fallback?: TutorialSettings): TutorialSettings {
+  const base: TutorialSettings = fallback
+    ? { ...fallback }
+    : {
+        completed: false,
+        skipped: false,
+        depth: 'standard',
+        rewardClaimed: false,
+      };
+  if (!raw || typeof raw !== 'object') return base;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.completed === 'boolean') base.completed = r.completed;
+  if (typeof r.skipped === 'boolean') base.skipped = r.skipped;
+  if (typeof r.rewardClaimed === 'boolean') base.rewardClaimed = r.rewardClaimed;
+  if (typeof r.depth === 'string' && VALID_TUTORIAL_DEPTHS.has(r.depth as TutorialDepth)) {
+    base.depth = r.depth as TutorialDepth;
+  }
+  if (typeof r.lastCompletedDepth === 'string' && VALID_TUTORIAL_DEPTHS.has(r.lastCompletedDepth as TutorialDepth)) {
+    base.lastCompletedDepth = r.lastCompletedDepth as TutorialDepth;
+  }
+  return base;
 }
 
 export const DEFAULTS: GameSettings = {
@@ -167,6 +202,12 @@ export const DEFAULTS: GameSettings = {
   voiceVolume: 0.85,
   micMuted: false,
   voiceChannel: 'team',
+  tutorial: {
+    completed: false,
+    skipped: false,
+    depth: 'standard',
+    rewardClaimed: false,
+  },
   keys: { ...DEFAULT_KEYS },
 };
 
@@ -184,6 +225,8 @@ try {
             settings.keys[action] = val;
           }
         }
+      } else if (k === 'tutorial') {
+        settings.tutorial = normalizeTutorialSettings(o.tutorial, DEFAULTS.tutorial);
       } else if (k in DEFAULTS) (settings as unknown as Record<string, unknown>)[k] = o[k];
     }
   }
@@ -250,20 +293,29 @@ export function setKeyBind(action: KeyAction, code: string): void {
   emit('keys', settings.keys);
 }
 
+export function setTutorialSettings(patch: Partial<TutorialSettings>): void {
+  settings.tutorial = normalizeTutorialSettings({ ...settings.tutorial, ...patch }, settings.tutorial);
+  persist();
+  emit('tutorial', settings.tutorial);
+}
+
 export function resetSettings(): void {
   const keepControlMode = settings.controlMode;
   const keepControlChosen = settings.controlChosen;
   const keepLanguage = settings.language;
   const keepLanguageChosen = settings.languageChosen;
+  const keepTutorial = normalizeTutorialSettings(settings.tutorial, DEFAULTS.tutorial);
   const d = JSON.parse(JSON.stringify(DEFAULTS)) as GameSettings;
   for (const k in d) {
     if (k === 'keys') Object.assign(settings.keys, d.keys);
+    else if (k === 'tutorial') settings.tutorial = keepTutorial;
     else (settings as unknown as Record<string, unknown>)[k] = (d as unknown as Record<string, unknown>)[k];
   }
   settings.controlMode = keepControlMode;
   settings.controlChosen = keepControlChosen;
   settings.language = keepLanguage;
   settings.languageChosen = keepLanguageChosen;
+  settings.tutorial = keepTutorial;
   persist();
   emit('*', null);
 }
@@ -281,6 +333,8 @@ export function hydrateSettingsFromAccount(raw?: Partial<GameSettings> | null): 
           }
         }
       }
+    } else if (k === 'tutorial') {
+      settings.tutorial = normalizeTutorialSettings((raw as { tutorial?: unknown }).tutorial, settings.tutorial);
     } else if (k in DEFAULTS) {
       const val = (raw as Record<string, unknown>)[k];
       if (val !== undefined && val !== null) {

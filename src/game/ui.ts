@@ -310,15 +310,8 @@ export function createUI(h: UIHandlers) {
   let tab = 'sound';
   let inspectedTankId: string | null = null;
   let hangarCategory: VehicleCategory = 'tank';
-  let offerDepth: TutorialDepth = settings.tutorial?.depth || 'standard';
   let offerFrom = 'main';
   let offerOnboarding = false;
-
-  function depthDisplayName(depth: TutorialDepth): string {
-    if (depth === 'brief') return t('tutDepthBrief');
-    if (depth === 'detailed') return t('tutDepthDetailed');
-    return t('tutDepthStandard');
-  }
 
   function syncTutorialMainButton(): void {
     const bTut = document.getElementById('bTutorialMain');
@@ -335,9 +328,6 @@ export function createUI(h: UIHandlers) {
   }
 
   function syncTutorialOfferUI(): void {
-    $('bTutOfferBrief')?.classList.toggle('selected', offerDepth === 'brief');
-    $('bTutOfferStandard')?.classList.toggle('selected', offerDepth === 'standard');
-    $('bTutOfferDetailed')?.classList.toggle('selected', offerDepth === 'detailed');
     const skipBtn = $('bTutOfferSkipOrBack');
     if (skipBtn) {
       skipBtn.textContent = offerOnboarding ? t('tutOfferSkipBtn') : t('tutOfferBackBtn');
@@ -648,20 +638,14 @@ export function createUI(h: UIHandlers) {
     setTxt('tutOfferTitle', t('tutOfferTitle'));
     setTxt('tutOfferTag', t('tutOfferTag'));
     setTxt('tutOfferIntro', t('tutOfferIntro'));
-    setTxt('tutOfferBriefTitle', t('tutDepthBrief'));
-    setTxt('tutOfferBriefDesc', t('tutDepthBriefDesc'));
-    setTxt('tutOfferStdTitle', t('tutDepthStandard'));
-    setTxt('tutOfferStdDesc', t('tutDepthStandardDesc'));
-    setTxt('tutOfferFullTitle', t('tutDepthDetailed'));
-    setTxt('tutOfferFullDesc', t('tutDepthDetailedDesc'));
     setTxt('bTutOfferStart', t('tutOfferStartBtn'));
+    setTxt('tutCommanderTag', t('tutCommanderName'));
+    const cmdImg = document.getElementById('tutCommanderImg') as HTMLImageElement | null;
+    if (cmdImg) cmdImg.alt = t('tutCommanderName');
     setTxt('tutCompleteTitle', t('tutCompleteTitle'));
     setTxt('tutCompleteTag', t('tutCompleteTag'));
     setTxt('bTutCompleteReplay', t('tutCompleteReplay'));
     setTxt('bTutCompleteMenu', t('tutCompleteMenu'));
-    setTxt('bTutDepthBrief', t('tutDepthShortBtn'));
-    setTxt('bTutDepthStd', t('tutDepthStdBtn'));
-    setTxt('bTutDepthFull', t('tutDepthFullBtn'));
     setTxt('bTutHint', t('tutBtnHint'));
     setTxt('bTutSkipStep', t('tutBtnSkipStep'));
     setTxt('bTutExit', t('tutBtnExit'));
@@ -834,7 +818,6 @@ export function createUI(h: UIHandlers) {
   function openTutorialOffer(from: string, onboarding = false): void {
     offerFrom = from;
     offerOnboarding = onboarding;
-    offerDepth = settings.tutorial?.depth || 'standard';
     syncTutorialOfferUI();
     show('tutorialOffer');
   }
@@ -843,7 +826,7 @@ export function createUI(h: UIHandlers) {
   ui.showTutorialComplete = (opts) => {
     const msgEl = $('tutCompleteMsg');
     if (msgEl) {
-      msgEl.textContent = t('tutCompleteMsg', { depth: depthDisplayName(opts.depth) });
+      msgEl.textContent = t('tutCompleteMsg');
     }
     const rewardBox = $('tutCompleteRewardBox');
     if (rewardBox) {
@@ -892,20 +875,11 @@ export function createUI(h: UIHandlers) {
       openTutorialOffer('pause', false);
     };
   }
-  const pickOfferDepth = (depth: TutorialDepth) => {
-    click();
-    offerDepth = depth;
-    setTutorialSettings({ depth });
-    syncTutorialOfferUI();
-  };
-  $('bTutOfferBrief').onclick = () => pickOfferDepth('brief');
-  $('bTutOfferStandard').onclick = () => pickOfferDepth('standard');
-  $('bTutOfferDetailed').onclick = () => pickOfferDepth('detailed');
   $('bTutOfferStart').onclick = () => {
     click();
-    setTutorialSettings({ depth: offerDepth, skipped: false });
+    setTutorialSettings({ depth: 'standard', skipped: false });
     syncTutorialMainButton();
-    h.startTutorial(offerDepth);
+    h.startTutorial('standard');
   };
   $('bTutOfferSkipOrBack').onclick = () => {
     click();
@@ -1946,9 +1920,7 @@ export function createUI(h: UIHandlers) {
       const isDone = Boolean(settings.tutorial?.completed);
       tutStatus.className = 'tut-settings-status' + (isDone ? '' : ' pending');
       tutStatus.textContent = isDone
-        ? t('tutSettingsStatusDone', {
-            depth: depthDisplayName(settings.tutorial.lastCompletedDepth || settings.tutorial.depth || 'standard'),
-          })
+        ? t('tutSettingsStatusDone')
         : t('tutSettingsStatusPending');
 
       tutCopy.append(tutTitle, tutDesc, tutStatus);

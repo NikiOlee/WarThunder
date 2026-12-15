@@ -124,7 +124,6 @@ import {
   getCurrentTutorialStep,
   resolveStepVehicle,
   skipTutorialStep,
-  switchTutorialDepth,
   type TutorialEvent,
   type TutorialHudTarget,
   type TutorialSession,
@@ -583,7 +582,16 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   let tutLastHullHeading = 0;
   let tutLastTurretYaw = 0;
   let tutCardCacheKey = '';
-  let tutSpotEl: HTMLElement | null = null;
+  let tutSpotEls: HTMLElement[] = [];
+  let tutTypeFullText = '';
+  let tutTypeSourceKey = '';
+  let tutTypeShown = 0;
+  let tutTypeTimer = 0;
+  let tutHintForced = false;
+  const tutPrefersReducedMotion =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false;
   let cutsceneActive = false;
   let cutsceneElapsed = 0;
   let cutsceneBomberSfxPlayed = false;
@@ -1583,14 +1591,27 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     if (!getModeDef(currentModeId).allowCheats) enforceCheatsOff();
     $('bossBar').classList.add('hidden');
     hudCache.bossVisible = false;
-    document.body.classList.remove('play', 'bombardment-active', 'thermal-active', 'cutscene-active', 'benchmark-active', 'tutorial-active');
+    document.body.classList.remove(
+      'play',
+      'bombardment-active',
+      'thermal-active',
+      'cutscene-active',
+      'benchmark-active',
+      'tutorial-active',
+      'tut-collapsed',
+    );
     document.body.classList.add('menu');
     document.body.dataset.state = 'title';
     clearTutorialSpotlight();
     $('tutorialCard')?.classList.add('hidden');
+    $('tutCommanderBox')?.classList.add('hidden');
+    $('tutCommanderBox')?.classList.remove('typing');
     if (currentModeId === 'tutorial_range' || tutorialSession) {
       tutorialSession = null;
       tutCardCacheKey = '';
+      tutTypeFullText = '';
+      tutTypeSourceKey = '';
+      tutTypeShown = 0;
       battleStarted = false;
       currentModeId = tutPrevModeId !== 'tutorial_range' ? tutPrevModeId : DEFAULT_MODE_ID;
       const restoreMapId = tutPrevMapId && tutPrevMapId !== 'firing_range' ? tutPrevMapId : 'hills';
@@ -1634,14 +1655,35 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   let engineReady = false;
 
   function clearTutorialSpotlight() {
-    if (tutSpotEl) {
-      tutSpotEl.classList.remove('tut-highlight');
-      tutSpotEl = null;
+    for (const el of tutSpotEls) {
+      el.classList.remove('tut-highlight');
     }
+    tutSpotEls = [];
   }
 
   function resolveHudTargetElement(target: TutorialHudTarget): HTMLElement | null {
     if (!target) return null;
+    if (target === 'crosshair') return $('crosshair');
+    if (target === 'gunMark') {
+      const g = $('gunMark');
+      return g && g.style.display !== 'none' ? g : $('crosshair');
+    }
+    if (target === 'mgMark') {
+      const m = $('mgMark');
+      return m && m.style.display !== 'none' ? m : null;
+    }
+    if (target === 'hp') return $('hp');
+    if (target === 'status') return $('status');
+    if (target === 'hitcam') {
+      const hc = $('hitcam');
+      if (hc && hc.style.display !== 'none') return hc;
+      const ws = $('weakspotHud');
+      return ws && !ws.classList.contains('hidden') ? ws : null;
+    }
+    if (target === 'weakspotHud') {
+      const ws = $('weakspotHud');
+      return ws && !ws.classList.contains('hidden') ? ws : $('reloadRing');
+    }
     if (target === 'minimap') return $('minimap');
     if (target === 'rangeBox') return $('rangeBox');
     if (target === 'mgHud') return $('mgHud');
@@ -1681,20 +1723,29 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     return null;
   }
 
-  function syncTutorialSpotlight(target: TutorialHudTarget) {
+  function syncTutorialSpotlight(targets: TutorialHudTarget[]) {
     if (state !== 'play' || !tutorialSession || tutorialSession.finished || currentModeId !== 'tutorial_range') {
       clearTutorialSpotlight();
       return;
     }
-    const nextEl = resolveHudTargetElement(target);
-    if (tutSpotEl && tutSpotEl !== nextEl) {
-      tutSpotEl.classList.remove('tut-highlight');
-      tutSpotEl = null;
+    const nextEls: HTMLElement[] = [];
+    for (const target of targets) {
+      const el = resolveHudTargetElement(target);
+      if (el && !el.classList.contains('hidden') && !nextEls.includes(el)) {
+        nextEls.push(el);
+      }
     }
-    if (nextEl && !nextEl.classList.contains('hidden')) {
-      nextEl.classList.add('tut-highlight');
-      tutSpotEl = nextEl;
+    for (const prevEl of tutSpotEls) {
+      if (!nextEls.includes(prevEl)) {
+        prevEl.classList.remove('tut-highlight');
+      }
     }
+    for (const el of nextEls) {
+      if (!el.classList.contains('tut-highlight')) {
+        el.classList.add('tut-highlight');
+      }
+    }
+    tutSpotEls = nextEls;
   }
 
   function hideRangeDummy(entry: RangeDummyEntry) {
@@ -1775,47 +1826,97 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     tutLastPos.copy(tank.root.position);
   }
 
+  function syncTypewriterDom() {
+    const descTextEl = $('tutDescText');
+    const cursorEl = $('tutTypeCursor');
+    const cmdBox = $('tutCommanderBox');
+    const hintBox = $('tutHintBox');
+    const typing = tutTypeShown < tutTypeFullText.length;
+    if (descTextEl) {
+      descTextEl.textContent = tutTypeFullText.slice(0, tutTypeShown);
+    }
+    if (cursorEl) {
+      cursorEl.classList.toggle('hidden', !typing);
+    }
+    if (cmdBox) {
+      cmdBox.classList.toggle('typing', typing);
+    }
+    if (hintBox) {
+      hintBox.classList.toggle('revealed', !typing || tutHintForced);
+    }
+  }
+
+  function stepTutorialTypewriter(dt: number) {
+    if (!tutorialSession || currentModeId !== 'tutorial_range' || state !== 'play') return;
+    if (tutTypeShown >= tutTypeFullText.length) {
+      syncTypewriterDom();
+      return;
+    }
+    const stepDone = tutorialSession.progress >= tutorialSession.goalTarget;
+    const charsPerSec = stepDone ? 260 : 78;
+    tutTypeTimer += dt * charsPerSec;
+    const nextShown = Math.min(tutTypeFullText.length, Math.max(tutTypeShown, Math.floor(tutTypeTimer)));
+    if (nextShown !== tutTypeShown) {
+      tutTypeShown = nextShown;
+    }
+    syncTypewriterDom();
+  }
+
   function updateTutorialCardUi(force = false) {
     const card = $('tutorialCard');
+    const cmdBox = $('tutCommanderBox');
     if (!card) return;
     if (!tutorialSession || currentModeId !== 'tutorial_range' || state !== 'play') {
       card.classList.add('hidden');
+      cmdBox?.classList.add('hidden');
+      cmdBox?.classList.remove('typing');
+      document.body.classList.remove('tut-collapsed');
       clearTutorialSpotlight();
       return;
     }
     const view = formatTutorialStepView(tutorialSession, settings.controlMode, getLanguage(), settings);
     if (!view) {
       card.classList.add('hidden');
+      cmdBox?.classList.add('hidden');
+      cmdBox?.classList.remove('typing');
+      document.body.classList.remove('tut-collapsed');
       clearTutorialSpotlight();
       return;
     }
     card.classList.remove('hidden');
+    cmdBox?.classList.remove('hidden');
     card.classList.toggle('collapsed', tutCollapsed);
+    document.body.classList.toggle('tut-collapsed', tutCollapsed);
     card.classList.toggle('done', view.justCompleted);
 
-    const cacheKey = `${tutorialSession.depth}|${view.step.id}|${view.progress}|${view.goalTarget}|${view.activeTankId}|${getLanguage()}|${settings.controlMode}|${tutCollapsed ? '1' : '0'}`;
+    const textSourceKey = `${view.step.id}|${getLanguage()}|${settings.controlMode}`;
+    if (textSourceKey !== tutTypeSourceKey || tutTypeFullText !== view.desc) {
+      tutTypeSourceKey = textSourceKey;
+      tutTypeFullText = view.desc;
+      tutTypeShown = tutPrefersReducedMotion ? view.desc.length : 0;
+      tutTypeTimer = tutTypeShown;
+      tutHintForced = false;
+      syncTypewriterDom();
+    }
+
+    const cacheKey = `${view.step.id}|${view.progress}|${view.goalTarget}|${view.activeTankId}|${getLanguage()}|${settings.controlMode}|${tutCollapsed ? '1' : '0'}`;
     if (force || cacheKey !== tutCardCacheKey) {
       tutCardCacheKey = cacheKey;
       $('tutStepBadge').textContent = t('tutStepBadge', { cur: view.stepNumber, total: view.totalSteps });
       $('tutVehicleBadge').textContent = t('tutVehicleLabel', { tank: view.activeTankName });
       $('tutTitle').textContent = view.title;
-      $('tutDesc').textContent = view.desc;
       $('tutHintBox').textContent = view.hint;
       const pct = Math.round((Math.min(view.progress, view.goalTarget) / Math.max(1, view.goalTarget)) * 100);
       $('tutProgressFill').style.width = `${pct}%`;
       $('tutProgressTxt').textContent = `${Math.min(view.progress, view.goalTarget)} / ${view.goalTarget}`;
-      $('bTutDepthBrief').classList.toggle('active', tutorialSession.depth === 'brief');
-      $('bTutDepthStd').classList.toggle('active', tutorialSession.depth === 'standard');
-      $('bTutDepthFull').classList.toggle('active', tutorialSession.depth === 'detailed');
       $('bTutCollapse').textContent = tutCollapsed ? t('tutBtnExpand') : t('tutBtnCollapse');
-      $('bTutDepthBrief').textContent = t('tutDepthShortBtn');
-      $('bTutDepthStd').textContent = t('tutDepthStdBtn');
-      $('bTutDepthFull').textContent = t('tutDepthFullBtn');
       $('bTutHint').textContent = t('tutBtnHint');
       $('bTutSkipStep').textContent = t('tutBtnSkipStep');
       $('bTutExit').textContent = t('tutBtnExit');
+      const cmdTag = $('tutCommanderTag');
+      if (cmdTag) cmdTag.textContent = t('tutCommanderName');
     }
-    syncTutorialSpotlight(view.hudTarget);
+    syncTutorialSpotlight(view.hudTargets);
   }
 
   function onTutorialStepEntered() {
@@ -1825,15 +1926,17 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     syncTutorialTargetsForStep(step);
     tutApsShootTimer = 1.2;
     tutSmokeRefreshTimer = 0;
+    tutHintForced = false;
     if (
       settings.controlMode === 'touch' &&
       step &&
-      (step.id === 'brief_ballistic_comp' || step.id === 'std_ballistic_range' || step.id === 'det_recon_zoom')
+      step.id === 'cmd_recon_comp'
     ) {
       ballComp = true;
       applyTutorialEvent(tutorialSession, { type: 'comp_toggle', enabled: true });
     }
     updateTutorialCardUi(true);
+    audio.ui('tick');
   }
 
   function emitTutorialEvent(ev: TutorialEvent) {
@@ -1852,7 +1955,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
   }
 
-  function startTutorial(depth: TutorialDepth) {
+  function startTutorial(_depth?: TutorialDepth) {
     if (currentModeId !== 'tutorial_range') {
       tutPrevModeId = currentModeId;
       tutPrevMapId = selectedMap !== 'firing_range' ? selectedMap : 'hills';
@@ -1860,15 +1963,20 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     netActive = false;
     document.body.dataset.net = '0';
     tank.team = 'A';
-    tutorialSession = createTutorialSession(depth, getSelectedTankId());
+    tutorialSession = createTutorialSession('standard', getSelectedTankId());
     tutCollapsed = false;
     tutCardCacheKey = '';
-    setTutorialSettings({ depth, skipped: false });
+    tutTypeSourceKey = '';
+    tutTypeFullText = '';
+    tutTypeShown = 0;
+    tutTypeTimer = 0;
+    setTutorialSettings({ depth: 'standard', skipped: false });
     if (currentMap !== 'firing_range') {
       loadMap('firing_range');
     }
     applyModeSelection('tutorial_range');
     document.body.classList.add('tutorial-active');
+    document.body.classList.remove('tut-collapsed');
     startPlay(true);
     onTutorialStepEntered();
   }
@@ -1882,9 +1990,14 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     const finishedDepth = tutorialSession.depth;
     tutorialSession = null;
     tutCardCacheKey = '';
+    tutTypeSourceKey = '';
+    tutTypeFullText = '';
+    tutTypeShown = 0;
     clearTutorialSpotlight();
     $('tutorialCard')?.classList.add('hidden');
-    document.body.classList.remove('tutorial-active');
+    $('tutCommanderBox')?.classList.add('hidden');
+    $('tutCommanderBox')?.classList.remove('typing');
+    document.body.classList.remove('tutorial-active', 'tut-collapsed');
 
     toMenu();
     ui.refreshSilver();
@@ -1964,7 +2077,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
             const targetPt = new THREE.Vector3(tank.root.position.x, tank.root.position.y + 1.25, tank.root.position.z);
             const dir = targetPt.sub(muzzle).normalize();
             b.tank.recoil = 0.65;
-            audio.play('fire', muzzle, 0.75, false);
+            audio.play('cannon', muzzle, 0.75, false);
             ballistics.fire({
               pos: muzzle,
               dir,
@@ -2052,6 +2165,13 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       }
     }
 
+    stepTutorialTypewriter(dt);
+
+    if (tutorialSession.progress >= tutorialSession.goalTarget && tutTypeShown < tutTypeFullText.length) {
+      updateTutorialCardUi(false);
+      return;
+    }
+
     const adv = advanceTutorialTick(tutorialSession, dt);
     if (adv.completedCourse) {
       completeTutorialCourse();
@@ -2065,30 +2185,6 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     updateTutorialCardUi(false);
   }
 
-  const onTutDepthBrief = () => {
-    if (!tutorialSession) return;
-    audio.ui('click');
-    tutorialSession = switchTutorialDepth(tutorialSession, 'brief');
-    setTutorialSettings({ depth: 'brief' });
-    onTutorialStepEntered();
-    showMsg(t('tutDepthSwitchedMsg', { depth: t('tutDepthBrief') }), '#ffd27a');
-  };
-  const onTutDepthStd = () => {
-    if (!tutorialSession) return;
-    audio.ui('click');
-    tutorialSession = switchTutorialDepth(tutorialSession, 'standard');
-    setTutorialSettings({ depth: 'standard' });
-    onTutorialStepEntered();
-    showMsg(t('tutDepthSwitchedMsg', { depth: t('tutDepthStandard') }), '#ffd27a');
-  };
-  const onTutDepthFull = () => {
-    if (!tutorialSession) return;
-    audio.ui('click');
-    tutorialSession = switchTutorialDepth(tutorialSession, 'detailed');
-    setTutorialSettings({ depth: 'detailed' });
-    onTutorialStepEntered();
-    showMsg(t('tutDepthSwitchedMsg', { depth: t('tutDepthDetailed') }), '#ffd27a');
-  };
   const onTutCollapse = () => {
     audio.ui('click');
     tutCollapsed = !tutCollapsed;
@@ -2101,10 +2197,14 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   const onTutHint = () => {
     if (!tutorialSession) return;
     audio.ui('click');
+    tutHintForced = true;
+    tutTypeShown = tutTypeFullText.length;
+    tutTypeTimer = tutTypeFullText.length;
+    syncTypewriterDom();
     tutHintPulseEnd = simTime + 4.5;
     const view = formatTutorialStepView(tutorialSession, settings.controlMode, getLanguage(), settings);
     if (view) {
-      syncTutorialSpotlight(view.hudTarget);
+      syncTutorialSpotlight(view.hudTargets);
       showMsg(view.hint, '#ffd27a');
     }
   };
@@ -2118,13 +2218,17 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       onTutorialStepEntered();
     }
   };
-  $('bTutDepthBrief')?.addEventListener('click', onTutDepthBrief);
-  $('bTutDepthStd')?.addEventListener('click', onTutDepthStd);
-  $('bTutDepthFull')?.addEventListener('click', onTutDepthFull);
+  const onTutDescClick = () => {
+    if (!tutorialSession || tutTypeShown >= tutTypeFullText.length) return;
+    tutTypeShown = tutTypeFullText.length;
+    tutTypeTimer = tutTypeFullText.length;
+    syncTypewriterDom();
+  };
   $('bTutCollapse')?.addEventListener('click', onTutCollapse);
   $('bTutExit')?.addEventListener('click', onTutExit);
   $('bTutHint')?.addEventListener('click', onTutHint);
   $('bTutSkipStep')?.addEventListener('click', onTutSkipStep);
+  $('tutDesc')?.addEventListener('click', onTutDescClick);
 
   function applyModeSelection(id: string) {
     const def = getModeDef(id);
@@ -2907,7 +3011,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     cam.pitch -= e.movementY * s * (settings.invertY ? -1 : 1);
   };
   const onMouseDown = (e: MouseEvent) => {
-    if (e.target instanceof Element && e.target.closest('#tutorialCard')) return;
+    if (e.target instanceof Element && e.target.closest('#tutorialCard, #tutCommanderBox')) return;
     if (settings.controlMode === 'touch' || state !== 'play' || consoleOpen) return;
     if (!locked) {
       tryLock();
@@ -6691,9 +6795,14 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   function netStartMatch(cfg: NetStartConfig) {
     tutorialSession = null;
     tutCardCacheKey = '';
+    tutTypeSourceKey = '';
+    tutTypeFullText = '';
+    tutTypeShown = 0;
     clearTutorialSpotlight();
     $('tutorialCard')?.classList.add('hidden');
-    document.body.classList.remove('tutorial-active');
+    $('tutCommanderBox')?.classList.add('hidden');
+    $('tutCommanderBox')?.classList.remove('typing');
+    document.body.classList.remove('tutorial-active', 'tut-collapsed');
     const me = cfg.players.find((p) => p.uid === cfg.localUid);
     if (!netActive) netPrevOfflineMode = currentModeId === 'tutorial_range' ? tutPrevModeId : currentModeId;
     netActive = true;
@@ -7510,17 +7619,15 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     $('bSpecPrev').removeEventListener('click', onSpecPrev);
     $('bSpecNext').removeEventListener('click', onSpecNext);
     $('bBenchStop').removeEventListener('click', onBenchStopClick);
-    $('bTutDepthBrief')?.removeEventListener('click', onTutDepthBrief);
-    $('bTutDepthStd')?.removeEventListener('click', onTutDepthStd);
-    $('bTutDepthFull')?.removeEventListener('click', onTutDepthFull);
     $('bTutCollapse')?.removeEventListener('click', onTutCollapse);
     $('bTutExit')?.removeEventListener('click', onTutExit);
     $('bTutHint')?.removeEventListener('click', onTutHint);
     $('bTutSkipStep')?.removeEventListener('click', onTutSkipStep);
+    $('tutDesc')?.removeEventListener('click', onTutDescClick);
     clearTutorialSpotlight();
     renderer.domElement.removeEventListener('webglcontextlost', onWebglContextLost);
     renderer.domElement.removeEventListener('webglcontextrestored', onWebglContextRestored);
-    document.body.classList.remove('benchmark-active', 'tutorial-active');
+    document.body.classList.remove('benchmark-active', 'tutorial-active', 'tut-collapsed');
     touchCtl?.dispose();
     clearThermalVisuals();
     audio.engineSilence();

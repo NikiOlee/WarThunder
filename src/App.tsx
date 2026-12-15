@@ -199,10 +199,31 @@ export default function App() {
         data-touch-control="true"
         aria-live="polite"
       >
+        <div
+          id="tutCommanderBox"
+          className="hidden"
+          data-testid="tut-commander-box"
+          data-touch-control="true"
+        >
+          <div className="tut-cmd-frame">
+            <img
+              id="tutCommanderImg"
+              src="/assets/aistudio/Gemini_Generated_Image_bybowibybowibybo_1_db72e3f2.png"
+              alt="Командир"
+              referrerPolicy="no-referrer"
+            />
+          </div>
+          <div id="tutCommanderTag" className="tut-cmd-tag">
+            КОМАНДИР
+          </div>
+        </div>
         <div className="tut-head">
-          <div className="tut-head-left">
+          <div className="tut-head-meta">
             <span id="tutStepBadge" className="tut-step-badge">
-              ШАГ 1 / 5
+              ШАГ 1 / 14
+            </span>
+            <span className="tut-meta-sep" aria-hidden="true">
+              ·
             </span>
             <span id="tutVehicleBadge" className="tut-vehicle-badge" />
           </div>
@@ -227,66 +248,44 @@ export default function App() {
             </button>
           </div>
         </div>
-        <div className="tut-depth-bar" role="group" aria-label="Уровень подробности">
-          <button
-            type="button"
-            className="tut-depth-btn"
-            id="bTutDepthBrief"
-            data-touch-control="true"
-            data-testid="btn-tut-depth-brief"
-          >
-            Кратк.
-          </button>
-          <button
-            type="button"
-            className="tut-depth-btn"
-            id="bTutDepthStd"
-            data-touch-control="true"
-            data-testid="btn-tut-depth-std"
-          >
-            Станд.
-          </button>
-          <button
-            type="button"
-            className="tut-depth-btn"
-            id="bTutDepthFull"
-            data-touch-control="true"
-            data-testid="btn-tut-depth-full"
-          >
-            Подроб.
-          </button>
-        </div>
         <div id="tutTitle" className="tut-title" />
         <div id="tutBodyWrap" className="tut-body-wrap">
-          <div id="tutDesc" className="tut-desc" />
-          <div id="tutHintBox" className="tut-hint" />
-          <div className="tut-progress-row">
-            <div className="tut-progress-track">
-              <div id="tutProgressFill" className="tut-progress-fill" />
-            </div>
-            <span id="tutProgressTxt" className="tut-progress-txt">
-              0 / 2
+          <div id="tutDesc" className="tut-desc" data-touch-control="true">
+            <span id="tutDescText" />
+            <span id="tutTypeCursor" className="tut-cursor hidden" aria-hidden="true">
+              ▌
             </span>
           </div>
-          <div className="tut-foot-actions">
-            <button
-              type="button"
-              className="tut-foot-btn"
-              id="bTutHint"
-              data-touch-control="true"
-              data-testid="btn-tut-hint"
-            >
-              Подсказка HUD
-            </button>
-            <button
-              type="button"
-              className="tut-foot-btn"
-              id="bTutSkipStep"
-              data-touch-control="true"
-              data-testid="btn-tut-skip-step"
-            >
-              Пропустить шаг
-            </button>
+          <div id="tutHintBox" className="tut-hint" />
+          <div className="tut-foot-row">
+            <div className="tut-progress-row">
+              <div className="tut-progress-track">
+                <div id="tutProgressFill" className="tut-progress-fill" />
+              </div>
+              <span id="tutProgressTxt" className="tut-progress-txt">
+                0 / 2
+              </span>
+            </div>
+            <div className="tut-foot-actions">
+              <button
+                type="button"
+                className="tut-foot-btn"
+                id="bTutHint"
+                data-touch-control="true"
+                data-testid="btn-tut-hint"
+              >
+                Подсказка HUD
+              </button>
+              <button
+                type="button"
+                className="tut-foot-btn"
+                id="bTutSkipStep"
+                data-touch-control="true"
+                data-testid="btn-tut-skip-step"
+              >
+                Пропустить шаг
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -859,48 +858,19 @@ export default function App() {
         <div id="tutorialOfferPanel" className="panel hidden" data-testid="tutorial-offer-panel">
           <h2 id="tutOfferTitle">УЧЕБНЫЙ ПОЛИГОН</h2>
           <div className="tag" id="tutOfferTag">
-            ИНТЕРАКТИВНОЕ ОБУЧЕНИЕ · ВЫБЕРИТЕ УРОВЕНЬ
+            ИНСТРУКТАЖ ОТ КОМАНДИРА · ПОЛИГОН
           </div>
-          <div id="tutOfferIntro" className="tut-offer-intro">
-            Освойте управление, баллистику, зоны пробития и спецтехнику на безопасном полигоне. Уровень можно переключить прямо во время курса.
-          </div>
-          <div className="tut-depth-cards">
-            <button
-              type="button"
-              className="tut-depth-card"
-              id="bTutOfferBrief"
-              data-depth="brief"
-              data-testid="btn-tut-offer-brief"
-            >
-              <div className="tut-depth-card-title" id="tutOfferBriefTitle">
-                Краткое (Быстрый старт)
-              </div>
-              <div className="tut-depth-card-desc" id="tutOfferBriefDesc" />
-            </button>
-            <button
-              type="button"
-              className="tut-depth-card"
-              id="bTutOfferStandard"
-              data-depth="standard"
-              data-testid="btn-tut-offer-standard"
-            >
-              <div className="tut-depth-card-title" id="tutOfferStdTitle">
-                Стандартное (Основной курс)
-              </div>
-              <div className="tut-depth-card-desc" id="tutOfferStdDesc" />
-            </button>
-            <button
-              type="button"
-              className="tut-depth-card"
-              id="bTutOfferDetailed"
-              data-depth="detailed"
-              data-testid="btn-tut-offer-detailed"
-            >
-              <div className="tut-depth-card-title" id="tutOfferFullTitle">
-                Подробное (Полный курс)
-              </div>
-              <div className="tut-depth-card-desc" id="tutOfferFullDesc" />
-            </button>
+          <div className="tut-offer-commander">
+            <div className="tut-offer-avatar">
+              <img
+                src="/assets/aistudio/Gemini_Generated_Image_bybowibybowibybo_1_db72e3f2.png"
+                alt="Командир"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+            <div id="tutOfferIntro" className="tut-offer-intro">
+              Здравия желаю, боец! Залезай в башню — я за пару минут покажу, что тут за кружочки на экране, куда жмякать, как не отхватить рикошетом в лоб и как жахнуть с «Катюши».
+            </div>
           </div>
           <div className="foot">
             <button type="button" className="btn" id="bTutOfferStart" data-testid="btn-tut-offer-start">

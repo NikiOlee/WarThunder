@@ -5,6 +5,13 @@ import { keyName } from './settings';
 import { t } from './i18n';
 
 export type TutorialHudTarget =
+  | 'crosshair'
+  | 'gunMark'
+  | 'mgMark'
+  | 'hp'
+  | 'status'
+  | 'hitcam'
+  | 'weakspotHud'
   | 'minimap'
   | 'rangeBox'
   | 'mgHud'
@@ -32,6 +39,8 @@ export interface TutorialStepDef {
   hintTouchKey: string;
   hudTargetPc: TutorialHudTarget;
   hudTargetTouch: TutorialHudTarget;
+  extraTargetsPc?: readonly TutorialHudTarget[];
+  extraTargetsTouch?: readonly TutorialHudTarget[];
   goalTarget: number;
   vehicleId?: string;
   subStageVehicleId?: string;
@@ -144,295 +153,125 @@ function emptyFlags(): TutorialStepFlags {
   };
 }
 
-export const BRIEF_STEPS: readonly TutorialStepDef[] = [
+export const TUTORIAL_STEPS: readonly TutorialStepDef[] = [
   {
-    id: 'brief_move_aim',
-    titleKey: 'tutStepBriefMoveTitle',
-    descPcKey: 'tutStepBriefMoveDescPc',
-    descTouchKey: 'tutStepBriefMoveDescTouch',
-    hintPcKey: 'tutStepBriefMoveHintPc',
-    hintTouchKey: 'tutStepBriefMoveHintTouch',
-    hudTargetPc: null,
+    id: 'cmd_circles_aim',
+    titleKey: 'tutStepCmdCirclesTitle',
+    descPcKey: 'tutStepCmdCirclesDescPc',
+    descTouchKey: 'tutStepCmdCirclesDescTouch',
+    hintPcKey: 'tutStepCmdCirclesHintPc',
+    hintTouchKey: 'tutStepCmdCirclesHintTouch',
+    hudTargetPc: 'gunMark',
+    extraTargetsPc: ['crosshair', 'mgMark'],
     hudTargetTouch: 'joy',
+    extraTargetsTouch: ['gunMark', 'crosshair'],
+    goalTarget: 2,
+    requiresStandardTank: true,
+    recommendedTargetId: 'close_light',
+  },
+  {
+    id: 'cmd_hud_maneuver',
+    titleKey: 'tutStepCmdHudTitle',
+    descPcKey: 'tutStepCmdHudDescPc',
+    descTouchKey: 'tutStepCmdHudDescTouch',
+    hintPcKey: 'tutStepCmdHudHintPc',
+    hintTouchKey: 'tutStepCmdHudHintTouch',
+    hudTargetPc: 'reloadRing',
+    extraTargetsPc: ['minimap', 'hp', 'status'],
+    hudTargetTouch: 'minimap',
+    extraTargetsTouch: ['reloadRing', 'hp', 'joy'],
     goalTarget: 2,
     requiresStandardTank: true,
   },
   {
-    id: 'brief_sniper_shoot',
-    titleKey: 'tutStepBriefSniperTitle',
-    descPcKey: 'tutStepBriefSniperDescPc',
-    descTouchKey: 'tutStepBriefSniperDescTouch',
-    hintPcKey: 'tutStepBriefSniperHintPc',
-    hintTouchKey: 'tutStepBriefSniperHintTouch',
+    id: 'cmd_sniper_zoom',
+    titleKey: 'tutStepCmdSniperTitle',
+    descPcKey: 'tutStepCmdSniperDescPc',
+    descTouchKey: 'tutStepCmdSniperDescTouch',
+    hintPcKey: 'tutStepCmdSniperHintPc',
+    hintTouchKey: 'tutStepCmdSniperHintTouch',
     hudTargetPc: 'reloadRing',
+    extraTargetsPc: ['crosshair'],
     hudTargetTouch: 'sniper',
-    goalTarget: 2,
-    requiresStandardTank: true,
-    recommendedTargetId: 'close_light',
-  },
-  {
-    id: 'brief_ballistic_comp',
-    titleKey: 'tutStepBriefCompTitle',
-    descPcKey: 'tutStepBriefCompDescPc',
-    descTouchKey: 'tutStepBriefCompDescTouch',
-    hintPcKey: 'tutStepBriefCompHintPc',
-    hintTouchKey: 'tutStepBriefCompHintTouch',
-    hudTargetPc: 'rangeBox',
-    hudTargetTouch: 'rangeBox',
-    goalTarget: 2,
-    requiresStandardTank: true,
-    recommendedTargetId: 'medium_static',
-  },
-  {
-    id: 'brief_mg',
-    titleKey: 'tutStepBriefMgTitle',
-    descPcKey: 'tutStepBriefMgDescPc',
-    descTouchKey: 'tutStepBriefMgDescTouch',
-    hintPcKey: 'tutStepBriefMgHintPc',
-    hintTouchKey: 'tutStepBriefMgHintTouch',
-    hudTargetPc: 'mgHud',
-    hudTargetTouch: 'mg',
-    goalTarget: 8,
-    requiresMg: true,
-    recommendedTargetId: 'close_light',
-  },
-  {
-    id: 'brief_ability',
-    titleKey: 'tutStepBriefAbilityTitle',
-    descPcKey: 'tutStepBriefAbilityDescPc',
-    descTouchKey: 'tutStepBriefAbilityDescTouch',
-    hintPcKey: 'tutStepBriefAbilityHintPc',
-    hintTouchKey: 'tutStepBriefAbilityHintTouch',
-    hudTargetPc: 'abilityBadge',
-    hudTargetTouch: 'ability',
-    goalTarget: 1,
-    requiresAbility: true,
-  },
-];
-
-export const STANDARD_STEPS: readonly TutorialStepDef[] = [
-  {
-    id: 'std_maneuver',
-    titleKey: 'tutStepStdDriveTitle',
-    descPcKey: 'tutStepStdDriveDescPc',
-    descTouchKey: 'tutStepStdDriveDescTouch',
-    hintPcKey: 'tutStepStdDriveHintPc',
-    hintTouchKey: 'tutStepStdDriveHintTouch',
-    hudTargetPc: null,
-    hudTargetTouch: 'joy',
-    goalTarget: 2,
-    requiresStandardTank: true,
-  },
-  {
-    id: 'std_recon_binoc',
-    titleKey: 'tutStepStdBinocTitle',
-    descPcKey: 'tutStepStdBinocDescPc',
-    descTouchKey: 'tutStepStdBinocDescTouch',
-    hintPcKey: 'tutStepStdBinocHintPc',
-    hintTouchKey: 'tutStepStdBinocHintTouch',
-    hudTargetPc: 'minimap',
-    hudTargetTouch: 'binoc',
-    goalTarget: 2,
-    recommendedTargetId: 'medium_static',
-  },
-  {
-    id: 'std_sniper_zoom',
-    titleKey: 'tutStepStdZoomTitle',
-    descPcKey: 'tutStepStdZoomDescPc',
-    descTouchKey: 'tutStepStdZoomDescTouch',
-    hintPcKey: 'tutStepStdZoomHintPc',
-    hintTouchKey: 'tutStepStdZoomHintTouch',
-    hudTargetPc: 'reloadRing',
-    hudTargetTouch: 'zoom',
-    goalTarget: 2,
-    requiresStandardTank: true,
-    recommendedTargetId: 'medium_static',
-  },
-  {
-    id: 'std_ballistic_range',
-    titleKey: 'tutStepStdCompTitle',
-    descPcKey: 'tutStepStdCompDescPc',
-    descTouchKey: 'tutStepStdCompDescTouch',
-    hintPcKey: 'tutStepStdCompHintPc',
-    hintTouchKey: 'tutStepStdCompHintTouch',
-    hudTargetPc: 'rangeBox',
-    hudTargetTouch: 'rangeBox',
-    goalTarget: 2,
-    requiresStandardTank: true,
-    recommendedTargetId: 'medium_static',
-  },
-  {
-    id: 'std_armor_hitcam',
-    titleKey: 'tutStepStdArmorTitle',
-    descPcKey: 'tutStepStdArmorDescPc',
-    descTouchKey: 'tutStepStdArmorDescTouch',
-    hintPcKey: 'tutStepStdArmorHintPc',
-    hintTouchKey: 'tutStepStdArmorHintTouch',
-    hudTargetPc: 'reloadRing',
-    hudTargetTouch: 'fire',
-    goalTarget: 1,
-    requiresStandardTank: true,
-    recommendedTargetId: 'close_light',
-  },
-  {
-    id: 'std_module_damage',
-    titleKey: 'tutStepStdModuleTitle',
-    descPcKey: 'tutStepStdModuleDescPc',
-    descTouchKey: 'tutStepStdModuleDescTouch',
-    hintPcKey: 'tutStepStdModuleHintPc',
-    hintTouchKey: 'tutStepStdModuleHintTouch',
-    hudTargetPc: 'minimap',
-    hudTargetTouch: 'fire',
-    goalTarget: 1,
-    requiresStandardTank: true,
-    recommendedTargetId: 'module_tank',
-  },
-  {
-    id: 'std_ricochet_armor',
-    titleKey: 'tutStepStdRicochetTitle',
-    descPcKey: 'tutStepStdRicochetDescPc',
-    descTouchKey: 'tutStepStdRicochetDescTouch',
-    hintPcKey: 'tutStepStdRicochetHintPc',
-    hintTouchKey: 'tutStepStdRicochetHintTouch',
-    hudTargetPc: 'reloadRing',
-    hudTargetTouch: 'fire',
-    goalTarget: 2,
-    requiresStandardTank: true,
-    recommendedTargetId: 'angled_armor',
-  },
-  {
-    id: 'std_mg_reload',
-    titleKey: 'tutStepStdMgTitle',
-    descPcKey: 'tutStepStdMgDescPc',
-    descTouchKey: 'tutStepStdMgDescTouch',
-    hintPcKey: 'tutStepStdMgHintPc',
-    hintTouchKey: 'tutStepStdMgHintTouch',
-    hudTargetPc: 'mgHud',
-    hudTargetTouch: 'mgReload',
-    goalTarget: 2,
-    requiresMg: true,
-    recommendedTargetId: 'close_light',
-  },
-  {
-    id: 'std_ability_duel',
-    titleKey: 'tutStepStdDuelTitle',
-    descPcKey: 'tutStepStdDuelDescPc',
-    descTouchKey: 'tutStepStdDuelDescTouch',
-    hintPcKey: 'tutStepStdDuelHintPc',
-    hintTouchKey: 'tutStepStdDuelHintTouch',
-    hudTargetPc: 'abilityBadge',
-    hudTargetTouch: 'ability',
-    goalTarget: 2,
-    requiresAbility: true,
-    duelMode: 'passive',
-    recommendedTargetId: 'duel_bot',
-  },
-];
-
-export const DETAILED_STEPS: readonly TutorialStepDef[] = [
-  {
-    id: 'det_slope_depression',
-    titleKey: 'tutStepDetSlopeTitle',
-    descPcKey: 'tutStepDetSlopeDescPc',
-    descTouchKey: 'tutStepDetSlopeDescTouch',
-    hintPcKey: 'tutStepDetSlopeHintPc',
-    hintTouchKey: 'tutStepDetSlopeHintTouch',
-    hudTargetPc: 'minimap',
-    hudTargetTouch: 'joy',
-    goalTarget: 2,
-    requiresStandardTank: true,
-    recommendedTargetId: 'close_light',
-  },
-  {
-    id: 'det_hull_angling',
-    titleKey: 'tutStepDetAngleTitle',
-    descPcKey: 'tutStepDetAngleDescPc',
-    descTouchKey: 'tutStepDetAngleDescTouch',
-    hintPcKey: 'tutStepDetAngleHintPc',
-    hintTouchKey: 'tutStepDetAngleHintTouch',
-    hudTargetPc: 'minimap',
-    hudTargetTouch: 'joy',
-    goalTarget: 2,
-    requiresStandardTank: true,
-    recommendedTargetId: 'medium_static',
-  },
-  {
-    id: 'det_recon_zoom',
-    titleKey: 'tutStepDetReconTitle',
-    descPcKey: 'tutStepDetReconDescPc',
-    descTouchKey: 'tutStepDetReconDescTouch',
-    hintPcKey: 'tutStepDetReconHintPc',
-    hintTouchKey: 'tutStepDetReconHintTouch',
-    hudTargetPc: 'rangeBox',
-    hudTargetTouch: 'binoc',
+    extraTargetsTouch: ['zoom', 'fire'],
     goalTarget: 3,
     requiresStandardTank: true,
-    recommendedTargetId: 'moving_far',
+    recommendedTargetId: 'close_light',
   },
   {
-    id: 'det_moving_lead',
-    titleKey: 'tutStepDetMovingTitle',
-    descPcKey: 'tutStepDetMovingDescPc',
-    descTouchKey: 'tutStepDetMovingDescTouch',
-    hintPcKey: 'tutStepDetMovingHintPc',
-    hintTouchKey: 'tutStepDetMovingHintTouch',
+    id: 'cmd_recon_comp',
+    titleKey: 'tutStepCmdCompTitle',
+    descPcKey: 'tutStepCmdCompDescPc',
+    descTouchKey: 'tutStepCmdCompDescTouch',
+    hintPcKey: 'tutStepCmdCompHintPc',
+    hintTouchKey: 'tutStepCmdCompHintTouch',
     hudTargetPc: 'rangeBox',
-    hudTargetTouch: 'rangeBox',
-    goalTarget: 1,
+    extraTargetsPc: ['crosshair'],
+    hudTargetTouch: 'binoc',
+    extraTargetsTouch: ['rangeBox', 'fire'],
+    goalTarget: 3,
     requiresStandardTank: true,
-    recommendedTargetId: 'moving_far',
+    recommendedTargetId: 'medium_static',
   },
   {
-    id: 'det_angle_ricochet',
-    titleKey: 'tutStepDetRicochetTitle',
-    descPcKey: 'tutStepDetRicochetDescPc',
-    descTouchKey: 'tutStepDetRicochetDescTouch',
-    hintPcKey: 'tutStepDetRicochetHintPc',
-    hintTouchKey: 'tutStepDetRicochetHintTouch',
-    hudTargetPc: 'reloadRing',
+    id: 'cmd_armor_ricochet',
+    titleKey: 'tutStepCmdArmorTitle',
+    descPcKey: 'tutStepCmdArmorDescPc',
+    descTouchKey: 'tutStepCmdArmorDescTouch',
+    hintPcKey: 'tutStepCmdArmorHintPc',
+    hintTouchKey: 'tutStepCmdArmorHintTouch',
+    hudTargetPc: 'weakspotHud',
+    extraTargetsPc: ['hitcam', 'reloadRing'],
     hudTargetTouch: 'fire',
+    extraTargetsTouch: ['weakspotHud', 'hitcam'],
     goalTarget: 2,
     requiresStandardTank: true,
     recommendedTargetId: 'angled_armor',
   },
   {
-    id: 'det_critical_modules',
-    titleKey: 'tutStepDetModulesTitle',
-    descPcKey: 'tutStepDetModulesDescPc',
-    descTouchKey: 'tutStepDetModulesDescTouch',
-    hintPcKey: 'tutStepDetModulesHintPc',
-    hintTouchKey: 'tutStepDetModulesHintTouch',
-    hudTargetPc: 'reloadRing',
+    id: 'cmd_modules',
+    titleKey: 'tutStepCmdModulesTitle',
+    descPcKey: 'tutStepCmdModulesDescPc',
+    descTouchKey: 'tutStepCmdModulesDescTouch',
+    hintPcKey: 'tutStepCmdModulesHintPc',
+    hintTouchKey: 'tutStepCmdModulesHintTouch',
+    hudTargetPc: 'hitcam',
+    extraTargetsPc: ['minimap'],
     hudTargetTouch: 'fire',
+    extraTargetsTouch: ['hitcam'],
     goalTarget: 2,
     requiresStandardTank: true,
     recommendedTargetId: 'module_tank',
   },
   {
-    id: 'det_mg_suppression',
-    titleKey: 'tutStepDetMgTitle',
-    descPcKey: 'tutStepDetMgDescPc',
-    descTouchKey: 'tutStepDetMgDescTouch',
-    hintPcKey: 'tutStepDetMgHintPc',
-    hintTouchKey: 'tutStepDetMgHintTouch',
+    id: 'cmd_mg_reload',
+    titleKey: 'tutStepCmdMgTitle',
+    descPcKey: 'tutStepCmdMgDescPc',
+    descTouchKey: 'tutStepCmdMgDescTouch',
+    hintPcKey: 'tutStepCmdMgHintPc',
+    hintTouchKey: 'tutStepCmdMgHintTouch',
     hudTargetPc: 'mgHud',
-    hudTargetTouch: 'mgReload',
+    extraTargetsPc: ['mgMark'],
+    hudTargetTouch: 'mg',
+    extraTargetsTouch: ['mgReload'],
     goalTarget: 2,
     requiresMg: true,
     recommendedTargetId: 'close_light',
   },
   {
-    id: 'det_heavy_mbt',
-    titleKey: 'tutStepDetMbtTitle',
-    descPcKey: 'tutStepDetMbtDescPc',
-    descTouchKey: 'tutStepDetMbtDescTouch',
-    hintPcKey: 'tutStepDetMbtHintPc',
-    hintTouchKey: 'tutStepDetMbtHintTouch',
-    hudTargetPc: 'abilityBadge',
-    hudTargetTouch: 'ability',
-    goalTarget: 2,
-    vehicleId: 'leopard2a7v',
-    recommendedTargetId: 'heavy_mbt',
+    id: 'cmd_moving_lead',
+    titleKey: 'tutStepCmdMovingTitle',
+    descPcKey: 'tutStepCmdMovingDescPc',
+    descTouchKey: 'tutStepCmdMovingDescTouch',
+    hintPcKey: 'tutStepCmdMovingHintPc',
+    hintTouchKey: 'tutStepCmdMovingHintTouch',
+    hudTargetPc: 'rangeBox',
+    extraTargetsPc: ['gunMark'],
+    hudTargetTouch: 'zoom',
+    extraTargetsTouch: ['rangeBox', 'fire'],
+    goalTarget: 1,
+    requiresStandardTank: true,
+    recommendedTargetId: 'moving_far',
   },
   {
     id: 'det_artillery_sight',
@@ -443,6 +282,7 @@ export const DETAILED_STEPS: readonly TutorialStepDef[] = [
     hintTouchKey: 'tutStepDetArtyHintTouch',
     hudTargetPc: 'reloadRing',
     hudTargetTouch: 'sniper',
+    extraTargetsTouch: ['fire'],
     goalTarget: 2,
     vehicleId: 'koalitsiya_sv',
     recommendedTargetId: 'artillery_covered',
@@ -455,7 +295,9 @@ export const DETAILED_STEPS: readonly TutorialStepDef[] = [
     hintPcKey: 'tutStepDetKatyushaHintPc',
     hintTouchKey: 'tutStepDetKatyushaHintTouch',
     hudTargetPc: 'ability2Badge',
-    hudTargetTouch: 'ability',
+    extraTargetsPc: ['reloadRing'],
+    hudTargetTouch: 'sniper',
+    extraTargetsTouch: ['fire'],
     goalTarget: 2,
     vehicleId: 'katyusha',
     recommendedTargetId: 'salvo_left',
@@ -469,6 +311,7 @@ export const DETAILED_STEPS: readonly TutorialStepDef[] = [
     hintTouchKey: 'tutStepDetKstamHintTouch',
     hudTargetPc: 'abilityBadge',
     hudTargetTouch: 'kstam',
+    extraTargetsTouch: ['ability'],
     goalTarget: 2,
     vehicleId: 'k2',
     recommendedTargetId: 'heavy_mbt',
@@ -496,6 +339,7 @@ export const DETAILED_STEPS: readonly TutorialStepDef[] = [
     hintTouchKey: 'tutStepDetSmokeHintTouch',
     hudTargetPc: 'abilityBadge',
     hudTargetTouch: 'ability',
+    extraTargetsTouch: ['fire'],
     goalTarget: 3,
     vehicleId: 'leclerc',
     subStageVehicleId: 'm1a2sep',
@@ -510,17 +354,17 @@ export const DETAILED_STEPS: readonly TutorialStepDef[] = [
     hintPcKey: 'tutStepDetExamHintPc',
     hintTouchKey: 'tutStepDetExamHintTouch',
     hudTargetPc: 'minimap',
+    extraTargetsPc: ['hp'],
     hudTargetTouch: 'fire',
+    extraTargetsTouch: ['minimap'],
     goalTarget: 1,
     duelMode: 'active',
     recommendedTargetId: 'duel_bot',
   },
 ];
 
-export function getTutorialSteps(depth: TutorialDepth): readonly TutorialStepDef[] {
-  if (depth === 'brief') return BRIEF_STEPS;
-  if (depth === 'detailed') return DETAILED_STEPS;
-  return STANDARD_STEPS;
+export function getTutorialSteps(_depth?: TutorialDepth): readonly TutorialStepDef[] {
+  return TUTORIAL_STEPS;
 }
 
 export function resolveStepVehicle(
@@ -546,11 +390,14 @@ export function resolveStepVehicle(
   return originSpec.id;
 }
 
-export function createTutorialSession(depth: TutorialDepth, originTankId: string): TutorialSession {
-  const steps = [...getTutorialSteps(depth)];
+export function createTutorialSession(originTankId: string): TutorialSession;
+export function createTutorialSession(depth: TutorialDepth, originTankId: string): TutorialSession;
+export function createTutorialSession(depthOrOrigin: TutorialDepth | string, maybeOriginTankId?: string): TutorialSession {
+  const originTankId = maybeOriginTankId ?? depthOrOrigin ?? DEFAULT_TANK_ID;
+  const steps = [...TUTORIAL_STEPS];
   const first = steps[0];
   return {
-    depth,
+    depth: 'standard',
     originTankId: getTankSpec(originTankId || DEFAULT_TANK_ID).id,
     steps,
     stepIndex: 0,
@@ -567,10 +414,6 @@ export function getCurrentTutorialStep(session: TutorialSession | null | undefin
     return null;
   }
   return session.steps[session.stepIndex];
-}
-
-export function switchTutorialDepth(session: TutorialSession, nextDepth: TutorialDepth): TutorialSession {
-  return createTutorialSession(nextDepth, session.originTankId);
 }
 
 export function skipTutorialStep(session: TutorialSession): boolean {
@@ -624,7 +467,7 @@ export function applyTutorialEvent(session: TutorialSession, ev: TutorialEvent):
   const prev = session.progress;
 
   switch (step.id) {
-    case 'brief_move_aim': {
+    case 'cmd_circles_aim': {
       if (ev.type === 'move') {
         f.movedDist += Math.max(0, ev.distance);
         f.turretTurnedRad += Math.abs(ev.turretTurnRad);
@@ -635,17 +478,29 @@ export function applyTutorialEvent(session: TutorialSession, ev: TutorialEvent):
       break;
     }
 
-    case 'brief_sniper_shoot': {
-      if (ev.type === 'mode' && ev.mode === 'sniper') f.enteredSniper = true;
-      if (ev.type === 'hit' && !ev.isMg && isEffectiveHit(ev.result)) {
-        f.hitMain = true;
+    case 'cmd_hud_maneuver': {
+      if (ev.type === 'move') {
+        f.movedDist += Math.max(0, ev.distance);
+        f.hullTurnedRad += Math.abs(ev.hullTurnRad);
+        if (f.movedDist >= 10) f.didDrive = true;
+        if (f.hullTurnedRad >= 0.55) f.didHullTurn = true;
       }
-      session.progress = (f.enteredSniper ? 1 : 0) + (f.hitMain ? 1 : 0);
+      session.progress = (f.didDrive ? 1 : 0) + (f.didHullTurn ? 1 : 0);
       break;
     }
 
-    case 'brief_ballistic_comp':
-    case 'std_ballistic_range': {
+    case 'cmd_sniper_zoom': {
+      if (ev.type === 'mode' && ev.mode === 'sniper') f.enteredSniper = true;
+      if (ev.type === 'zoom') f.didZoom = true;
+      if (ev.type === 'hit' && !ev.isMg && isEffectiveHit(ev.result)) {
+        f.hitMain = true;
+      }
+      session.progress = (f.enteredSniper ? 1 : 0) + (f.didZoom ? 1 : 0) + (f.hitMain ? 1 : 0);
+      break;
+    }
+
+    case 'cmd_recon_comp': {
+      if (ev.type === 'mode' && ev.mode === 'binoc') f.enteredBinoc = true;
       if (ev.type === 'comp_toggle' && ev.enabled) f.enabledComp = true;
       if (
         ev.type === 'hit' &&
@@ -655,69 +510,11 @@ export function applyTutorialEvent(session: TutorialSession, ev: TutorialEvent):
       ) {
         f.hitMain = true;
       }
-      session.progress = (f.enabledComp ? 1 : 0) + (f.hitMain ? 1 : 0);
+      session.progress = (f.enteredBinoc ? 1 : 0) + (f.enabledComp ? 1 : 0) + (f.hitMain ? 1 : 0);
       break;
     }
 
-    case 'brief_mg': {
-      if (ev.type === 'mg_fire') f.mgShots += ev.count ?? 1;
-      if (ev.type === 'hit' && ev.isMg) f.mgShots += 2;
-      session.progress = Math.min(step.goalTarget, f.mgShots);
-      break;
-    }
-
-    case 'brief_ability': {
-      if (ev.type === 'ability_use') f.usedAbility = true;
-      session.progress = f.usedAbility ? 1 : 0;
-      break;
-    }
-
-    case 'std_maneuver': {
-      if (ev.type === 'move') {
-        f.movedDist += Math.max(0, ev.distance);
-        f.hullTurnedRad += Math.abs(ev.hullTurnRad);
-        if (f.movedDist >= 14) f.didDrive = true;
-        if (f.hullTurnedRad >= 0.6) f.didHullTurn = true;
-      }
-      session.progress = (f.didDrive ? 1 : 0) + (f.didHullTurn ? 1 : 0);
-      break;
-    }
-
-    case 'std_recon_binoc': {
-      if (ev.type === 'mode' && ev.mode === 'binoc') f.enteredBinoc = true;
-      if (ev.type === 'move') {
-        f.turretTurnedRad += Math.abs(ev.turretTurnRad);
-        if (f.turretTurnedRad >= 0.4) f.didTurretAim = true;
-      }
-      session.progress = (f.enteredBinoc ? 1 : 0) + (f.didTurretAim ? 1 : 0);
-      break;
-    }
-
-    case 'std_sniper_zoom': {
-      if (ev.type === 'mode' && ev.mode === 'sniper') f.enteredSniper = true;
-      if (ev.type === 'zoom') f.didZoom = true;
-      session.progress = (f.enteredSniper ? 1 : 0) + (f.didZoom ? 1 : 0);
-      break;
-    }
-
-    case 'std_armor_hitcam': {
-      if (ev.type === 'hit' && !ev.isMg && isArmorPenResult(ev.result)) {
-        f.gotPen = true;
-      }
-      session.progress = f.gotPen ? 1 : 0;
-      break;
-    }
-
-    case 'std_module_damage': {
-      if (ev.type === 'hit' && !ev.isMg && (ev.result === 'track' || ev.result === 'barrel' || ev.result === 'crit')) {
-        f.moduleHits = 1;
-      }
-      session.progress = f.moduleHits;
-      break;
-    }
-
-    case 'std_ricochet_armor':
-    case 'det_angle_ricochet': {
+    case 'cmd_armor_ricochet': {
       if (ev.type === 'hit' && !ev.isMg) {
         if (ev.result === 'ricochet' || ev.result === 'nopen') {
           f.gotRicochet = true;
@@ -729,59 +526,23 @@ export function applyTutorialEvent(session: TutorialSession, ev: TutorialEvent):
       break;
     }
 
-    case 'std_mg_reload':
-    case 'det_mg_suppression': {
-      const reqShots = step.id === 'det_mg_suppression' ? 16 : 10;
+    case 'cmd_modules': {
+      if (ev.type === 'hit' && !ev.isMg && isModuleResult(ev.result)) {
+        f.moduleHits = Math.min(2, f.moduleHits + 1);
+      }
+      session.progress = f.moduleHits;
+      break;
+    }
+
+    case 'cmd_mg_reload': {
       if (ev.type === 'mg_fire') f.mgShots += ev.count ?? 1;
       if (ev.type === 'hit' && ev.isMg) f.mgShots += 2;
       if (ev.type === 'mg_reload') f.didMgReload = true;
-      session.progress = (f.mgShots >= reqShots ? 1 : 0) + (f.didMgReload ? 1 : 0);
+      session.progress = (f.mgShots >= 10 ? 1 : 0) + (f.didMgReload ? 1 : 0);
       break;
     }
 
-    case 'std_ability_duel': {
-      if (ev.type === 'ability_use') f.usedAbility = true;
-      if (ev.type === 'bot_killed') f.botKilled = true;
-      session.progress = (f.usedAbility ? 1 : 0) + (f.botKilled ? 1 : 0);
-      break;
-    }
-
-    case 'det_slope_depression': {
-      if (ev.type === 'move') {
-        if (Math.abs(ev.pitchRad ?? 0) >= 0.06 || (ev.altitudeDelta ?? 0) >= 2.6) {
-          f.didSlopeClimb = true;
-        }
-      }
-      if (ev.type === 'hit' && !ev.isMg && isEffectiveHit(ev.result)) {
-        f.hitMain = true;
-      }
-      session.progress = (f.didSlopeClimb ? 1 : 0) + (f.hitMain ? 1 : 0);
-      break;
-    }
-
-    case 'det_hull_angling': {
-      if (ev.type === 'move') {
-        const diff = Math.abs(ev.bearingDiffDeg ?? 0);
-        if (diff >= 22 && diff <= 65) {
-          f.didHullAngle = true;
-        }
-      }
-      if (ev.type === 'shot_fired' && f.didHullAngle) {
-        f.didAngledShot = true;
-      }
-      session.progress = (f.didHullAngle ? 1 : 0) + (f.didAngledShot ? 1 : 0);
-      break;
-    }
-
-    case 'det_recon_zoom': {
-      if (ev.type === 'mode' && ev.mode === 'binoc') f.enteredBinoc = true;
-      if (ev.type === 'zoom') f.didZoom = true;
-      if (ev.type === 'comp_toggle' && ev.enabled) f.enabledComp = true;
-      session.progress = (f.enteredBinoc ? 1 : 0) + (f.didZoom ? 1 : 0) + (f.enabledComp ? 1 : 0);
-      break;
-    }
-
-    case 'det_moving_lead': {
+    case 'cmd_moving_lead': {
       if (
         ev.type === 'hit' &&
         !ev.isMg &&
@@ -791,23 +552,6 @@ export function applyTutorialEvent(session: TutorialSession, ev: TutorialEvent):
         f.hitMain = true;
       }
       session.progress = f.hitMain ? 1 : 0;
-      break;
-    }
-
-    case 'det_critical_modules': {
-      if (ev.type === 'hit' && !ev.isMg && isModuleResult(ev.result)) {
-        f.moduleHits = Math.min(2, f.moduleHits + 1);
-      }
-      session.progress = f.moduleHits;
-      break;
-    }
-
-    case 'det_heavy_mbt': {
-      if (ev.type === 'ability_use' && ev.abilityType === 'dm63_apfsds') f.usedAbility = true;
-      if (ev.type === 'hit' && !ev.isMg && isArmorPenResult(ev.result)) {
-        f.gotPen = true;
-      }
-      session.progress = (f.usedAbility ? 1 : 0) + (f.gotPen ? 1 : 0);
       break;
     }
 
@@ -908,6 +652,12 @@ export function formatTutorialStepView(
   const activeTankId = resolveStepVehicle(step, session.originTankId, session.flags);
   const activeTankSpec = getTankSpec(activeTankId);
   const hudTarget = controlMode === 'touch' ? step.hudTargetTouch : step.hudTargetPc;
+  const extraTargets = controlMode === 'touch' ? step.extraTargetsTouch ?? [] : step.extraTargetsPc ?? [];
+  const hudTargets: TutorialHudTarget[] = [];
+  if (hudTarget) hudTargets.push(hudTarget);
+  for (const extra of extraTargets) {
+    if (extra && !hudTargets.includes(extra)) hudTargets.push(extra);
+  }
 
   return {
     step,
@@ -917,6 +667,7 @@ export function formatTutorialStepView(
     desc,
     hint,
     hudTarget,
+    hudTargets,
     activeTankId,
     activeTankName: activeTankSpec.name,
     progress: session.progress,

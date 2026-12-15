@@ -918,7 +918,7 @@ class AudioSys {
 
   private _sched(): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || ctx.state !== 'running') return;
     const bpm = this.musicMode === 'boss' ? 156 : this.musicMode === 'battle' ? 100 : 72;
     const sd = 60 / bpm / 4;
     if (this.nextT < ctx.currentTime - 0.5) this.nextT = ctx.currentTime + 0.04;

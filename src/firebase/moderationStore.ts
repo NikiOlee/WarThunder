@@ -193,9 +193,10 @@ function isPermissionDenied(err: unknown): boolean {
 /* ==================== STARTUP ANNOUNCEMENTS ==================== */
 
 export async function fetchUnseenAnnouncements(uid: string): Promise<AnnouncementItem[]> {
-  if (!auth.currentUser || auth.currentUser.uid !== uid) return [];
+  const user = auth.currentUser;
+  if (!user || user.uid !== uid || !user.emailVerified) return [];
   const annPath = 'announcements';
-  try {
+  const loadOnce = async (): Promise<AnnouncementItem[]> => {
     const q = query(collection(db, annPath), where('active', '==', true), limit(10));
     const snap = await getDocs(q);
     if (snap.empty) return [];
@@ -231,9 +232,20 @@ export async function fetchUnseenAnnouncements(uid: string): Promise<Announcemen
       }
     }
     return unseen;
+  };
+
+  try {
+    return await loadOnce();
   } catch (err) {
     if (isPermissionDenied(err)) {
-      handleFirestoreError(err, OperationType.LIST, annPath);
+      try {
+        await user.getIdToken(true);
+        return await loadOnce();
+      } catch (retryErr) {
+        if (isPermissionDenied(retryErr)) {
+          handleFirestoreError(retryErr, OperationType.LIST, annPath);
+        }
+      }
     }
     return [];
   }

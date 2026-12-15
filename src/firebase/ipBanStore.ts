@@ -248,6 +248,12 @@ async function fetchPublicIpFallback(): Promise<string> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return '';
   }
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  ) {
+    return '';
+  }
   const body = await fetchJsonWithTimeout('https://api.ipify.org?format=json', 2400);
   const candidate = normalizeIpAddress(body?.ip);
   if (candidate && !isPrivateOrLoopbackIp(candidate)) {
@@ -271,7 +277,7 @@ export async function fetchClientIpInfo(force = false): Promise<ClientIpInfo | n
       let serverHash = '';
       let serverMasked = '';
 
-      const serverBody = await fetchJsonWithTimeout('/api/client-ip', 2500);
+      const serverBody = await fetchJsonWithTimeout('/api/client-ip', 4000);
       if (serverBody) {
         serverIp = normalizeIpAddress(serverBody.ip);
         if (isValidSha256Hex(serverBody.ipHash)) serverHash = serverBody.ipHash;

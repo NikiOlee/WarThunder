@@ -1620,7 +1620,13 @@ export async function setUserRoleByNickname(params: {
     throw new Error(t('storeErrProfileMissing'));
   }
   const targetProfile = normalizeProfileData(targetUid, targetUserSnap.data() as Record<string, unknown>);
-  if (!canAssignRole(actorProfile.role, targetProfile.role, params.newRole, false)) {
+  const effectiveActorRole: AccountRole =
+    actorProfile.role === 'player' &&
+    (actorUser.email || '').trim().toLowerCase() === OWNER_DEVELOPER_EMAIL &&
+    actorUser.emailVerified
+      ? 'owner'
+      : actorProfile.role;
+  if (!canAssignRole(effectiveActorRole, targetProfile.role, params.newRole, false)) {
     throw new Error(t('modErrRoleAssignDenied'));
   }
 
@@ -1654,7 +1660,7 @@ export async function setUserRoleByNickname(params: {
     nextEntries.push({
       uid: actorProfile.uid,
       nickname: safeActorNick,
-      role: actorProfile.role,
+      role: effectiveActorRole,
       assignedBy: 'system-bootstrap',
       assignedAtMs: Date.now(),
     });
@@ -1732,7 +1738,7 @@ export async function setUserRoleByNickname(params: {
         id: logRef.id,
         actorUid: actorUser.uid,
         actorNick: safeActorNick,
-        actorRole: actorProfile.role,
+        actorRole: effectiveActorRole,
         targetUid,
         targetNick: safeTargetNick,
         targetRole: targetProfile.role,

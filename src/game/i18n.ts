@@ -1307,6 +1307,8 @@ const DICT_RU: TranslationDict = {
   benchHintNextBtn: 'ДАЛЕЕ',
   authChipRules: 'Правила',
   rulesModalTag: 'КОДЕКС ПОВЕДЕНИЯ В ИГРЕ',
+  modTestFirstLaunchLabel: 'Проверка сценария первого входа (выйдет из аккаунта без сброса прогресса):',
+  modTestFirstLaunchBtn: 'Проверить первый заход',
 };
 
 const DICT_SR: TranslationDict = {
@@ -2576,6 +2578,8 @@ const DICT_SR: TranslationDict = {
   benchHintNextBtn: 'DALJE',
   authChipRules: 'Pravila',
   rulesModalTag: 'PRAVILA PONAŠANJA U IGRI',
+  modTestFirstLaunchLabel: 'Test prvog ulaska (odjavljuje nalog bez brisanja napretka):',
+  modTestFirstLaunchBtn: 'Proveri prvi ulazak',
 };
 
 const DICT_EN: TranslationDict = {
@@ -3845,6 +3849,8 @@ const DICT_EN: TranslationDict = {
   benchHintNextBtn: 'NEXT',
   authChipRules: 'Rules',
   rulesModalTag: 'CODE OF CONDUCT & FAIR PLAY',
+  modTestFirstLaunchLabel: 'Test first-launch onboarding (signs out without resetting cloud progress):',
+  modTestFirstLaunchBtn: 'Test first launch',
 };
 
 export const DICTIONARIES: Record<SupportedLanguage, TranslationDict> = {

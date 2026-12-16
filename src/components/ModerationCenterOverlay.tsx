@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   fetchAdminsList,
   isProfileMutedNow,
+  logoutAccount,
   runAdminCommand,
   setUserRoleByNickname,
   type AdminListEntry,
@@ -83,6 +84,7 @@ import {
   type MuteDurationId,
 } from '../firebase/roles';
 import { t } from '../game/i18n';
+import { applySettingsPatch, settings } from '../game/settings';
 import { getVehiclesByCategory } from '../game/tanks';
 import { formatRoleBadge, formatRoleLabel, roleTagStyle } from './roleFormat';
 
@@ -1462,6 +1464,40 @@ export function ModerationCenterOverlay({
                         : rank >= 8
                           ? t('modScopeAdmin8')
                           : t('modScopeAdmin5')}
+                </div>
+                <div className="mod-ip-row" data-testid="mod-first-launch-row">
+                  <span>{t('modTestFirstLaunchLabel')}</span>
+                  <button
+                    type="button"
+                    className="account-chip-btn"
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        onClose();
+                        await logoutAccount();
+                        applySettingsPatch(
+                          {
+                            languageChosen: false,
+                            rulesAccepted: false,
+                            controlChosen: false,
+                            benchmarkHintSeen: false,
+                            tutorial: {
+                              ...settings.tutorial,
+                              completed: false,
+                              skipped: false,
+                            },
+                          },
+                          true,
+                        );
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    disabled={busy}
+                    data-testid="mod-btn-test-first-launch"
+                  >
+                    {t('modTestFirstLaunchBtn')}
+                  </button>
                 </div>
                 {rank >= 8 && (
                   <div className="mod-ip-row" data-testid="mod-own-ip-row">

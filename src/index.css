@@ -4656,55 +4656,61 @@ body.benchmark-active #dead {
   color: #d5f5cc;
 }
 
-/* Main menu compact account HUD chip (top-right, pointer-safe) */
+/* Main menu compact account HUD chip (top-left, pointer-safe) */
 .account-hud-chip {
   position: fixed;
-  top: 14px;
-  right: 18px;
+  top: 12px;
+  left: 16px;
+  right: auto;
   z-index: 25;
   box-sizing: border-box;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 6px 9px;
   background: rgba(12, 16, 11, 0.9);
   border: 1px solid rgba(154, 140, 96, 0.55);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58);
   pointer-events: auto;
-  max-width: calc(100vw - 24px);
+  width: fit-content;
+  max-width: min(350px, calc(100vw - 32px));
 }
 
 .account-chip-info {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
   min-width: 0;
 }
 
 .account-chip-nick {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: bold;
-  letter-spacing: 1px;
+  letter-spacing: 0.8px;
   color: #ffd27a;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 180px;
+  max-width: 150px;
 }
 
 .account-chip-meta {
-  font-size: 11px;
+  font-size: 10px;
   color: #c2bfa7;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 165px;
 }
 
 .account-role-tag {
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: bold;
-  letter-spacing: 1.2px;
-  padding: 2px 6px;
+  letter-spacing: 1px;
+  padding: 1.5px 5px;
   border: 1px solid #6a7456;
   color: #e4e1cc;
   background: rgba(28, 34, 22, 0.9);
@@ -4727,15 +4733,15 @@ body.benchmark-active #dead {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
 .account-chip-btn {
-  padding: 5px 9px;
+  padding: 4px 7px;
   font-family: inherit;
-  font-size: 10.5px;
-  letter-spacing: 1.4px;
+  font-size: 9.5px;
+  letter-spacing: 0.9px;
   color: #e8e5d2;
   background: rgba(34, 41, 24, 0.92);
   border: 1px solid #626e51;
@@ -5129,10 +5135,11 @@ body.benchmark-active #dead {
   .account-hud-chip {
     position: fixed;
     top: 8px;
-    right: 8px;
+    left: 8px;
+    right: auto;
     padding: 5px 8px;
-    gap: 6px;
-    max-width: calc(100vw - 16px);
+    gap: 4px;
+    max-width: min(300px, calc(100vw - 16px));
   }
 
   .account-chip-meta {

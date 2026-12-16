@@ -267,7 +267,9 @@ export function createUI(h: UIHandlers) {
   const menu = $('menu');
   const panels: Record<string, HTMLElement> = {
     languageSelect: $('languageSelectPanel'),
+    rulesAccept: $('rulesAcceptPanel'),
     controlSelect: $('controlSelectPanel'),
+    benchmarkHint: $('benchmarkHintPanel'),
     main: $('mainPanel'),
     pause: $('pausePanel'),
     settings: $('settingsPanel'),
@@ -302,6 +304,8 @@ export function createUI(h: UIHandlers) {
     updateAllStaticTexts() {},
     renderLanguageCards() {},
     syncAuthUi() {},
+    syncOnboarding() {},
+    noteAuthLanguageChange() {},
     getInspectedTankId(): string | null {
       return null;
     },
@@ -312,6 +316,83 @@ export function createUI(h: UIHandlers) {
   let hangarCategory: VehicleCategory = 'tank';
   let offerFrom = 'main';
   let offerOnboarding = false;
+  let manualLangSwitch = false;
+  let rulesScrolledToBottom = false;
+  let sessionPinnedLang: SupportedLanguage | null = null;
+
+  const rulesScrollBox = document.getElementById('rulesScrollBox');
+  const rulesOkBtn = document.getElementById('bRulesOk') as HTMLButtonElement | null;
+  const rulesStatusEl = document.getElementById('rulesScrollStatus');
+
+  function updateRulesScrollUI(): void {
+    if (!rulesScrollBox || !rulesOkBtn || !rulesStatusEl) return;
+    if (!rulesScrolledToBottom) {
+      const remaining = rulesScrollBox.scrollHeight - rulesScrollBox.clientHeight - rulesScrollBox.scrollTop;
+      if (rulesScrollBox.scrollHeight > 0 && remaining <= 12) {
+        rulesScrolledToBottom = true;
+      }
+    }
+    rulesOkBtn.disabled = !rulesScrolledToBottom;
+    rulesStatusEl.textContent = rulesScrolledToBottom ? t('rulesScrollDone') : t('rulesScrollHint');
+    rulesStatusEl.classList.toggle('ready', rulesScrolledToBottom);
+  }
+
+  rulesScrollBox?.addEventListener('scroll', updateRulesScrollUI);
+
+  function isAuthResolved(): boolean {
+    const st = getAccountSnapshot().status;
+    return st === 'authenticated' || st === 'guest';
+  }
+
+  function resolveOnboardingScreen(): string | null {
+    if (!settings.languageChosen) return 'languageSelect';
+    if (!isAuthResolved()) return null;
+    if (!settings.rulesAccepted) return 'rulesAccept';
+    if (!settings.controlChosen) return 'controlSelect';
+    if (!settings.benchmarkHintSeen) return 'benchmarkHint';
+    if (!settings.tutorial?.completed && !settings.tutorial?.skipped) return 'tutorialOffer';
+    return 'main';
+  }
+
+  function advanceOnboarding(): void {
+    const next = resolveOnboardingScreen();
+    if (next === 'tutorialOffer') {
+      openTutorialOffer('main', true);
+    } else {
+      show(next);
+    }
+  }
+
+  ui.noteAuthLanguageChange = () => {
+    if (sessionPinnedLang !== null && !isAuthResolved()) {
+      sessionPinnedLang = getLanguage();
+    }
+  };
+
+  ui.syncOnboarding = () => {
+    if (sessionPinnedLang && isAuthResolved()) {
+      if (getLanguage() !== sessionPinnedLang) {
+        setSetting('language', sessionPinnedLang);
+        applyDocumentLanguage(sessionPinnedLang);
+        updateAllStaticTexts();
+      }
+    }
+    const cur = ui.currentScreen;
+    if (cur === 'languageSelect' && manualLangSwitch) return;
+    if (
+      cur === null ||
+      cur === 'languageSelect' ||
+      cur === 'rulesAccept' ||
+      cur === 'controlSelect' ||
+      cur === 'benchmarkHint' ||
+      cur === 'tutorialOffer'
+    ) {
+      const expected = resolveOnboardingScreen();
+      if (expected !== cur) {
+        advanceOnboarding();
+      }
+    }
+  };
 
   function syncTutorialMainButton(): void {
     const bTut = document.getElementById('bTutorialMain');
@@ -352,8 +433,9 @@ export function createUI(h: UIHandlers) {
 
     const backBtn = $('bLangBack');
     if (backBtn) {
-      backBtn.style.display = settings.languageChosen ? 'inline-block' : 'none';
-      backBtn.textContent = t('btnDone');
+      backBtn.style.display = 'inline-block';
+      backBtn.classList.toggle('dim', settings.languageChosen);
+      backBtn.textContent = settings.languageChosen ? t('btnDone') : t('rulesOkBtn');
     }
   }
   ui.renderLanguageCards = renderLanguageCards;
@@ -403,7 +485,7 @@ export function createUI(h: UIHandlers) {
     const badgeLangEn = $('badgeLangEn');
     if (badgeLangEn) badgeLangEn.textContent = t('langBadgeSelected', undefined, 'en');
     const bLangBack = $('bLangBack');
-    if (bLangBack) bLangBack.textContent = t('btnDone');
+    if (bLangBack) bLangBack.textContent = settings.languageChosen ? t('btnDone') : t('rulesOkBtn');
 
     // Control Select panel
     const ctrlTag = document.querySelector('#controlSelectPanel .tag');
@@ -489,7 +571,7 @@ export function createUI(h: UIHandlers) {
     const bReset = $('bReset');
     if (bReset) bReset.textContent = t('btnReset');
     const bBack = $('bBack');
-    if (bBack) bBack.textContent = t('btnBack');
+    if (bBack) bBack.textContent = ui.from === 'tutorialOfferOnboarding' ? t('benchHintNextBtn') : t('btnBack');
 
     // Credits Panel
     const creditsH2 = document.querySelector('#creditsPanel h2');
@@ -652,24 +734,39 @@ export function createUI(h: UIHandlers) {
     const cardEl = document.getElementById('tutorialCard');
     setTxt('bTutCollapse', cardEl?.classList.contains('collapsed') ? t('tutBtnExpand') : t('tutBtnCollapse'));
     syncTutorialOfferUI();
+
+    // Onboarding Rules & Benchmark Hint panels
+    setTxt('rulesTitle', t('rulesTitle'));
+    setTxt('rulesTag', t('rulesTag'));
+    setTxt('rulesSecChat', t('rulesSecChat'));
+    setTxt('rulesChatBody', t('rulesChatBody'));
+    setTxt('rulesSecStrict', t('rulesSecStrict'));
+    setTxt('rulesStrictBody', t('rulesStrictBody'));
+    setTxt('rulesSecFairPlay', t('rulesSecFairPlay'));
+    setTxt('rulesFairPlayBody', t('rulesFairPlayBody'));
+    setTxt('rulesOutro', t('rulesOutro'));
+    setTxt('bRulesOk', t('rulesOkBtn'));
+    updateRulesScrollUI();
+
+    setTxt('benchHintTitle', t('benchHintTitle'));
+    setTxt('benchHintTag', t('benchHintTag'));
+    setTxt('benchHintDesc', t('benchHintDesc'));
+    setTxt('bBenchHintGoSettings', t('benchHintGoBtn'));
+    setTxt('bBenchHintNext', t('benchHintNextBtn'));
   }
   ui.updateAllStaticTexts = updateAllStaticTexts;
 
-  function selectLanguage(lang: SupportedLanguage): void {
-    const isFirstLaunch = !settings.languageChosen;
-    setLanguage(lang);
+  function previewLanguage(lang: SupportedLanguage): void {
+    if (!settings.languageChosen) {
+      setSetting('language', lang);
+      applyDocumentLanguage(lang);
+    } else {
+      setLanguage(lang);
+    }
     updateAllStaticTexts();
     renderLanguageCards();
 
-    if (isFirstLaunch) {
-      if (!settings.controlChosen) {
-        show('controlSelect');
-      } else if (!settings.tutorial?.completed && !settings.tutorial?.skipped) {
-        openTutorialOffer('main', true);
-      } else {
-        show('main');
-      }
-    } else {
+    if (settings.languageChosen) {
       if (ui.currentScreen === 'hangar') renderHangar();
       else if (ui.currentScreen === 'history') renderHistory();
       else if (ui.currentScreen === 'settings') renderSettings();
@@ -682,14 +779,23 @@ export function createUI(h: UIHandlers) {
   ui.getInspectedTankId = () => inspectedTankId;
 
   function show(which: string | null): void {
+    if (which === 'tutorialOfferOnboarding') {
+      openTutorialOffer('main', true);
+      return;
+    }
+
     const prevScreen = ui.currentScreen;
     ui.currentScreen = which;
+    if (which !== 'languageSelect') {
+      manualLangSwitch = false;
+    }
     if ((prevScreen === 'hangar') !== (which === 'hangar')) {
       h.onHangarToggle(which === 'hangar');
     }
     if (!which) {
       menu.classList.add('hidden');
       menu.classList.remove('hangar-mode', 'main-showcase');
+      document.body.dataset.screen = '';
       return;
     }
     menu.classList.remove('hidden');
@@ -698,8 +804,25 @@ export function createUI(h: UIHandlers) {
     for (const k in panels) panels[k].classList.toggle('hidden', k !== which);
     document.body.dataset.screen = which;
 
+    if (
+      which === 'languageSelect' ||
+      which === 'rulesAccept' ||
+      which === 'controlSelect' ||
+      which === 'benchmarkHint' ||
+      which === 'tutorialOffer'
+    ) {
+      updateAllStaticTexts();
+    }
+
     if (which === 'languageSelect') {
       renderLanguageCards();
+    } else if (which === 'rulesAccept') {
+      if (prevScreen !== 'rulesAccept') {
+        rulesScrolledToBottom = false;
+        if (rulesScrollBox) rulesScrollBox.scrollTop = 0;
+      }
+      updateRulesScrollUI();
+      requestAnimationFrame(() => updateRulesScrollUI());
     } else if (which === 'controlSelect') {
       const preferTouch = detectTouchDeviceHint();
       $('ctrlRecPc').classList.toggle('hidden', preferTouch);
@@ -792,25 +915,35 @@ export function createUI(h: UIHandlers) {
   // Language buttons
   $('bLangRu').onclick = () => {
     click();
-    selectLanguage('ru');
+    previewLanguage('ru');
   };
   $('bLangSr').onclick = () => {
     click();
-    selectLanguage('sr');
+    previewLanguage('sr');
   };
   $('bLangEn').onclick = () => {
     click();
-    selectLanguage('en');
+    previewLanguage('en');
   };
   $('bLangBack').onclick = () => {
     click();
-    show(ui.from || 'main');
+    if (!settings.languageChosen) {
+      sessionPinnedLang = getLanguage();
+      setSetting('languageChosen', true);
+      updateAllStaticTexts();
+      advanceOnboarding();
+    } else {
+      manualLangSwitch = false;
+      show(ui.from || 'main');
+    }
   };
 
   // Main menu language button
   $('bLang').onclick = () => {
     click();
+    sessionPinnedLang = null;
     ui.from = 'main';
+    manualLangSwitch = true;
     renderLanguageCards();
     show('languageSelect');
   };
@@ -842,23 +975,34 @@ export function createUI(h: UIHandlers) {
     show('tutorialComplete');
   };
 
+  $('bRulesOk').onclick = () => {
+    if (!rulesScrolledToBottom) return;
+    click();
+    sessionPinnedLang = null;
+    setSetting('rulesAccepted', true);
+    advanceOnboarding();
+  };
+
   $('bChoosePc').onclick = () => {
     click();
     applyControlChoice('pc');
-    if (!settings.tutorial?.completed && !settings.tutorial?.skipped) {
-      openTutorialOffer('main', true);
-    } else {
-      show('main');
-    }
+    advanceOnboarding();
   };
   $('bChooseTouch').onclick = () => {
     click();
     applyControlChoice('touch');
-    if (!settings.tutorial?.completed && !settings.tutorial?.skipped) {
-      openTutorialOffer('main', true);
-    } else {
-      show('main');
-    }
+    advanceOnboarding();
+  };
+
+  $('bBenchHintGoSettings').onclick = () => {
+    click();
+    setSetting('benchmarkHintSeen', true);
+    openSettings('tutorialOfferOnboarding', 'graphics');
+  };
+  $('bBenchHintNext').onclick = () => {
+    click();
+    setSetting('benchmarkHintSeen', true);
+    show('tutorialOfferOnboarding');
   };
 
   const bTutMain = document.getElementById('bTutorialMain');
@@ -1817,6 +1961,10 @@ export function createUI(h: UIHandlers) {
     const body = $('tabBody');
     const activeMode = getModeDef(h.getModeId());
     const tabsMap = getLocalizedTabs();
+    const bBack = $('bBack');
+    if (bBack) {
+      bBack.textContent = ui.from === 'tutorialOfferOnboarding' ? t('benchHintNextBtn') : t('btnBack');
+    }
 
     tabs.innerHTML = '';
     for (const id in tabsMap) {

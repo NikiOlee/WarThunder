@@ -1262,6 +1262,51 @@ const DICT_RU: TranslationDict = {
   tutStepDetExamDescTouch: 'Выдаю обратно твой танк — пора сдавать экзамен! Впереди активный бот, который будет отстреливаться. Используй укрытия, ПРИЦЕЛ, способности и добей его. Вперёд за дипломом и серебром!',
   tutStepDetExamHintPc: 'Уничтожь активного учебного бота впереди — используй прицел, укрытия и выцеливай уязвимые зоны!',
   tutStepDetExamHintTouch: 'Маневрируй левым стиком, открывай ПРИЦЕЛ и уничтожь экзаменационного бота!',
+
+  // Onboarding Rules & Benchmark Hint
+  rulesTitle: 'ПРАВИЛА ИГРЫ В ТАНЧИКИ',
+  rulesTag: 'ОЗНАКОМЬТЕСЬ ДО КОНЦА ПЕРЕД НАЧАЛОМ ИГРЫ',
+  rulesSecChat: '💬 ПРАВИЛА ОБЩЕНИЯ В ЧАТЕ',
+  rulesChatBody:
+    '1. Запрещён спам. Наказание: мут на 5 дней.\n' +
+    '2. Запрещён мат:\n' +
+    '   - 1-й раз — бан на 30 минут.\n' +
+    '   - 2-й раз — бан на 1 час.\n' +
+    '   - 3-й и последующие — бан на 1 день.\n' +
+    '   (Бонус: каждая неделя без мата сбрасывает счётчик нарушений назад).\n' +
+    '3. Запрещены оскорбления. За оскорбление игрока — мут на 7 дней. За оскорбление модератора — бан на 1 день + мут на 7 дней.\n' +
+    '4. Неадекватное поведение. Наказание: мут на 10 часов.\n' +
+    '5. Странное общение с игроками. Наказание: мут на 15 минут.\n' +
+    '6. Запрещён рейджбайт (специальные провокации, чтобы вывести других из себя). Наказание: бан на 2 дня.\n' +
+    '7. Запрещены разговоры про школу. Наказание: мут на 1 час. (Правило действует только по воскресеньям, понедельникам и вторникам).\n' +
+    '8. Запрещено просить деньги у админов. Наказание: мут на 5 часов.\n' +
+    '9. Запрещено заводить отношения в игре. Наказание: бан на 1 день + мут на 40 часов.\n' +
+    '10. Запрещены подозрительные ссылки. Отправка странных сайтов в чат карается перманентным баном.',
+  rulesSecStrict: '🚫 СТРОГИЕ ЗАПРЕТЫ',
+  rulesStrictBody:
+    '11. Расизм запрещён. Любые слова на эту тему — бан на 7 дней + мут на 10 дней.\n' +
+    '12. Упоминание национализма запрещено. Наказание: бан на 1 день + мут на 5 дней.\n' +
+    '13. Обсуждение религии и веры запрещено. Любые слова на эту тему — бан на 7 дней + мут на 10 дней.',
+  rulesSecFairPlay: '🎮 ИГРОВОЙ ПРОЦЕСС И ЧЕСТНАЯ ИГРА',
+  rulesFairPlayBody:
+    '14. Запрещены читы, скрипты и эксплоиты. Наказание: перманентный бан (для особо одарённых: перманентный — это навсегда).\n' +
+    '15. Запрещён обход игровых систем. Наказание: бан на 5 дней.\n' +
+    '16. Запрещён багоюз (использование ошибок игры). Наказание: бан на 30 минут.\n' +
+    '17. Запрещён сговор с модераторами (в том числе взятки). Наказание: бан на 5 дней.',
+  rulesOutro:
+    '🤝 И помните: если вы не будете нарушать эти правила, владелец игры лично пожмёт вам руку! Давайте не ссориться и играть честно, ведь мы дружный коллектив!',
+  rulesScrollHint: 'Долистайте правила до конца, чтобы кнопка «ОК» стала доступна.',
+  rulesScrollDone: 'Правила прочитаны — можно продолжать.',
+  rulesOkBtn: 'ОК',
+
+  benchHintTitle: 'НАСТРОЙКА ГРАФИКИ И ТЕСТ ПК',
+  benchHintTag: 'РЕКОМЕНДАЦИЯ ПЕРЕД ПЕРВЫМ БОЕМ',
+  benchHintDesc:
+    'Советуем зайти в настройки графики и пройти тест на мощность компьютера (кнопка «Запустить тест ПК» на вкладке «Графика»). Игра измерит производительность и подберёт оптимальный профиль графики и FPS.',
+  benchHintGoBtn: 'ОТКРЫТЬ НАСТРОЙКИ ГРАФИКИ',
+  benchHintNextBtn: 'ДАЛЕЕ',
+  authChipRules: 'Правила',
+  rulesModalTag: 'КОДЕКС ПОВЕДЕНИЯ В ИГРЕ',
 };
 
 const DICT_SR: TranslationDict = {
@@ -2486,6 +2531,51 @@ const DICT_SR: TranslationDict = {
   tutStepDetExamDescTouch: 'Evo nazad tvog tenka za završni ispit! Aktivni bot je ispred i uzvraća paljbu — koristi zaklone, NIŠAN i sposobnosti da pobediš i uzmeš nagradu!',
   tutStepDetExamHintPc: 'Uništi aktivnog bota u duelu — ugluj trup i gađaj slabe tačke!',
   tutStepDetExamHintTouch: 'Manevriši džojstikom, koristi NIŠAN i uništi ispitnog bota!',
+
+  // Onboarding Rules & Benchmark Hint
+  rulesTitle: 'PRAVILA IGRE U TENKIĆE',
+  rulesTag: 'PROČITAJTE DO KRAJA PRE POČETKA IGRE',
+  rulesSecChat: '💬 PRAVILA KOMUNIKACIJE U ČETU',
+  rulesChatBody:
+    '1. Zabranjen je spam. Kazna: mut na 5 dana.\n' +
+    '2. Zabranjene su psovke:\n' +
+    '   - 1. put — ban na 30 minuta.\n' +
+    '   - 2. put — ban na 1 sat.\n' +
+    '   - 3. put i svaki sledeći — ban na 1 dan.\n' +
+    '   (Bonus: svaka nedelja bez psovki vraća brojač prekršaja unazad).\n' +
+    '3. Zabranjene su uvrede. Za vređanje igrača — mut na 7 dana. Za vređanje moderatora — ban na 1 dan + mut na 7 dana.\n' +
+    '4. Neprimereno ponašanje. Kazna: mut na 10 sati.\n' +
+    '5. Čudno ponašanje u komunikaciji sa igračima. Kazna: mut na 15 minuta.\n' +
+    '6. Zabranjen je rejdžbajt (namerne provokacije da bi se drugi iznervirali). Kazna: ban na 2 dana.\n' +
+    '7. Zabranjeni su razgovori o školi. Kazna: mut na 1 sat. (Pravilo važi samo nedeljom, ponedeljkom i utorkom).\n' +
+    '8. Zabranjeno je tražiti novac od admina. Kazna: mut na 5 sati.\n' +
+    '9. Zabranjeno je započinjati ljubavne veze u igri. Kazna: ban na 1 dan + mut na 40 sati.\n' +
+    '10. Zabranjeni su sumnjivi linkovi. Slanje čudnih sajtova u čet kažnjava se trajnim banom.',
+  rulesSecStrict: '🚫 STROGE ZABRANE',
+  rulesStrictBody:
+    '11. Rasizam je zabranjen. Bilo kakve reči na ovu temu — ban na 7 dana + mut na 10 dana.\n' +
+    '12. Pominjanje nacionalizma je zabranjeno. Kazna: ban na 1 dan + mut na 5 dana.\n' +
+    '13. Rasprava o religiji i veri je zabranjena. Bilo kakve reči na ovu temu — ban na 7 dana + mut na 10 dana.',
+  rulesSecFairPlay: '🎮 TOK IGRE I POŠTENA IGRA',
+  rulesFairPlayBody:
+    '14. Zabranjeni su čitovi, skripte i eksploiti. Kazna: trajni ban (za posebno nadarene: trajni znači zauvek).\n' +
+    '15. Zabranjeno je zaobilaženje sistema igre. Kazna: ban na 5 dana.\n' +
+    '16. Zabranjen je bagjuz (iskorišćavanje grešaka u igri). Kazna: ban na 30 minuta.\n' +
+    '17. Zabranjen je dosluh sa moderatorima (uključujući mito). Kazna: ban na 5 dana.',
+  rulesOutro:
+    '🤝 I zapamtite: ako ne budete kršili ova pravila, vlasnik igre će vam lično pružiti ruku! Hajde da se ne svađamo i igramo pošteno, jer smo složna ekipa!',
+  rulesScrollHint: 'Skrolujte pravila do kraja da biste aktivirali dugme «OK».',
+  rulesScrollDone: 'Pravila su pročitana — možete nastaviti.',
+  rulesOkBtn: 'OK',
+
+  benchHintTitle: 'PODEŠAVANJE GRAFIKE I TEST RAČUNARA',
+  benchHintTag: 'PREPORUKA PRE PRVE BITKE',
+  benchHintDesc:
+    'Preporučujemo da otvorite podešavanja grafike i pokrenete test performansi računara (dugme «Pokreni PC test» u kartici «Grafika»). Igra će automatski odabrati najbolji profil grafike i FPS za vaš uređaj.',
+  benchHintGoBtn: 'OTVORI PODEŠAVANJA GRAFIKE',
+  benchHintNextBtn: 'DALJE',
+  authChipRules: 'Pravila',
+  rulesModalTag: 'PRAVILA PONAŠANJA U IGRI',
 };
 
 const DICT_EN: TranslationDict = {
@@ -3710,6 +3800,51 @@ const DICT_EN: TranslationDict = {
   tutStepDetExamDescTouch: 'Back in your own tank for the final exam! An active opponent ahead maneuvers and fires back — use cover, SCOPE, and abilities to take it down!',
   tutStepDetExamHintPc: 'Defeat the active opponent ahead using cover, hull angling, and weakspot aim!',
   tutStepDetExamHintTouch: 'Keep moving with the thumbstick, use SCOPE, and destroy the exam bot!',
+
+  // Onboarding Rules & Benchmark Hint
+  rulesTitle: 'TANK GAME RULES',
+  rulesTag: 'PLEASE SCROLL TO THE BOTTOM BEFORE CONTINUING',
+  rulesSecChat: '💬 CHAT RULES',
+  rulesChatBody:
+    '1. Spam is forbidden. Penalty: 5-day mute.\n' +
+    '2. Profanity is forbidden:\n' +
+    '   - 1st offense — 30-minute ban.\n' +
+    '   - 2nd offense — 1-hour ban.\n' +
+    '   - 3rd and subsequent offenses — 1-day ban.\n' +
+    '   (Bonus: every clean week without profanity resets your offense counter back).\n' +
+    '3. Insults are forbidden. Insulting a player — 7-day mute. Insulting a moderator — 1-day ban + 7-day mute.\n' +
+    '4. Inadequate / disruptive behavior. Penalty: 10-hour mute.\n' +
+    '5. Weird / creepy interactions with players. Penalty: 15-minute mute.\n' +
+    '6. Ragebaiting (deliberate provocations to make others lose their temper) is forbidden. Penalty: 2-day ban.\n' +
+    '7. Talking about school is forbidden. Penalty: 1-hour mute. (Rule applies only on Sundays, Mondays, and Tuesdays).\n' +
+    '8. Asking admins for money is forbidden. Penalty: 5-hour mute.\n' +
+    '9. Starting romantic relationships in-game is forbidden. Penalty: 1-day ban + 40-hour mute.\n' +
+    '10. Suspicious links are forbidden. Posting shady websites in chat results in a permanent ban.',
+  rulesSecStrict: '🚫 STRICT PROHIBITIONS',
+  rulesStrictBody:
+    '11. Racism is forbidden. Any remarks on this topic — 7-day ban + 10-day mute.\n' +
+    '12. Mentioning nationalism is forbidden. Penalty: 1-day ban + 5-day mute.\n' +
+    '13. Discussing religion and faith is forbidden. Any remarks on this topic — 7-day ban + 10-day mute.',
+  rulesSecFairPlay: '🎮 GAMEPLAY & FAIR PLAY',
+  rulesFairPlayBody:
+    '14. Cheats, scripts, and exploits are forbidden. Penalty: permanent ban (for the extra gifted: permanent means forever).\n' +
+    '15. Bypassing game systems is forbidden. Penalty: 5-day ban.\n' +
+    '16. Bug abuse (exploiting game bugs) is forbidden. Penalty: 30-minute ban.\n' +
+    '17. Colluding with moderators (including bribery) is forbidden. Penalty: 5-day ban.',
+  rulesOutro:
+    '🤝 And remember: if you follow these rules, the game owner will personally shake your hand! Let us avoid arguments and play fair, because we are a friendly community!',
+  rulesScrollHint: 'Scroll through the rules to the bottom to enable the OK button.',
+  rulesScrollDone: 'Rules read — you may continue.',
+  rulesOkBtn: 'OK',
+
+  benchHintTitle: 'GRAPHICS & PC BENCHMARK',
+  benchHintTag: 'RECOMMENDATION BEFORE YOUR FIRST BATTLE',
+  benchHintDesc:
+    'We recommend opening Graphics settings and running the PC performance benchmark (the "Run PC Benchmark" button inside the Graphics tab). The game will test your hardware and pick the optimal graphics and FPS preset.',
+  benchHintGoBtn: 'OPEN GRAPHICS SETTINGS',
+  benchHintNextBtn: 'NEXT',
+  authChipRules: 'Rules',
+  rulesModalTag: 'CODE OF CONDUCT & FAIR PLAY',
 };
 
 export const DICTIONARIES: Record<SupportedLanguage, TranslationDict> = {

@@ -109,6 +109,8 @@ export interface GameSettings {
   touchSens: number;
   controlMode: ControlMode;
   controlChosen: boolean;
+  rulesAccepted: boolean;
+  benchmarkHintSeen: boolean;
   invertY: boolean;
   fov: number;
   fpsLimit: 0 | 30 | 60 | 120;
@@ -176,6 +178,8 @@ export const DEFAULTS: GameSettings = {
   touchSens: 1,
   controlMode: 'pc',
   controlChosen: false,
+  rulesAccepted: false,
+  benchmarkHintSeen: false,
   invertY: false,
   fov: 60,
   fpsLimit: 0,
@@ -304,6 +308,8 @@ export function resetSettings(): void {
   const keepControlChosen = settings.controlChosen;
   const keepLanguage = settings.language;
   const keepLanguageChosen = settings.languageChosen;
+  const keepRulesAccepted = settings.rulesAccepted;
+  const keepBenchmarkHintSeen = settings.benchmarkHintSeen;
   const keepTutorial = normalizeTutorialSettings(settings.tutorial, DEFAULTS.tutorial);
   const d = JSON.parse(JSON.stringify(DEFAULTS)) as GameSettings;
   for (const k in d) {
@@ -315,6 +321,8 @@ export function resetSettings(): void {
   settings.controlChosen = keepControlChosen;
   settings.language = keepLanguage;
   settings.languageChosen = keepLanguageChosen;
+  settings.rulesAccepted = keepRulesAccepted;
+  settings.benchmarkHintSeen = keepBenchmarkHintSeen;
   settings.tutorial = keepTutorial;
   persist();
   emit('*', null);

@@ -407,4 +407,26 @@ test('Extended graphics and benchmark strings exist across all languages', () =>
   }
 });
 
+test('Onboarding rules and benchmark hint strings exist and resetSettings preserves flags', () => {
+  assert.equal(t('rulesTitle', undefined, 'ru'), 'ПРАВИЛА ИГРЫ В ТАНЧИКИ');
+  assert.ok(t('rulesChatBody', undefined, 'ru').includes('10. Запрещены подозрительные ссылки.'));
+  assert.ok(t('rulesStrictBody', undefined, 'ru').includes('11. Расизм запрещён.'));
+  assert.ok(t('rulesFairPlayBody', undefined, 'ru').includes('17. Запрещён сговор с модераторами'));
+  assert.ok(t('rulesOutro', undefined, 'ru').includes('владелец игры лично пожмёт вам руку'));
+
+  setSetting('rulesAccepted', true);
+  setSetting('benchmarkHintSeen', true);
+  setSetting('master', 0.25);
+
+  resetSettings();
+
+  assert.equal(settings.rulesAccepted, true);
+  assert.equal(settings.benchmarkHintSeen, true);
+  assert.equal(settings.master, DEFAULTS.master);
+
+  setSetting('rulesAccepted', DEFAULTS.rulesAccepted);
+  setSetting('benchmarkHintSeen', DEFAULTS.benchmarkHintSeen);
+});
+
+
 

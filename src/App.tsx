@@ -1,337 +1,236 @@
 import { useEffect, useRef } from 'react';
-import { initGame } from './game/engine';
-import { t } from './game/i18n';
-import { createNetHooks } from './net/battleNet';
-import { ErrorBoundary } from './components/ErrorBoundary';
 import { AccountOverlay } from './components/AccountOverlay';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { MultiplayerOverlay } from './components/MultiplayerOverlay';
 import { StartupAnnouncementModal } from './components/StartupAnnouncementModal';
+import { initGame } from './game/engine';
+import { createNetHooks } from './net/battleNet';
+
+const COMMANDER_IMG_SRC = `${import.meta.env.BASE_URL}assets/aistudio/Gemini_Generated_Image_bybowibybowibybo_1_db72e3f2.png`;
 
 export default function App() {
-  const mountRef = useRef<HTMLDivElement | null>(null);
+  const appRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const el = mountRef.current;
-    if (!el) return;
-    let cleanup: (() => void) | undefined;
-    const errEl = document.getElementById('err');
-    if (errEl) {
-      errEl.style.display = 'none';
-      errEl.textContent = '';
-    }
-    try {
-      cleanup = initGame(el, createNetHooks());
-    } catch (err) {
-      console.error('Game initialization failed:', err);
-      const message = err instanceof Error && err.message ? err.message : t('errUiFallback');
-      if (errEl) {
-        errEl.textContent = `${t('errAppTag')}: ${message}`;
-        errEl.style.display = 'block';
-      }
-    }
-    return () => {
-      cleanup?.();
-    };
+    const mountEl = appRef.current;
+    if (!mountEl) return;
+    return initGame(mountEl, createNetHooks());
   }, []);
 
   return (
     <ErrorBoundary>
-      <div id="app" ref={mountRef} data-testid="game-canvas" />
+      <div id="app" ref={appRef} />
       <canvas id="scope" />
       <div id="vignette" />
-      <div id="thermalOverlay" aria-hidden="true">
-        <span className="th-corner tl" />
-        <span className="th-corner tr" />
-        <span className="th-corner bl" />
-        <span className="th-corner br" />
-        <span id="thermalHudTag">FLIR GEN-2 · 8–12 µm</span>
-      </div>
       <div id="crosshair" />
       <div id="gunMark" />
-      <div id="mgMark" data-testid="mg-mark" />
-      <div id="cutsceneOverlay" className="hidden" data-testid="cutscene-overlay" aria-live="polite">
-        <div id="cutsceneTopCaption" data-testid="cutscene-top-caption" />
-        <div id="cutsceneCenterCaption" data-testid="cutscene-center-caption" />
+      <div id="mgMark" />
+
+      <div id="thermalOverlay">
+        <div className="th-corner tl" />
+        <div className="th-corner tr" />
+        <div className="th-corner bl" />
+        <div className="th-corner br" />
+        <div id="thermalHudTag">ТЕПЛОВИЗОР</div>
       </div>
-      <div id="kstamReticle" className="hud hidden" data-testid="kstam-reticle">
+
+      <div id="kstamReticle" className="hud hidden">
         <div id="kstamRing" />
-        <div id="kstamTxt">KSTAM · ЗАХВАТ</div>
-      </div>
-      <canvas id="hitcam" />
-      <canvas id="minimap" className="hud" width={156} height={156} data-testid="minimap" />
-      <div id="mgHud" className="hud" data-testid="mg-hud">
-        <div className="mg-head">
-          <span id="mgKeyLabel">ПУЛЕМЁТ [F]</span>
-          <span id="mgAmmo" data-testid="mg-ammo">
-            100 / 300
-          </span>
-        </div>
-        <div className="mg-bar">
-          <div id="mgBarFill" />
-        </div>
-        <div id="mgStateTxt" className="mg-state">
-          ГОТОВ
-        </div>
-      </div>
-      <div id="apsBadge" className="hud hidden" data-testid="aps-badge">
-        <span id="apsBadgeLbl">КАЗ «TROPHY»</span>
-        <b id="apsBadgeState">ГОТОВ</b>
-      </div>
-      <div id="abilityBadge" className="hud hidden" data-testid="ability-badge">
-        <span id="abilityBadgeLbl">GALIX [E]</span>
-        <b id="abilityBadgeState">ГОТОВ</b>
-      </div>
-      <div id="ability2Badge" className="hud hidden" data-testid="ability2-badge">
-        <span id="ability2BadgeLbl">ШКВАЛ [G]</span>
-        <b id="ability2BadgeState">ГОТОВ</b>
+        <div id="kstamTxt" />
       </div>
 
       <div id="help" className="hud" />
-      <div id="modeLabel" className="hud">
-        ОТ ТРЕТЬЕГО ЛИЦА
-      </div>
-      <div id="modeScore" className="hud" data-testid="mode-score">
-        <span id="modeTitleHud">БОЙ ДО 100 КИЛЛОВ</span>
-        <span className="ms-sep">·</span>
-        <span id="modeScoreTeams">
-          <span className="ms-ally">
-            <span id="msAllyLbl">МЫ</span> <b id="teamAKills">0</b>
-          </span>{' '}
-          <span className="ms-vs">:</span>{' '}
-          <span className="ms-enemy">
-            <b id="teamBKills">0</b> <span id="msEnemyLbl">ВРАГИ</span>
-          </span>{' '}
-          <span className="ms-goal" id="modeGoalHud">
-            / 100
-          </span>
-        </span>
-        <span id="modeScoreSurvival" className="hidden">
-          <span className="ms-timer-lbl" id="msTimerLbl">ОСТАЛОСЬ</span>{' '}
-          <b id="survivalTimerHud" className="ms-timer-val" data-testid="survival-timer">
-            05:00
-          </b>
-          <span className="ms-sep">·</span>
-          <span className="ms-goal" id="survivalKillsHud">
-            ФРАГИ: 0
-          </span>
-        </span>
-      </div>
-      <div id="silverToasts" className="hud" data-testid="silver-toasts" />
+      <div id="modeLabel" className="hud">ОТ 3-ГО ЛИЦА</div>
+      <div id="fps" className="hud" />
+
       <div id="rangeBox" className="hud">
-        <div className="lbl" id="rbRangeLbl">ДИСТАНЦИЯ</div>
-        <div className="big" id="range">
-          ---
+        <div>
+          <span id="rbRangeLbl">ДИСТАНЦИЯ</span>{' '}
+          <span id="range" className="big">---</span>
         </div>
         <div>
-          <span id="rbZoomLbl">ЗУМ</span> <span id="zoom">x1.0</span>
+          <span id="rbZoomLbl">ЗУМ</span> <b id="zoom">x1.0</b> ·{' '}
+          <span id="rbCompLbl">ВЫЧИСЛ.</span> <b id="comp">ВЫКЛ</b>
         </div>
         <div>
-          <span id="rbCompLbl">БАЛЛИСТ. КОМП.</span> <span id="comp">ВЫКЛ</span>
-        </div>
-        <div>
-          <span id="rbMvLbl">СКОРОСТЬ СНАРЯДА</span> <span id="mv">500</span> <span id="rbMvUnit">м/с</span>
+          <span id="rbMvLbl">Н/С</span> <b id="mv">900</b>{' '}
+          <span id="rbMvUnit">м/с</span>
         </div>
       </div>
-      <div id="fps" className="hud">
-        FPS
-      </div>
-      <div id="feed" className="hud" />
+
       <div id="status" className="hud">
         <div className="cell">
-          <div className="big" id="speed">
-            0
-          </div>
-          <div className="lbl" id="statusSpeedLbl">КМ/Ч</div>
+          <div id="speed" className="big">0</div>
+          <div id="statusSpeedLbl" className="lbl">КМ/Ч</div>
         </div>
         <div className="cell">
-          <div className="big" id="gear">
-            N
-          </div>
-          <div className="lbl" id="statusGearLbl">ПЕРЕДАЧА</div>
-        </div>
-        <div id="reloadRing">
-          <span id="reloadTxt">ГОТОВ</span>
+          <div id="gear" className="big">N</div>
+          <div id="statusGearLbl" className="lbl">ПЕРЕД</div>
         </div>
         <div className="cell">
-          <div className="big" id="hullBrg">
-            000
+          <div id="reloadRing">
+            <span id="reloadTxt">ГОТОВ</span>
           </div>
-          <div className="lbl" id="statusHullLbl">КОРПУС</div>
         </div>
         <div className="cell">
-          <div className="big" id="turBrg">
-            000
-          </div>
-          <div className="lbl" id="statusTurretLbl">БАШНЯ</div>
+          <div id="hullBrg" className="big">000</div>
+          <div id="statusHullLbl" className="lbl">КОРПУС</div>
+        </div>
+        <div className="cell">
+          <div id="turBrg" className="big">000</div>
+          <div id="statusTurretLbl" className="lbl">БАШНЯ</div>
         </div>
       </div>
+
       <div id="hp" className="hud">
         <div className="hp-head">
           <span id="hpLbl">ПРОЧНОСТЬ</span>
-          <span id="tankTag" style={{ color: '#ffd27a' }}>
-            Т-55 · 120/120
-          </span>
+          <span id="tankTag">Т-55</span>
         </div>
         <div className="bar">
           <div id="hpFill" />
         </div>
-        <span id="hpKillsLbl">УБИТО</span>{' '}
-        <b id="kills" style={{ color: '#fff' }}>
-          0
-        </b>{' '}
-        &nbsp; <span id="hpAliveLbl">В СТРОЮ</span>{' '}
-        <b id="alive" style={{ color: '#fff' }}>
-          4 v 4
-        </b>
+        <div>
+          <span id="hpKillsLbl">ФРАГИ</span> <b id="kills">0</b> &nbsp;{' '}
+          <span id="hpAliveLbl">В СТРОЮ</span> <b id="alive">5 v 5</b>
+        </div>
       </div>
-      <div id="weakspotHud" className="hud hidden" data-testid="weakspot-hud">
+
+      <canvas id="minimap" className="hud" width={156} height={156} />
+
+      <div id="mgHud" className="hud">
+        <div className="mg-head">
+          <span id="mgKeyLabel">ПУЛЕМЁТ [E]</span>
+          <span id="mgAmmo">150 / 600</span>
+        </div>
+        <div className="mg-bar">
+          <div id="mgBarFill" />
+        </div>
+        <div id="mgStateTxt" className="mg-state">ГОТОВ</div>
+      </div>
+
+      <div id="apsBadge" className="hud hidden">
+        <span id="apsBadgeLbl">КАЗ</span>
+        <b id="apsBadgeState">ГОТОВ</b>
+      </div>
+
+      <div id="abilityBadge" className="hud hidden">
+        <span id="abilityBadgeLbl">СПОСОБНОСТЬ</span>
+        <b id="abilityBadgeState">ГОТОВО</b>
+      </div>
+
+      <div id="ability2Badge" className="hud hidden">
+        <span id="ability2BadgeLbl">СПОСОБНОСТЬ 2</span>
+        <b id="ability2BadgeState">ГОТОВО</b>
+      </div>
+
+      <div id="weakspotHud" className="hud hidden">
         <div className="ws-title">
-          <span id="weakspotHdr">УЯЗВИМЫЕ ЗОНЫ</span>
-          <b id="weakspotTarget">—</b>
+          <span id="weakspotHdr">СЛАБЫЕ ЗОНЫ</span>
+          <span id="weakspotTarget" />
         </div>
         <div id="weakspotRows" className="ws-rows" />
       </div>
+
       <div id="dmgStat" className="hud" />
-      <div
-        id="tutorialCard"
-        className="hud hidden"
-        data-testid="tutorial-card"
-        data-touch-control="true"
-        aria-live="polite"
-      >
-        <div
-          id="tutCommanderBox"
-          className="hidden"
-          data-testid="tut-commander-box"
-          data-touch-control="true"
-        >
-          <div className="tut-cmd-frame">
-            <img
-              id="tutCommanderImg"
-              src="/assets/aistudio/Gemini_Generated_Image_bybowibybowibybo_1_db72e3f2.png"
-              alt="Командир"
-              referrerPolicy="no-referrer"
-            />
-          </div>
-          <div id="tutCommanderTag" className="tut-cmd-tag">
-            КОМАНДИР
-          </div>
-        </div>
-        <div className="tut-head">
-          <div className="tut-head-meta">
-            <span id="tutStepBadge" className="tut-step-badge">
-              ШАГ 1 / 14
-            </span>
-            <span className="tut-meta-sep" aria-hidden="true">
-              ·
-            </span>
-            <span id="tutVehicleBadge" className="tut-vehicle-badge" />
-          </div>
-          <div className="tut-head-actions">
-            <button
-              type="button"
-              className="tut-mini-btn"
-              id="bTutCollapse"
-              data-touch-control="true"
-              data-testid="btn-tut-collapse"
-            >
-              Свернуть
-            </button>
-            <button
-              type="button"
-              className="tut-mini-btn danger"
-              id="bTutExit"
-              data-touch-control="true"
-              data-testid="btn-tut-exit"
-            >
-              В меню
-            </button>
-          </div>
-        </div>
-        <div id="tutTitle" className="tut-title" />
-        <div id="tutBodyWrap" className="tut-body-wrap">
-          <div id="tutDesc" className="tut-desc" data-touch-control="true">
-            <span id="tutDescText" />
-            <span id="tutTypeCursor" className="tut-cursor hidden" aria-hidden="true">
-              ▌
-            </span>
-          </div>
-          <div id="tutHintBox" className="tut-hint" />
-          <div className="tut-foot-row">
-            <div className="tut-progress-row">
-              <div className="tut-progress-track">
-                <div id="tutProgressFill" className="tut-progress-fill" />
-              </div>
-              <span id="tutProgressTxt" className="tut-progress-txt">
-                0 / 2
-              </span>
-            </div>
-            <div className="tut-foot-actions">
-              <button
-                type="button"
-                className="tut-foot-btn"
-                id="bTutHint"
-                data-touch-control="true"
-                data-testid="btn-tut-hint"
-              >
-                Подсказка HUD
-              </button>
-              <button
-                type="button"
-                className="tut-foot-btn"
-                id="bTutSkipStep"
-                data-touch-control="true"
-                data-testid="btn-tut-skip-step"
-              >
-                Пропустить шаг
-              </button>
-            </div>
-          </div>
-        </div>
+      <div id="feed" className="hud" />
+      <div id="silverToasts" className="hud" />
+
+      <div id="modeScore" className="hud">
+        <span id="modeTitleHud">КОМАНДНЫЙ БОЙ</span>
+        <span id="modeScoreTeams">
+          <span className="ms-sep">|</span>
+          <span className="ms-ally">
+            <span id="msAllyLbl">МЫ</span> <b id="teamAKills">0</b>
+          </span>
+          <span className="ms-vs">:</span>
+          <span className="ms-enemy">
+            <b id="teamBKills">0</b> <span id="msEnemyLbl">ВРАГИ</span>
+          </span>
+          <span id="modeGoalHud" className="ms-goal">/ 15</span>
+        </span>
+        <span id="modeScoreSurvival" className="hidden">
+          <span className="ms-sep">|</span>
+          <span id="msTimerLbl" className="ms-timer-lbl">ОСТАЛОСЬ</span>
+          <span id="survivalTimerHud" className="ms-timer-val">00:00</span>
+          <span className="ms-sep">|</span>
+          <span id="survivalKillsHud">0</span>
+        </span>
       </div>
-      <div id="msg" className="hud" />
-      <div id="roundBanner" className="hud hidden" data-testid="round-banner" />
-      <div id="bossBar" className="hud hidden" data-testid="boss-bar">
-        <div className="boss-name">МАУС</div>
+
+      <div id="bossBar" className="hud hidden">
+        <div className="boss-name">MAUS</div>
         <div className="boss-track">
           <div id="bossFill" />
           <div id="bossHpText" className="boss-hp" />
         </div>
         <div className="boss-flame-wrap">
           <div id="bossFlameFill" />
-          <div id="bossFlameText" className="boss-flame-txt">
-            ОГНЕМЁТ
+          <span id="bossFlameText" className="boss-flame-txt">ОГНЕМЁТ</span>
+        </div>
+      </div>
+
+      <div id="roundBanner" className="hud hidden" />
+      <div id="victoryBanner" className="hud hidden" />
+
+      <div id="spectatorBar" className="hud hidden">
+        <div className="spec-title">НАБЛЮДЕНИЕ</div>
+        <div className="spec-target">
+          <span id="specTargetLbl">ЦЕЛЬ</span>: <b id="specTargetName" /> <span id="specTargetHp" />
+        </div>
+        <div className="spec-actions">
+          <button type="button" id="bSpecPrev" className="spec-nav-btn">
+            ◀ ПРЕД.
+          </button>
+          <button type="button" id="bSpecNext" className="spec-nav-btn">
+            СЛЕД. ▶
+          </button>
+        </div>
+        <div className="spec-hint">ЛКМ / ПКМ — переключение</div>
+      </div>
+
+      <div id="msg" className="hud" />
+      <canvas id="hitcam" width={300} height={190} />
+      <div id="dead" />
+
+      <div id="cutsceneOverlay" className="hidden">
+        <div id="cutsceneTopCaption" />
+        <div id="cutsceneCenterCaption" />
+      </div>
+
+      <div id="scoreboard" className="hidden">
+        <div className="sb-card">
+          <div className="sb-head">
+            <div>
+              <div id="sbModeName" className="sb-mode">КОМАНДНЫЙ БОЙ</div>
+              <div className="sb-sub">ТАБЛИЦА СЧЁТА</div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div id="sbTeamScore" className="sb-score" />
+              <button type="button" id="bSbClose" className="sb-close-btn">
+                ЗАКРЫТЬ
+              </button>
+            </div>
+          </div>
+          <div className="sb-cols">
+            <div>
+              <div className="sb-col-title ally">СОЮЗНИКИ</div>
+              <div id="sbTeamA" className="sb-list" />
+            </div>
+            <div>
+              <div className="sb-col-title enemy">ПРОТИВНИКИ</div>
+              <div id="sbTeamB" className="sb-list" />
+            </div>
           </div>
         </div>
       </div>
-      <div id="victoryBanner" className="hud hidden" data-testid="victory-banner" />
-      <div id="spectatorBar" className="hud hidden" data-testid="spectator-bar">
-        <div className="spec-title">РЕЖИМ НАБЛЮДАТЕЛЯ</div>
-        <div className="spec-target">
-          <span id="specTargetLbl">Наблюдение:</span> <b id="specTargetName">—</b> <span id="specTargetHp" />
-        </div>
-        <div className="spec-actions">
-          <button type="button" className="spec-nav-btn" id="bSpecPrev" aria-label="Предыдущий союзник">
-            ◀ ПРЕД
-          </button>
-          <span className="spec-hint">ЛКМ / ← / A — назад · ПКМ / → / D — вперёд · МЫШЬ — обзор</span>
-          <button type="button" className="spec-nav-btn" id="bSpecNext" aria-label="Следующий союзник">
-            СЛЕД ▶
-          </button>
-        </div>
-      </div>
-      <div id="dead" />
 
-      <div id="benchmarkHud" className="hidden" data-testid="benchmark-hud" aria-live="polite">
+      <div id="benchmarkHud" className="hidden">
         <div className="bench-hud-top">
-          <span id="benchHudTitle" className="bench-hud-title">
-            ТЕСТ МОЩНОСТИ ПК · УЛЬТРА
-          </span>
-          <span id="benchTimerTxt" className="bench-hud-timer">
-            0.0 / 16 с
-          </span>
-          <button type="button" className="bench-stop-btn" id="bBenchStop" data-testid="btn-bench-stop">
-            ОСТАНОВИТЬ
+          <div id="benchHudTitle" className="bench-hud-title">БЕНЧМАРК</div>
+          <div id="benchTimerTxt" className="bench-hud-timer">0.0 / 12 с</div>
+          <button type="button" id="bBenchStop" className="bench-stop-btn">
+            СТОП
           </button>
         </div>
         <div className="bench-progress-track">
@@ -357,171 +256,185 @@ export default function App() {
         </div>
       </div>
 
-      <div id="touchHud" className="hud" data-testid="touch-hud">
+      <div id="tutorialCard" className="hud hidden">
+        <div id="tutCommanderBox" className="hidden">
+          <div className="tut-cmd-frame">
+            <img id="tutCommanderImg" src={COMMANDER_IMG_SRC} alt="Командир" />
+          </div>
+          <div id="tutCommanderTag" className="tut-cmd-tag">КОМАНДИР</div>
+        </div>
+        <div className="tut-head">
+          <div className="tut-head-meta">
+            <span id="tutStepBadge" className="tut-step-badge" />
+            <span className="tut-meta-sep">·</span>
+            <span id="tutVehicleBadge" className="tut-vehicle-badge" />
+          </div>
+          <div className="tut-head-actions">
+            <button type="button" id="bTutCollapse" className="tut-mini-btn">
+              Свернуть
+            </button>
+            <button type="button" id="bTutExit" className="tut-mini-btn danger">
+              Выйти
+            </button>
+          </div>
+        </div>
+        <div id="tutTitle" className="tut-title" />
+        <div className="tut-body-wrap">
+          <div id="tutDesc" className="tut-desc">
+            <span id="tutDescText" />
+            <span id="tutTypeCursor" className="tut-cursor">_</span>
+          </div>
+          <div id="tutHintBox" className="tut-hint" />
+          <div className="tut-foot-row">
+            <div className="tut-progress-row">
+              <div className="tut-progress-track">
+                <div id="tutProgressFill" className="tut-progress-fill" />
+              </div>
+              <span id="tutProgressTxt" className="tut-progress-txt">0 / 1</span>
+            </div>
+            <div className="tut-foot-actions">
+              <button type="button" id="bTutHint" className="tut-foot-btn">
+                Подсказка
+              </button>
+              <button type="button" id="bTutSkipStep" className="tut-foot-btn">
+                Пропустить шаг
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="touchHud">
         <div className="touch-top-bar">
-          <button type="button" className="tbtn tbtn-top" id="tBtnScore" data-touch-control="true" data-testid="touch-btn-score">
+          <button type="button" id="tBtnScore" className="tbtn tbtn-top">
             СЧЁТ
           </button>
-          <button type="button" className="tbtn tbtn-top" id="tBtnPause" data-touch-control="true" data-testid="touch-btn-pause">
+          <button type="button" id="tBtnPause" className="tbtn tbtn-top">
             ПАУЗА
           </button>
         </div>
 
-        <div id="touchJoyBase" className="touch-joy-base" data-touch-control="true" data-testid="touch-joystick">
-          <div className="touch-joy-cross" aria-hidden="true" />
+        <div id="touchJoyBase" className="touch-joy-base">
+          <div className="touch-joy-cross" />
           <div id="touchJoyKnob" className="touch-joy-knob" />
         </div>
 
         <div className="touch-actions">
           <div className="touch-sec-row">
-            <button type="button" className="tbtn tbtn-sec hidden" id="tBtnZoom" data-touch-control="true" data-testid="touch-btn-zoom">
-              ЗУМ x1.0
-            </button>
-            <button type="button" className="tbtn tbtn-sec" id="tBtnBinoc" data-touch-control="true" data-testid="touch-btn-binoc">
+            <button type="button" id="tBtnBinoc" className="tbtn tbtn-sec">
               БИНОКЛЬ
             </button>
-            <button type="button" className="tbtn tbtn-sec" id="tBtnSniper" data-touch-control="true" data-testid="touch-btn-sniper">
+            <button type="button" id="tBtnSniper" className="tbtn tbtn-sec">
               ПРИЦЕЛ
             </button>
-            <button type="button" className="tbtn tbtn-sec tbtn-ability hidden" id="tBtnAbility" data-touch-control="true" data-testid="touch-btn-ability">
-              GALIX · ГОТОВ
+            <button type="button" id="tBtnZoom" className="tbtn tbtn-sec hidden">
+              ЗУМ
             </button>
-            <button type="button" className="tbtn tbtn-sec tbtn-ability hidden" id="tBtnAbility2" data-touch-control="true" data-testid="touch-btn-ability2">
-              ШКВАЛ · ГОТОВ
-            </button>
-            <button type="button" className="tbtn tbtn-sec tbtn-ability hidden" id="tBtnKstamLock" data-touch-control="true" data-testid="touch-btn-kstam-lock">
-              ПКМ · ЗАХВАТ
-            </button>
-            <button type="button" className="tbtn tbtn-sec tbtn-reload" id="tBtnMgReload" data-touch-control="true" data-testid="touch-btn-mg-reload">
-              ЛЕНТА R
+            <button type="button" id="tBtnAbility" className="tbtn tbtn-sec tbtn-ability hidden" />
+            <button type="button" id="tBtnAbility2" className="tbtn tbtn-sec tbtn-ability hidden" />
+            <button type="button" id="tBtnKstamLock" className="tbtn tbtn-sec tbtn-ability hidden" />
+            <button type="button" id="tBtnMgReload" className="tbtn tbtn-sec">
+              ЛЕНТА
             </button>
           </div>
           <div className="touch-main-row">
-            <div
-              role="button"
-              tabIndex={0}
-              aria-label="Джойстик пулемёта: удерживайте для огня и ведите для наведения"
-              className="tbtn tbtn-mg touch-mg-pad"
-              id="tBtnMg"
-              data-touch-control="true"
-              data-testid="touch-btn-mg"
-            >
-              <div className="touch-mg-cross" aria-hidden="true" />
+            <button type="button" id="tBtnMg" className="tbtn tbtn-mg">
+              <div className="touch-mg-cross" />
               <div id="tMgJoyKnob" className="touch-mg-knob">
                 <span className="tbtn-label">ПУЛЕМЁТ</span>
-                <span id="tMgAmmoTxt" className="tbtn-sub">
-                  100/400
-                </span>
+                <span id="tMgAmmoTxt" className="tbtn-sub">150/600</span>
               </div>
-            </div>
-            <button type="button" className="tbtn tbtn-fire" id="tBtnFire" data-touch-control="true" data-testid="touch-btn-fire">
-              <span className="tbtn-label">ОГОНЬ</span>
-              <span id="tFireReloadTxt" className="tbtn-sub">
-                ГОТОВ
-              </span>
             </button>
-          </div>
-        </div>
-      </div>
-
-      <div id="scoreboard" className="hidden" data-testid="scoreboard">
-        <div className="sb-card">
-          <div className="sb-head">
-            <div>
-              <div className="sb-mode" id="sbModeName">
-                БОЙ ДО 100 КИЛЛОВ
-              </div>
-              <div className="sb-sub">Таблица счёта · удерживайте TAB или нажмите СЧЁТ</div>
-            </div>
-            <div className="sb-head-right">
-              <div className="sb-score" id="sbTeamScore">
-                МЫ 0 : 0 ВРАГИ (цель: 100)
-              </div>
-              <button type="button" className="sb-close-btn" id="bSbClose" aria-label="Закрыть счёт">
-                ЗАКРЫТЬ
-              </button>
-            </div>
-          </div>
-          <div className="sb-cols">
-            <div className="sb-col">
-              <div className="sb-col-title ally">СОЮЗНИКИ</div>
-              <div id="sbTeamA" className="sb-list" />
-            </div>
-            <div className="sb-col">
-              <div className="sb-col-title enemy">ПРОТИВНИКИ</div>
-              <div id="sbTeamB" className="sb-list" />
-            </div>
+            <button type="button" id="tBtnFire" className="tbtn tbtn-fire">
+              <span className="tbtn-label">ОГОНЬ</span>
+              <span id="tFireReloadTxt" className="tbtn-sub">ГОТОВ</span>
+            </button>
           </div>
         </div>
       </div>
 
       <div id="console">
         <div id="conLog" />
-        <input id="conIn" type="text" autoComplete="off" spellCheck={false} placeholder="команда... (help)" />
+        <input id="conIn" type="text" autoComplete="off" spellCheck={false} />
       </div>
+      <div id="err" />
 
       <div id="menu">
-        <div id="languageSelectPanel" className="panel hidden" data-testid="language-select-panel">
+        <div id="languageSelectPanel" className="panel hidden">
           <h1>IRON &amp; SKY</h1>
-          <div className="tag" id="langTag">ВЫБЕРИТЕ ЯЗЫК</div>
-          <div className="lang-intro" id="langIntro">
-            Выберите удобный язык интерфейса игры. Вы всегда сможете переключить его в главном меню кнопкой «Язык/Language/Jezik».
-          </div>
-          <div className="lang-cards" id="langCards">
-            <button type="button" className="lang-card" id="bLangRu" data-lang="ru" data-testid="lang-card-ru">
-              <span className="lang-card-title">Русский (Россия)</span>
-              <span className="lang-card-badge hidden" id="badgeLangRu">
-                ВЫБРАН
-              </span>
+          <div id="langTag" className="tag">ВЫБОР ЯЗЫКА</div>
+          <div id="langIntro" className="lang-intro" />
+          <div className="lang-cards">
+            <button type="button" id="bLangRu" className="lang-card">
+              <span className="lang-card-title">Русский</span>
+              <span id="badgeLangRu" className="lang-card-badge hidden">ВЫБРАНО</span>
             </button>
-            <button type="button" className="lang-card" id="bLangSr" data-lang="sr" data-testid="lang-card-sr">
-              <span className="lang-card-title">Srpski (latinica) (Srbija)</span>
-              <span className="lang-card-badge hidden" id="badgeLangSr">
-                IZABRANO
-              </span>
+            <button type="button" id="bLangSr" className="lang-card">
+              <span className="lang-card-title">Srpski</span>
+              <span id="badgeLangSr" className="lang-card-badge hidden">IZABRANO</span>
             </button>
-            <button type="button" className="lang-card" id="bLangEn" data-lang="en" data-testid="lang-card-en">
-              <span className="lang-card-title">English (USA)</span>
-              <span className="lang-card-badge hidden" id="badgeLangEn">
-                SELECTED
-              </span>
+            <button type="button" id="bLangEn" className="lang-card">
+              <span className="lang-card-title">English</span>
+              <span id="badgeLangEn" className="lang-card-badge hidden">SELECTED</span>
             </button>
           </div>
-          <div className="foot" style={{ marginTop: '16px' }}>
-            <button type="button" className="btn dim" id="bLangBack" data-testid="btn-lang-back">
-              ГОТОВО
+          <button type="button" id="bLangBack" className="btn dim">
+            ГОТОВО
+          </button>
+        </div>
+
+        <div id="rulesAcceptPanel" className="panel hidden" data-testid="rules-accept-panel">
+          <h2 id="rulesTitle">ПРАВИЛА ИГРЫ В ТАНЧИКИ</h2>
+          <div id="rulesTag" className="tag" />
+          <div id="rulesScrollBox" className="rules-scroll-box" tabIndex={0} data-testid="rules-scroll-box">
+            <div id="rulesSecChat" className="rules-sec-title" />
+            <div id="rulesChatBody" className="rules-sec-body" />
+            <div id="rulesSecStrict" className="rules-sec-title" />
+            <div id="rulesStrictBody" className="rules-sec-body" />
+            <div id="rulesSecFairPlay" className="rules-sec-title" />
+            <div id="rulesFairPlayBody" className="rules-sec-body" />
+            <div id="rulesOutro" className="rules-outro" />
+          </div>
+          <div id="rulesScrollStatus" className="rules-scroll-status" />
+          <button type="button" id="bRulesOk" className="btn" disabled data-testid="btn-rules-ok">
+            ОК
+          </button>
+        </div>
+
+        <div id="controlSelectPanel" className="panel hidden">
+          <h1>IRON &amp; SKY</h1>
+          <div className="tag">ВЫБОР УПРАВЛЕНИЯ</div>
+          <div className="ctrl-intro" />
+          <div className="ctrl-cards">
+            <button type="button" id="bChoosePc" className="ctrl-card">
+              <div className="ctrl-card-head">
+                <div className="ctrl-card-title">ПК (клавиатура и мышь)</div>
+                <span id="ctrlRecPc" className="ctrl-rec hidden">РЕКОМЕНДУЕТСЯ</span>
+              </div>
+              <div className="ctrl-card-desc" />
+            </button>
+            <button type="button" id="bChooseTouch" className="ctrl-card">
+              <div className="ctrl-card-head">
+                <div className="ctrl-card-title">Сенсорный экран</div>
+                <span id="ctrlRecTouch" className="ctrl-rec hidden">РЕКОМЕНДУЕТСЯ</span>
+              </div>
+              <div className="ctrl-card-desc" />
             </button>
           </div>
         </div>
 
-        <div id="controlSelectPanel" className="panel hidden" data-testid="control-select-panel">
-          <h1>IRON &amp; SKY</h1>
-          <div className="tag">ВЫБЕРИТЕ УПРАВЛЕНИЕ</div>
-          <div className="ctrl-intro">
-            Выберите удобный способ управления перед началом игры. Вы всегда сможете переключить его позже в разделе «Управление».
+        <div id="benchmarkHintPanel" className="panel hidden" data-testid="benchmark-hint-panel">
+          <h2 id="benchHintTitle">НАСТРОЙКА ГРАФИКИ И ТЕСТ ПК</h2>
+          <div id="benchHintTag" className="tag" />
+          <div className="bench-hint-card">
+            <div id="benchHintDesc" className="bench-hint-desc" />
           </div>
-          <div className="ctrl-cards">
-            <button type="button" className="ctrl-card" id="bChoosePc" data-testid="choose-pc">
-              <div className="ctrl-card-head">
-                <span className="ctrl-card-title">ПК (КЛАВИАТУРА И МЫШЬ)</span>
-                <span id="ctrlRecPc" className="ctrl-rec hidden">
-                  РЕКОМЕНДУЕТСЯ
-                </span>
-              </div>
-              <div className="ctrl-card-desc">
-                Движение на WASD, обзор и стрельба мышью, пулемёт на F, прицел на Shift, таблица счёта на TAB.
-              </div>
+          <div className="me-actions">
+            <button type="button" id="bBenchHintGoSettings" className="btn" data-testid="btn-bench-hint-settings">
+              ОТКРЫТЬ НАСТРОЙКИ ГРАФИКИ
             </button>
-            <button type="button" className="ctrl-card" id="bChooseTouch" data-testid="choose-touch">
-              <div className="ctrl-card-head">
-                <span className="ctrl-card-title">ТЕЛЕФОН (СЕНСОР)</span>
-                <span id="ctrlRecTouch" className="ctrl-rec hidden">
-                  РЕКОМЕНДУЕТСЯ
-                </span>
-              </div>
-              <div className="ctrl-card-desc">
-                Джойстик движения слева, джойстик пулемёта (огонь + наведение) и кнопка выстрела справа, поворот камеры свайпом в любом месте экрана.
-              </div>
+            <button type="button" id="bBenchHintNext" className="btn dim" data-testid="btn-bench-hint-next">
+              ДАЛЕЕ
             </button>
           </div>
         </div>
@@ -534,72 +447,75 @@ export default function App() {
             </div>
             <div className="menu-top-actions">
               <div className="play-btn-col">
-                <div className="play-easter" id="playEaster">
-                  Кто не одной каточки не сыграл тот пивасик весь пролил!
-                </div>
-                <button type="button" className="btn menu-play-btn" id="bPlay" data-start="true">
+                <div id="playEaster" className="play-easter" />
+                <button type="button" id="bPlay" className="btn menu-play-btn">
                   ИГРАТЬ
                 </button>
               </div>
-              <button type="button" className="btn dim menu-new-btn" id="bNew" style={{ display: 'none' }}>
-                НОВАЯ БИТВА
+              <button type="button" id="bNew" className="btn menu-new-btn" style={{ display: 'none' }}>
+                НОВЫЙ БОЙ
               </button>
             </div>
-            <div className="mapline" id="mapName">
-              Режим: Бой до 100 киллов · Карта: Холмы · Танк: Т-55
-            </div>
+            <div id="mapName" className="mapline" />
           </div>
 
           <div className="menu-flanks">
-            <nav className="menu-rail menu-rail-left" aria-label="Бой и техника">
-              <button type="button" className="btn menu-edge-btn primary-edge" id="bHangar">
+            <div className="menu-rail menu-rail-left">
+              <button type="button" id="bHangar" className="btn menu-edge-btn primary-edge">
                 АНГАР
               </button>
-              <button type="button" className="btn menu-edge-btn" id="bModes">
+              <button type="button" id="bModes" className="btn menu-edge-btn">
                 РЕЖИМЫ
               </button>
-              <button type="button" className="btn menu-edge-btn" id="bMaps">
+              <button type="button" id="bMaps" className="btn menu-edge-btn">
                 КАРТЫ
               </button>
-              <button type="button" className="btn menu-edge-btn" id="bTutorialMain" data-testid="btn-tutorial-main">
+              <button type="button" id="bTutorialMain" className="btn menu-edge-btn">
                 ОБУЧЕНИЕ
               </button>
-            </nav>
-
-            <nav className="menu-rail menu-rail-right" aria-label="Система и статистика">
-              <button type="button" className="btn dim menu-edge-btn" id="bHistory" data-testid="btn-history">
+            </div>
+            <div className="menu-rail menu-rail-right">
+              <button type="button" id="bHistory" className="btn menu-edge-btn">
                 ИСТОРИЯ БОЁВ
               </button>
-              <button type="button" className="btn dim menu-edge-btn" id="bSet">
+              <button type="button" id="bSet" className="btn menu-edge-btn">
                 НАСТРОЙКИ
               </button>
-              <button type="button" className="btn dim menu-edge-btn" id="bCtl">
+              <button type="button" id="bCtl" className="btn menu-edge-btn">
                 УПРАВЛЕНИЕ
               </button>
-              <button type="button" className="btn dim menu-edge-btn" id="bCredits" data-testid="btn-credits">
+              <button type="button" id="bCredits" className="btn menu-edge-btn">
                 ТИТРЫ
               </button>
-              <button type="button" className="btn dim menu-edge-btn" id="bLang" data-testid="btn-lang">
+              <button type="button" id="bLang" className="btn menu-edge-btn">
                 Язык/Language/Jezik
               </button>
-              <button type="button" className="btn menu-edge-btn menu-edge-net" id="bNet" data-testid="btn-net">
-                СЕТЬ · ДРУЗЬЯ
+              <button type="button" id="bNet" className="btn menu-edge-btn menu-edge-net">
+                ОНЛАЙН
               </button>
-            </nav>
+            </div>
           </div>
 
           <div className="menu-bottom-bar">
-            <div className="menu-orbit-hint" id="menuOrbitHint">
-              ЛКМ + мышь — вращать камеру · Колёсико — приблизить
-            </div>
-            <div className="info" id="menuModeInfo">
-              Режим «Бой до 100 киллов»: вы и 3 союзника против 4 ботов на танках Т-55.
-              <br />
-              +50 серебра за килл · +150 за 10 киллов · +300 за 20 киллов · +500 за победу. Читы (sv_cheats) отключены.
-              <br />
-              Консоль настроек: ~ · Таблица счёта: TAB · Таран: -20 ХП
-            </div>
+            <div id="menuOrbitHint" className="menu-orbit-hint" />
+            <div id="menuModeInfo" className="info" />
           </div>
+        </div>
+
+        <div id="mapPanel" className="panel hidden">
+          <h2>ВЫБОР КАРТЫ</h2>
+          <div id="mapCards" />
+          <button type="button" id="bMapsBack" className="btn dim">
+            ГОТОВО
+          </button>
+        </div>
+
+        <div id="modePanel" className="panel hidden">
+          <h2>ВЫБОР РЕЖИМА</h2>
+          <div id="modeCards" />
+          <button type="button" id="bModesBack" className="btn dim">
+            ГОТОВО
+          </button>
         </div>
 
         <div id="hangarScreen" className="hidden">
@@ -607,67 +523,47 @@ export default function App() {
             <div className="hangar-title-wrap">
               <div className="hangar-title-block">
                 <h2 className="hangar-title">АНГАР</h2>
-                <span className="hangar-sub">БОЕВАЯ ТЕХНИКА</span>
+                <div className="hangar-sub">БРОНЕТЕХНИКА</div>
               </div>
-              <div className="hangar-cat-tabs" id="hangarCategoryTabs" role="tablist" aria-label="Категория техники">
-                <button
-                  type="button"
-                  className="hangar-cat-tab active"
-                  id="bHangarTabTanks"
-                  data-category="tank"
-                  role="tab"
-                  aria-selected="true"
-                >
-                  Танки
+              <div className="hangar-cat-tabs">
+                <button type="button" id="bHangarTabTanks" className="hangar-cat-tab active">
+                  ТАНКИ
                 </button>
-                <button
-                  type="button"
-                  className="hangar-cat-tab"
-                  id="bHangarTabArtillery"
-                  data-category="artillery"
-                  role="tab"
-                  aria-selected="false"
-                >
-                  Артиллерия
+                <button type="button" id="bHangarTabArtillery" className="hangar-cat-tab">
+                  АРТИЛЛЕРИЯ
                 </button>
               </div>
             </div>
             <div className="hangar-top-actions">
-              <div className="hangar-silver" id="hangarSilver" data-testid="hangar-silver">
+              <div id="hangarSilver" className="hangar-silver">
                 <span className="hs-label">СЕРЕБРО</span>
-                <b className="hs-val" id="hangarSilverVal">
-                  0
-                </b>
+                <b id="hangarSilverVal" className="hs-val">0</b>
               </div>
-              <button type="button" className="btn dim hangar-back-btn" id="bHangarBack">
-                НАЗАД В МЕНЮ
+              <button type="button" id="bHangarBack" className="btn dim hangar-back-btn">
+                НАЗАД
               </button>
             </div>
           </div>
-
           <div className="hangar-body">
             <div className="hangar-left">
-              <div className="hangar-sec-label">СПИСОК ТЕХНИКИ</div>
+              <div className="hangar-sec-label">ПАРК ТЕХНИКИ</div>
               <div id="hangarList" />
             </div>
-
             <div className="hangar-right-wrap">
-              <div id="hangarHint" className="hangar-hint">
-                Нажмите на танк в списке слева, чтобы открыть характеристики.
-              </div>
-              <div id="hangarInfo" className="hangar-info hidden" data-testid="hangar-info">
+              <div id="hangarHint" className="hangar-hint" />
+              <div id="hangarInfo" className="hangar-info hidden">
                 <div className="hangar-info-head">
-                  <h3 id="hangarTankTitle">Т-55</h3>
-                  <span id="hangarTankRole" className="hangar-info-role" />
+                  <h3 id="hangarTankTitle" />
+                  <div id="hangarTankRole" className="hangar-info-role" />
                 </div>
                 <div className="hangar-info-scroll">
                   <div id="hangarTankDesc" className="hangar-info-desc" />
                   <div id="hangarStats" className="hangar-stats" />
-                  <div id="hangarAbilities" className="hangar-abilities hidden" data-testid="hangar-abilities" />
+                  <div id="hangarAbilities" className="hangar-abilities" />
                 </div>
                 <div className="hangar-info-foot">
                   <div id="hangarEquipStatus" className="hangar-equip-status" />
-                  <button type="button" className="btn hangar-select-btn" id="bHangarSelect">
+                  <button type="button" id="bHangarSelect" className="btn hangar-select-btn">
                     ВЫБРАТЬ
                   </button>
                 </div>
@@ -676,38 +572,42 @@ export default function App() {
           </div>
         </div>
 
-        <div id="mapPanel" className="panel hidden">
-          <h2>ВЫБОР КАРТЫ</h2>
-          <div id="mapCards" />
-          <div className="foot">
-            <button type="button" className="btn dim" id="bMapsBack">
-              ГОТОВО
-            </button>
-          </div>
-        </div>
-
-        <div id="modePanel" className="panel hidden" data-testid="mode-panel">
-          <h2>ВЫБОР РЕЖИМА</h2>
-          <div id="modeCards" />
-          <div className="foot">
-            <button type="button" className="btn dim" id="bModesBack">
-              ГОТОВО
-            </button>
-          </div>
-        </div>
-
-        <div id="historyPanel" className="panel hidden" data-testid="history-panel">
+        <div id="historyPanel" className="panel hidden">
           <h2>ИСТОРИЯ БОЁВ</h2>
-          <div id="historySummary" className="hist-summary" data-testid="history-summary" />
-          <div id="historyEmpty" className="hist-empty hidden" data-testid="history-empty">
-            История боёв пуста. Завершите матч в любом боевом режиме, чтобы увидеть статистику.
+          <div id="historySummary" className="hist-summary" />
+          <div id="historyList" className="hist-list" />
+          <div id="historyEmpty" className="hist-empty hidden">
+            История боёв пока пуста.
           </div>
-          <div id="historyList" className="hist-list" data-testid="history-list" />
           <div className="foot">
-            <button type="button" className="btn dim" id="bHistoryClear" data-testid="history-clear">
-              ОЧИСТИТЬ ИСТОРИЮ
+            <button type="button" id="bHistoryClear" className="btn dim">
+              ОЧИСТИТЬ
             </button>
-            <button type="button" className="btn dim" id="bHistoryBack" data-testid="history-back">
+            <button type="button" id="bHistoryBack" className="btn">
+              НАЗАД
+            </button>
+          </div>
+        </div>
+
+        <div id="creditsPanel" className="panel hidden">
+          <h2>ТИТРЫ</h2>
+          <div id="creditsTag" className="tag" />
+          <div className="credits-card">
+            <div className="credits-row">
+              <span id="creditsArbuzName" className="credits-name" />
+              <span id="creditsArbuzRole" className="credits-role" />
+            </div>
+            <div className="credits-row">
+              <span id="creditsMandarinName" className="credits-name" />
+              <span id="creditsMandarinRole" className="credits-role" />
+            </div>
+            <div className="credits-tools-box">
+              <div id="creditsMadeWithLabel" className="credits-tools-label" />
+              <div id="creditsToolsList" className="credits-tools-list" />
+            </div>
+          </div>
+          <div className="foot">
+            <button type="button" id="bCreditsBack" className="btn">
               НАЗАД
             </button>
           </div>
@@ -715,37 +615,18 @@ export default function App() {
 
         <div id="pausePanel" className="panel hidden">
           <h2>ПАУЗА</h2>
-          <button type="button" className="btn" id="bResume">
+          <button type="button" id="bResume" className="btn">
             ПРОДОЛЖИТЬ
           </button>
-          <button type="button" className="btn dim" id="bPauseSet">
+          <button type="button" id="bPauseSet" className="btn">
             НАСТРОЙКИ
           </button>
-          <button type="button" className="btn dim" id="bTutorialPause" data-testid="btn-tutorial-pause">
+          <button type="button" id="bTutorialPause" className="btn">
             ОБУЧЕНИЕ
           </button>
-          <button type="button" className="btn dim" id="bToMenu">
-            В ГЛАВНОЕ МЕНЮ
+          <button type="button" id="bToMenu" className="btn dim">
+            В МЕНЮ
           </button>
-        </div>
-
-        <div id="matchEndPanel" className="panel hidden" data-testid="match-end-panel">
-          <h2 id="meTitle">ПОБЕДА!</h2>
-          <div className="tag" id="meSub">
-            БОЙ ДО 100 КИЛЛОВ
-          </div>
-          <div id="meSummary" className="me-summary" />
-          <div className="me-actions">
-            <button type="button" className="btn" id="bMeHangar">
-              В АНГАР
-            </button>
-            <button type="button" className="btn dim" id="bMeMenu">
-              В ГЛАВНОЕ МЕНЮ
-            </button>
-            <button type="button" className="btn dim" id="bMeAgain">
-              НОВАЯ БИТВА
-            </button>
-          </div>
         </div>
 
         <div id="settingsPanel" className="panel hidden">
@@ -753,148 +634,97 @@ export default function App() {
           <div id="tabs" />
           <div id="tabBody" />
           <div className="foot">
-            <button type="button" className="btn dim" id="bReset">
+            <button type="button" id="bReset" className="btn dim">
               СБРОС
             </button>
-            <button type="button" className="btn dim" id="bBack">
+            <button type="button" id="bBack" className="btn">
               НАЗАД
             </button>
           </div>
         </div>
 
-        <div id="creditsPanel" className="panel hidden" data-testid="credits-panel">
-          <h2>ТИТРЫ</h2>
-          <div className="tag" id="creditsTag">
-            КОМАНДА ПРОЕКТА
-          </div>
-          <div className="credits-card">
-            <div className="credits-row">
-              <span className="credits-name" id="creditsArbuzName">
-                Арбуз
-              </span>
-              <span className="credits-role" id="creditsArbuzRole">
-                главный вайбкодер
-              </span>
-            </div>
-            <div className="credits-row">
-              <span className="credits-name" id="creditsMandarinName">
-                Мандарин
-              </span>
-              <span className="credits-role" id="creditsMandarinRole">
-                промптер (писатель промтов)
-              </span>
-            </div>
-            <div className="credits-tools-box">
-              <div className="credits-tools-label" id="creditsMadeWithLabel">
-                Сделано при помощи:
-              </div>
-              <div className="credits-tools-list" id="creditsToolsList">
-                Claude Sonnet 5.5 и Gemini 4 Hydrogen
-              </div>
-            </div>
-          </div>
-          <div className="foot">
-            <button type="button" className="btn dim" id="bCreditsBack" data-testid="credits-back">
-              НАЗАД
+        <div id="matchEndPanel" className="panel hidden">
+          <h2 id="meTitle">БОЙ ЗАВЕРШЁН</h2>
+          <div id="meSub" className="tag" />
+          <div id="meSummary" className="me-summary" />
+          <div className="me-actions">
+            <button type="button" id="bMeAgain" className="btn">
+              НОВЫЙ БОЙ
+            </button>
+            <button type="button" id="bMeHangar" className="btn dim">
+              В АНГАР
+            </button>
+            <button type="button" id="bMeMenu" className="btn dim">
+              В МЕНЮ
             </button>
           </div>
         </div>
 
-        <div id="benchmarkResultPanel" className="panel hidden" data-testid="benchmark-result-panel">
-          <h2 id="benchResultTitle">РЕЗУЛЬТАТЫ ТЕСТА ПК</h2>
-          <div className="tag" id="benchResultTag">
-            ПРОЛЁТ ЗАВЕРШЁН · ВЫБЕРИТЕ РЕЖИМ ГРАФИКИ
-          </div>
+        <div id="benchmarkResultPanel" className="panel hidden">
+          <h2 id="benchResultTitle">РЕЗУЛЬТАТ БЕНЧМАРКА</h2>
+          <div id="benchResultTag" className="tag" />
           <div id="benchResultMetrics" className="bench-metrics-grid" />
           <div id="benchRecommendTxt" className="bench-recommend" />
           <div className="bench-profiles">
-            <button type="button" className="bench-prof-btn" id="bBenchMaxFps" data-testid="btn-bench-max-fps">
+            <button type="button" id="bBenchMaxFps" className="bench-prof-btn">
               <div className="bench-prof-head">
-                <span className="bench-prof-title" id="benchTitleMaxFps">
-                  Максимум ФПС
-                </span>
-                <span className="bench-prof-badge hidden" id="benchRecMaxFps">
-                  РЕКОМЕНДУЕМ
-                </span>
+                <span id="benchTitleMaxFps" className="bench-prof-title" />
+                <span id="benchRecMaxFps" className="bench-prof-badge hidden" />
               </div>
-              <div className="bench-prof-desc" id="benchDescMaxFps">
-                Лёгкие тени, отключённая трава и постобработка, масштаб 80%, без лимита FPS.
-              </div>
+              <div id="benchDescMaxFps" className="bench-prof-desc" />
             </button>
-            <button type="button" className="bench-prof-btn" id="bBenchMaxGfx" data-testid="btn-bench-max-gfx">
+            <button type="button" id="bBenchMaxGfx" className="bench-prof-btn">
               <div className="bench-prof-head">
-                <span className="bench-prof-title" id="benchTitleMaxGfx">
-                  Максимальная графика
-                </span>
-                <span className="bench-prof-badge hidden" id="benchRecMaxGfx">
-                  РЕКОМЕНДУЕМ
-                </span>
+                <span id="benchTitleMaxGfx" className="bench-prof-title" />
+                <span id="benchRecMaxGfx" className="bench-prof-badge hidden" />
               </div>
-              <div className="bench-prof-desc" id="benchDescMaxGfx">
-                Ультра-тени 4096px, мягкая фильтрация, максимум травы, частиц, отражений и свечения.
-              </div>
+              <div id="benchDescMaxGfx" className="bench-prof-desc" />
             </button>
-            <button type="button" className="bench-prof-btn" id="bBench60Fps" data-testid="btn-bench-60-fps">
+            <button type="button" id="bBench60Fps" className="bench-prof-btn">
               <div className="bench-prof-head">
-                <span className="bench-prof-title" id="benchTitle60Fps">
-                  60 ФПС
-                </span>
-                <span className="bench-prof-badge hidden" id="benchRec60Fps">
-                  РЕКОМЕНДУЕМ
-                </span>
+                <span id="benchTitle60Fps" className="bench-prof-title" />
+                <span id="benchRec60Fps" className="bench-prof-badge hidden" />
               </div>
-              <div className="bench-prof-desc" id="benchDesc60Fps">
-                Автоподбор качества под ваш ПК со стабильной фиксацией 60 кадров/с.
-              </div>
+              <div id="benchDesc60Fps" className="bench-prof-desc" />
             </button>
           </div>
           <div className="foot">
-            <button type="button" className="btn dim" id="bBenchBack" data-testid="btn-bench-back">
-              Назад в настройки
+            <button type="button" id="bBenchBack" className="btn dim">
+              НАЗАД В НАСТРОЙКИ
             </button>
           </div>
         </div>
 
-        <div id="tutorialOfferPanel" className="panel hidden" data-testid="tutorial-offer-panel">
-          <h2 id="tutOfferTitle">УЧЕБНЫЙ ПОЛИГОН</h2>
-          <div className="tag" id="tutOfferTag">
-            ИНСТРУКТАЖ ОТ КОМАНДИРА · ПОЛИГОН
-          </div>
+        <div id="tutorialOfferPanel" className="panel hidden">
+          <h2 id="tutOfferTitle">КУРС МОЛОДОГО ТАНКИСТА</h2>
+          <div id="tutOfferTag" className="tag" />
           <div className="tut-offer-commander">
             <div className="tut-offer-avatar">
-              <img
-                src="/assets/aistudio/Gemini_Generated_Image_bybowibybowibybo_1_db72e3f2.png"
-                alt="Командир"
-                referrerPolicy="no-referrer"
-              />
+              <img src={COMMANDER_IMG_SRC} alt="Командир" />
             </div>
-            <div id="tutOfferIntro" className="tut-offer-intro">
-              Здравия желаю, боец! Залезай в башню — я за пару минут покажу, что тут за кружочки на экране, куда жмякать, как не отхватить рикошетом в лоб и как жахнуть с «Катюши».
-            </div>
+            <div id="tutOfferIntro" className="tut-offer-intro" />
           </div>
-          <div className="foot">
-            <button type="button" className="btn" id="bTutOfferStart" data-testid="btn-tut-offer-start">
+          <div className="me-actions">
+            <button type="button" id="bTutOfferStart" className="btn">
               НАЧАТЬ ОБУЧЕНИЕ
             </button>
-            <button type="button" className="btn dim" id="bTutOfferSkipOrBack" data-testid="btn-tut-offer-skip">
+            <button type="button" id="bTutOfferSkipOrBack" className="btn dim">
               ПРОПУСТИТЬ
             </button>
           </div>
         </div>
 
-        <div id="tutorialCompletePanel" className="panel hidden" data-testid="tutorial-complete-panel">
-          <h2 id="tutCompleteTitle">ОБУЧЕНИЕ ПРОЙДЕНО!</h2>
-          <div className="tag" id="tutCompleteTag">
-            УЧЕБНЫЙ ПОЛИГОН · КУРС ЗАВЕРШЁН
-          </div>
+        <div id="tutorialCompletePanel" className="panel hidden">
+          <h2 id="tutCompleteTitle">ОБУЧЕНИЕ ЗАВЕРШЕНО</h2>
+          <div id="tutCompleteTag" className="tag" />
           <div id="tutCompleteMsg" className="tut-complete-msg" />
           <div id="tutCompleteRewardBox" className="tut-complete-reward" />
-          <div className="foot">
-            <button type="button" className="btn" id="bTutCompleteReplay" data-testid="btn-tut-complete-replay">
-              ПРОЙТИ ЕЩЁ РАЗ
+          <div className="me-actions">
+            <button type="button" id="bTutCompleteReplay" className="btn">
+              ПРОЙТИ СНОВА
             </button>
-            <button type="button" className="btn dim" id="bTutCompleteMenu" data-testid="btn-tut-complete-menu">
-              В ГЛАВНОЕ МЕНЮ
+            <button type="button" id="bTutCompleteMenu" className="btn dim">
+              В МЕНЮ
             </button>
           </div>
         </div>
@@ -903,7 +733,6 @@ export default function App() {
       <AccountOverlay />
       <MultiplayerOverlay />
       <StartupAnnouncementModal />
-      <div id="err" />
     </ErrorBoundary>
   );
 }

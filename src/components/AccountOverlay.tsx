@@ -29,7 +29,7 @@ import {
 } from '../firebase/ipBanStore';
 import { getRoleRank, type ModerationTabId } from '../firebase/roles';
 import { getLanguage, setLanguage, t } from '../game/i18n';
-import { onSettings, type SupportedLanguage } from '../game/settings';
+import { onSettings, settings, type SupportedLanguage } from '../game/settings';
 import { ModerationCenterOverlay } from './ModerationCenterOverlay';
 import { formatRoleBadge, formatRoleLabel, roleTagStyle } from './roleFormat';
 
@@ -37,8 +37,11 @@ type AuthViewMode = 'login' | 'register' | 'reset';
 
 export function AccountOverlay() {
   const [snap, setSnap] = useState<AccountSnapshot>(() => getAccountSnapshot());
-  const [authMode, setAuthMode] = useState<AuthViewMode>('login');
+  const [authMode, setAuthMode] = useState<AuthViewMode>(() =>
+    getSavedAccounts().length > 0 ? 'login' : 'register',
+  );
   const [lang, setLang] = useState<SupportedLanguage>(() => getLanguage());
+  const [languageChosen, setLanguageChosen] = useState<boolean>(() => settings.languageChosen);
   const [inBattle, setInBattle] = useState(false);
 
   // Form fields
@@ -58,6 +61,7 @@ export function AccountOverlay() {
 
   // Profile & Moderation Center modals
   const [profileOpen, setProfileOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [switchTarget, setSwitchTarget] = useState<SavedAccountEntry | null>(null);
   const [switchPassword, setSwitchPassword] = useState('');
   const [modOpen, setModOpen] = useState(false);
@@ -71,6 +75,7 @@ export function AccountOverlay() {
       setIpBan(nextIp);
       if (nextIp.active) {
         setProfileOpen(false);
+        setRulesOpen(false);
         setModOpen(false);
         document.body.dataset.auth = 'ip_banned';
       }
@@ -87,6 +92,9 @@ export function AccountOverlay() {
         setSwitchTarget(null);
         setSwitchPassword('');
         setModOpen(false);
+        if (next.status !== 'guest') {
+          setRulesOpen(false);
+        }
       }
     });
     return () => {
@@ -98,6 +106,7 @@ export function AccountOverlay() {
   useEffect(() => {
     return onSettings((k) => {
       if (k === 'language' || k === '*') setLang(getLanguage());
+      if (k === 'languageChosen' || k === '*') setLanguageChosen(settings.languageChosen);
     });
   }, []);
 
@@ -111,6 +120,7 @@ export function AccountOverlay() {
       setInBattle(!isMenuShowcase);
       if (!isMenuShowcase) {
         setProfileOpen(false);
+        setRulesOpen(false);
         setModOpen(false);
       }
     };
@@ -425,8 +435,11 @@ export function AccountOverlay() {
     );
   }
 
-  // 1. Unauthenticated / Verification / Loading gate (Guest skips gate and plays offline)
+  // 1. Unauthenticated / Verification / Loading gate (wait until Step 1 language choice completes)
   if (snap.status !== 'authenticated' && snap.status !== 'guest') {
+    if (!languageChosen) {
+      return null;
+    }
     return (
       <div className="auth-gate" data-testid="auth-gate">
         <div className="panel auth-panel" data-testid="auth-panel">
@@ -774,6 +787,19 @@ export function AccountOverlay() {
               >
                 {t('authBtnHaveAccount')}
               </button>
+
+              <div className="auth-guest-divider">
+                <button
+                  type="button"
+                  className="btn dim auth-guest-btn"
+                  onClick={handleGuestEnter}
+                  disabled={busy}
+                  data-testid="btn-guest-login"
+                >
+                  {t('authBtnGuestLogin')}
+                </button>
+                <div className="auth-guest-note">{t('authGuestLoginHint')}</div>
+              </div>
             </form>
           )}
 
@@ -824,6 +850,35 @@ export function AccountOverlay() {
     );
   }
 
+  const rulesModal =
+    rulesOpen && !inBattle ? (
+      <div className="auth-gate modal-layer" data-testid="rules-modal">
+        <div className="panel auth-panel rules-modal-panel">
+          <h2>{t('rulesTitle')}</h2>
+          <div className="tag">{t('rulesModalTag')}</div>
+          <div className="rules-scroll-box rules-modal-scroll" tabIndex={0}>
+            <div className="rules-sec-title">{t('rulesSecChat')}</div>
+            <div className="rules-sec-body">{t('rulesChatBody')}</div>
+            <div className="rules-sec-title">{t('rulesSecStrict')}</div>
+            <div className="rules-sec-body">{t('rulesStrictBody')}</div>
+            <div className="rules-sec-title">{t('rulesSecFairPlay')}</div>
+            <div className="rules-sec-body">{t('rulesFairPlayBody')}</div>
+            <div className="rules-outro">{t('rulesOutro')}</div>
+          </div>
+          <div className="foot">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setRulesOpen(false)}
+              data-testid="btn-rules-modal-close"
+            >
+              {t('btnClose')}
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null;
+
   if (snap.status === 'guest') {
     return (
       <>
@@ -841,6 +896,19 @@ export function AccountOverlay() {
               <button
                 type="button"
                 className="account-chip-btn"
+                onClick={() => {
+                  clearAlerts();
+                  setProfileOpen(false);
+                  setModOpen(false);
+                  setRulesOpen(true);
+                }}
+                data-testid="btn-open-rules"
+              >
+                {t('authChipRules')}
+              </button>
+              <button
+                type="button"
+                className="account-chip-btn"
                 onClick={handleLogout}
                 disabled={busy}
                 data-testid="btn-guest-signin"
@@ -850,6 +918,7 @@ export function AccountOverlay() {
             </div>
           </div>
         )}
+        {rulesModal}
       </>
     );
   }
@@ -896,6 +965,7 @@ export function AccountOverlay() {
                 setSwitchTarget(null);
                 setSwitchPassword('');
                 setProfileOpen(true);
+                setRulesOpen(false);
                 setModOpen(false);
               }}
               data-testid="btn-open-profile"
@@ -905,7 +975,10 @@ export function AccountOverlay() {
             <button
               type="button"
               className="account-chip-btn"
-              onClick={() => openModerationCenter('contests')}
+              onClick={() => {
+                setRulesOpen(false);
+                openModerationCenter('contests');
+              }}
               data-testid="btn-open-center"
             >
               {t('authChipCenter')}
@@ -914,12 +987,28 @@ export function AccountOverlay() {
               <button
                 type="button"
                 className="account-chip-btn admin"
-                onClick={() => openModerationCenter('moderation')}
+                onClick={() => {
+                  setRulesOpen(false);
+                  openModerationCenter('moderation');
+                }}
                 data-testid="btn-open-admin"
               >
                 {t('authChipAdmin')}
               </button>
             )}
+            <button
+              type="button"
+              className="account-chip-btn"
+              onClick={() => {
+                clearAlerts();
+                setProfileOpen(false);
+                setModOpen(false);
+                setRulesOpen(true);
+              }}
+              data-testid="btn-open-rules"
+            >
+              {t('authChipRules')}
+            </button>
             <button
               type="button"
               className="account-chip-btn logout"
@@ -1120,6 +1209,8 @@ export function AccountOverlay() {
           </div>
         </div>
       )}
+
+      {rulesModal}
 
       <ModerationCenterOverlay
         open={modOpen}

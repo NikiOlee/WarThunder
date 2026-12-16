@@ -900,12 +900,21 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   }
 
   const unsubSettings = onSettings((k) => {
-    if (k === 'language') {
+    if (k === 'language' || k === '*') {
+      if (k === 'language') {
+        ui.noteAuthLanguageChange();
+      }
       applyDocumentLanguage();
       ui.updateAllStaticTexts();
       updateHelp();
       tank.name = getPlayerTankDisplayName();
-      ui.show(ui.currentScreen);
+      if (k === '*') {
+        if (state === 'menu' && !hangarOpen) {
+          ui.syncOnboarding();
+        }
+      } else if (ui.currentScreen) {
+        ui.show(ui.currentScreen);
+      }
     }
     if (k === 'controlMode' || k === '*') {
       document.body.dataset.control = settings.controlMode;
@@ -2349,10 +2358,20 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
 
   document.body.dataset.state = 'title';
   document.body.dataset.control = settings.controlMode;
+  const bootAuthStatus = getAccountSnapshot().status;
+  const bootAuthResolved = bootAuthStatus === 'authenticated' || bootAuthStatus === 'guest';
   if (!settings.languageChosen) {
     ui.show('languageSelect');
+  } else if (!bootAuthResolved) {
+    ui.show(null);
+  } else if (!settings.rulesAccepted) {
+    ui.show('rulesAccept');
   } else if (!settings.controlChosen) {
     ui.show('controlSelect');
+  } else if (!settings.benchmarkHintSeen) {
+    ui.show('benchmarkHint');
+  } else if (!settings.tutorial?.completed && !settings.tutorial?.skipped) {
+    ui.openTutorialOffer('main', true);
   } else {
     ui.show('main');
   }
@@ -5392,8 +5411,16 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
           }
         }
       }
-      if (state === 'menu' && ui.currentScreen) {
-        ui.show(ui.currentScreen);
+      const becameSignedIn =
+        (accSnap.status === 'authenticated' && lastAuthStatus !== 'authenticated') ||
+        (accSnap.status === 'guest' && lastAuthStatus !== 'guest');
+      if (state === 'menu' && !hangarOpen) {
+        if (becameSignedIn || !ui.currentScreen) {
+          ui.syncOnboarding();
+        }
+        if (ui.currentScreen) {
+          ui.show(ui.currentScreen);
+        }
       }
       if (
         accSnap.status === 'authenticated' &&
@@ -5409,12 +5436,15 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       tank.name = getPlayerTankDisplayName();
       ui.refreshSilver();
       ui.syncAuthUi();
+      const wasSignedIn = lastAuthStatus === 'authenticated' || lastAuthStatus === 'guest';
       if (state !== 'menu') {
         matchEnded = true;
         battleStarted = false;
         toMenu();
-      } else if (ui.currentScreen && ui.currentScreen !== 'main' && accSnap.status === 'unauthenticated') {
-        ui.show('main');
+      } else if (wasSignedIn && accSnap.status === 'unauthenticated') {
+        ui.show(settings.languageChosen ? null : 'languageSelect');
+      } else if (state === 'menu' && !hangarOpen && settings.languageChosen) {
+        ui.show(null);
       }
     }
     lastAuthStatus = accSnap.status;

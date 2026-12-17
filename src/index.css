@@ -941,30 +941,30 @@ body.bombardment-active #modeLabel {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  width: 244px;
+  width: 262px;
   pointer-events: none;
 }
 
 .menu-edge-btn {
   width: 100%;
+  box-sizing: border-box;
   margin: 0 !important;
-  padding: 11px 16px !important;
-  font-size: 13px !important;
-  letter-spacing: 2px !important;
+  padding: 11px 14px !important;
+  font-size: 12.5px !important;
+  letter-spacing: 1.8px !important;
   background: rgba(13, 17, 13, 0.86) !important;
   border: 1px solid rgba(126, 134, 96, 0.65) !important;
   color: #e6e2cf !important;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52);
   pointer-events: auto;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.2;
   transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
 
 #bLang {
-  font-size: 12px !important;
-  letter-spacing: 1px !important;
+  font-size: 11.5px !important;
+  letter-spacing: 0.9px !important;
 }
 
 .menu-rail-left .menu-edge-btn {
@@ -1028,13 +1028,70 @@ body.bombardment-active #modeLabel {
 }
 
 .panel {
+  box-sizing: border-box;
   width: min(560px, 92vw);
-  max-height: 92vh;
+  max-height: min(92vh, calc(100dvh - 16px));
   overflow: auto;
-  padding: 30px 36px;
+  padding: 26px 32px;
   background: rgba(14, 18, 12, 0.92);
   border: 1px solid #5f6b50;
   box-shadow: 0 0 40px #000;
+}
+
+#modePanel:not(.hidden),
+#mapPanel:not(.hidden),
+#settingsPanel:not(.hidden),
+#historyPanel:not(.hidden),
+#benchmarkResultPanel:not(.hidden),
+#rulesAcceptPanel:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#modePanel > h2,
+#mapPanel > h2,
+#settingsPanel > h2,
+#settingsPanel > #tabs,
+#settingsPanel > .foot,
+#historyPanel > h2,
+#historyPanel > .hist-summary,
+#historyPanel > .foot,
+#benchmarkResultPanel > h2,
+#benchmarkResultPanel > .tag,
+#benchmarkResultPanel > .bench-metrics-grid,
+#benchmarkResultPanel > .bench-recommend,
+#benchmarkResultPanel > .foot,
+#rulesAcceptPanel > h2,
+#rulesAcceptPanel > .tag,
+#rulesAcceptPanel > .rules-scroll-status,
+#rulesAcceptPanel > #bRulesOk,
+#modePanel > #bModesBack,
+#mapPanel > #bMapsBack {
+  flex-shrink: 0;
+}
+
+#modeCards,
+#mapCards,
+#tabBody,
+#historyList,
+.bench-profiles {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+#modePanel > #bModesBack,
+#mapPanel > #bMapsBack {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+#settingsPanel > .foot,
+#historyPanel > .foot,
+#benchmarkResultPanel > .foot {
+  margin-top: 14px;
 }
 
 .panel h1 {
@@ -1270,6 +1327,7 @@ select {
 }
 
 .mapcard {
+  box-sizing: border-box;
   display: block;
   width: 100%;
   text-align: left;
@@ -1432,6 +1490,7 @@ select {
 }
 
 .hangar-left {
+  box-sizing: border-box;
   width: min(312px, 34vw);
   max-height: 100%;
   display: flex;
@@ -1460,6 +1519,7 @@ select {
 }
 
 .hangar-item {
+  box-sizing: border-box;
   display: block;
   width: 100%;
   text-align: left;
@@ -1483,9 +1543,10 @@ select {
 
 .hi-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   margin-bottom: 6px;
 }
 
@@ -1539,6 +1600,7 @@ select {
 }
 
 .hangar-info {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   max-height: 100%;
@@ -2323,6 +2385,7 @@ body[data-net="1"] #modeScore {
 
 /* ---- mode selector & locked settings ---- */
 .modecard {
+  box-sizing: border-box;
   display: block;
   width: 100%;
   text-align: left;
@@ -3336,11 +3399,69 @@ body.play[data-control="touch"] #weakspotHud {
 }
 
 /* ---- responsive mobile / compact layouts ---- */
+
+@media (max-width: 960px) and (min-height: 541px) {
+  body.play[data-control="touch"] #modeLabel {
+    display: none;
+  }
+
+  body.play[data-control="touch"] #modeScore {
+    top: max(6px, env(safe-area-inset-top));
+    padding: 2px 9px;
+    font-size: 10px;
+  }
+
+  body.play[data-control="touch"] #minimap {
+    top: calc(max(6px, env(safe-area-inset-top)) + 32px);
+  }
+
+  body.play[data-control="touch"] #hp {
+    top: calc(max(6px, env(safe-area-inset-top)) + 32px);
+  }
+
+  body.play[data-control="touch"] #apsBadge,
+  body.play[data-control="touch"] #abilityBadge {
+    top: calc(max(6px, env(safe-area-inset-top)) + 86px);
+  }
+
+  body.play[data-control="touch"] #ability2Badge {
+    top: calc(max(6px, env(safe-area-inset-top)) + 112px);
+  }
+
+  body.play[data-control="touch"] #dmgStat {
+    top: calc(max(6px, env(safe-area-inset-top)) + 132px);
+  }
+
+  body.play[data-control="touch"] #silverToasts {
+    top: calc(max(6px, env(safe-area-inset-top)) + 148px);
+  }
+
+  body.play[data-control="touch"] .touch-top-bar {
+    top: calc(max(6px, env(safe-area-inset-top)) + 32px);
+  }
+
+  body.play[data-control="touch"] #rangeBox {
+    top: calc(max(6px, env(safe-area-inset-top)) + 84px);
+  }
+
+  body.play[data-control="touch"] #fps {
+    top: calc(max(6px, env(safe-area-inset-top)) + 142px);
+  }
+
+  body.play[data-control="touch"] #feed {
+    top: calc(max(6px, env(safe-area-inset-top)) + 158px);
+  }
+
+  body.play[data-control="touch"] #bossBar {
+    top: calc(max(6px, env(safe-area-inset-top)) + 34px);
+  }
+}
+
 @media (max-width: 900px), (max-height: 540px) {
   .panel {
     width: min(540px, 94vw);
-    max-height: 92vh;
-    padding: 16px 16px;
+    max-height: min(92vh, calc(100dvh - 14px));
+    padding: 14px 16px;
   }
 
   .panel h1 {
@@ -3447,7 +3568,7 @@ body.play[data-control="touch"] #weakspotHud {
   }
 
   .hangar-left {
-    width: clamp(164px, 24vw, 224px);
+    width: clamp(186px, 26vw, 236px);
     padding: 8px;
   }
 
@@ -3522,6 +3643,15 @@ body.play[data-control="touch"] #weakspotHud {
   .main-hud {
     padding: 8px 10px;
   }
+}
+
+@media (max-width: 1180px) and (min-width: 641px) and (min-height: 541px) {
+  .main-hud {
+    padding-top: 84px;
+  }
+}
+
+@media (max-width: 900px), (max-height: 540px) {
 
   .menu-brand {
     padding: 4px 12px;
@@ -3541,15 +3671,20 @@ body.play[data-control="touch"] #weakspotHud {
   }
 
   .menu-rail {
-    width: clamp(134px, 21vw, 172px);
+    width: clamp(174px, 24vw, 214px);
     gap: 5px;
   }
 
   .menu-edge-btn {
     min-height: 36px;
-    padding: 6px 9px !important;
-    font-size: 10.5px !important;
-    letter-spacing: 1px !important;
+    padding: 5px 8px !important;
+    font-size: 10px !important;
+    letter-spacing: 0.7px !important;
+  }
+
+  #bLang {
+    font-size: 9.5px !important;
+    letter-spacing: 0.35px !important;
   }
 
   .main-hud .info {
@@ -3562,6 +3697,82 @@ body.play[data-control="touch"] #weakspotHud {
 }
 
 @media (max-height: 540px) {
+  #languageSelectPanel:not(.hidden),
+  #controlSelectPanel:not(.hidden) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  #languageSelectPanel h1,
+  #controlSelectPanel h1 {
+    font-size: 22px;
+    letter-spacing: 4px;
+    margin-bottom: 2px;
+  }
+
+  #languageSelectPanel .tag,
+  #controlSelectPanel .tag {
+    margin-bottom: 6px;
+    font-size: 10px;
+  }
+
+  .lang-intro,
+  .ctrl-intro {
+    font-size: 11px;
+    margin-bottom: 8px;
+  }
+
+  .lang-cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .lang-card {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 8px 6px;
+    min-height: 46px;
+    text-align: center;
+  }
+
+  #bLangBack {
+    margin: 8px 0 0 !important;
+    min-height: 38px;
+  }
+
+  .auth-panel {
+    padding: 12px 16px;
+    max-height: min(94vh, calc(100dvh - 12px));
+  }
+
+  .auth-panel h1 {
+    font-size: 22px;
+    letter-spacing: 5px;
+    margin-bottom: 2px;
+  }
+
+  .auth-panel .tag {
+    margin-bottom: 8px;
+    font-size: 10px;
+  }
+
+  .auth-field {
+    margin-bottom: 7px;
+    gap: 3px;
+  }
+
+  .auth-field input,
+  .auth-field select {
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+
   .main-hud .play-easter {
     display: none;
   }
@@ -3580,15 +3791,21 @@ body.play[data-control="touch"] #weakspotHud {
   }
 
   .menu-rail {
-    width: clamp(128px, 19vw, 158px);
+    width: clamp(154px, 21vw, 186px);
     gap: 4px;
   }
 
   .menu-edge-btn {
     min-height: 32px;
-    padding: 4px 8px !important;
+    padding: 4px 7px !important;
     font-size: 9.5px !important;
-    letter-spacing: 0.6px !important;
+    letter-spacing: 0.4px !important;
+    line-height: 1.14;
+  }
+
+  #bLang {
+    font-size: 8.5px !important;
+    letter-spacing: 0.2px !important;
   }
 
   .menu-orbit-hint {
@@ -3865,30 +4082,27 @@ body.play[data-control="touch"] #weakspotHud {
   }
 
   .menu-flanks {
-    align-items: flex-end;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: end;
+    align-items: stretch;
+    gap: 5px;
     padding-bottom: 2px;
   }
 
-  .menu-rail-left {
-    width: 39%;
-    gap: 5px;
-  }
-
+  .menu-rail-left,
   .menu-rail-right {
-    width: 59%;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
+    display: contents;
   }
 
   .menu-edge-btn {
-    min-height: 40px;
-    padding: 4px 5px !important;
+    min-height: 38px;
+    padding: 5px 6px !important;
     font-size: 9.5px !important;
-    letter-spacing: 0.3px !important;
+    letter-spacing: 0.35px !important;
     white-space: normal;
     line-height: 1.15;
+    text-align: center !important;
   }
 
   .menu-rail-right .menu-edge-btn {
@@ -3897,10 +4111,35 @@ body.play[data-control="touch"] #weakspotHud {
     border-bottom: 2px solid #757c58 !important;
   }
 
+  .menu-rail-left .menu-edge-btn {
+    text-align: center;
+    border-left: 3px solid #9c9e64 !important;
+  }
+
+  .menu-rail-left .menu-edge-btn.primary-edge {
+    border-left: 3px solid #ffd27a !important;
+  }
+
   #bLang,
   #bNet {
     font-size: 8.5px !important;
     letter-spacing: 0.15px !important;
+  }
+
+  .modecard {
+    padding: 10px 12px;
+  }
+
+  .modecard .m-badge {
+    position: static;
+    display: inline-block;
+    margin-bottom: 4px;
+    font-size: 9.5px;
+  }
+
+  .modecard .mname {
+    padding-right: 0;
+    font-size: 16px;
   }
 
   .menu-bottom-bar {
@@ -4007,75 +4246,77 @@ body.play[data-control="touch"] #weakspotHud {
   }
 
   body.play[data-control="touch"] #minimap {
-    left: max(8px, env(safe-area-inset-left));
+    left: max(6px, env(safe-area-inset-left));
     top: calc(max(6px, env(safe-area-inset-top)) + 30px);
-    width: 74px;
-    height: 74px;
+    width: 66px;
+    height: 66px;
   }
 
   body.play[data-control="touch"] #hp {
-    left: calc(max(8px, env(safe-area-inset-left)) + 82px);
+    left: calc(max(6px, env(safe-area-inset-left)) + 74px);
     top: calc(max(6px, env(safe-area-inset-top)) + 30px);
-    width: calc(100vw - 228px);
-    font-size: 9.5px;
-    letter-spacing: 0.6px;
+    width: calc(100vw - 220px);
+    font-size: 9px;
+    letter-spacing: 0.4px;
   }
 
   body.play[data-control="touch"] #apsBadge,
   body.play[data-control="touch"] #abilityBadge {
-    left: calc(max(8px, env(safe-area-inset-left)) + 82px);
+    left: calc(max(6px, env(safe-area-inset-left)) + 74px);
     top: calc(max(6px, env(safe-area-inset-top)) + 80px);
-    width: calc(100vw - 228px);
-    padding: 2px 6px;
-    font-size: 8.5px;
+    width: calc(100vw - 220px);
+    padding: 2px 5px;
+    font-size: 8px;
   }
 
   body.play[data-control="touch"] #ability2Badge {
-    left: calc(max(8px, env(safe-area-inset-left)) + 82px);
-    top: calc(max(6px, env(safe-area-inset-top)) + 102px);
-    width: calc(100vw - 228px);
-    padding: 2px 6px;
-    font-size: 8.5px;
+    left: calc(max(6px, env(safe-area-inset-left)) + 74px);
+    top: calc(max(6px, env(safe-area-inset-top)) + 100px);
+    width: calc(100vw - 220px);
+    padding: 2px 5px;
+    font-size: 8px;
   }
 
   body.play[data-control="touch"] #dmgStat {
-    left: max(8px, env(safe-area-inset-left));
-    top: calc(max(6px, env(safe-area-inset-top)) + 110px);
-    font-size: 9.5px;
+    left: max(6px, env(safe-area-inset-left));
+    top: calc(max(6px, env(safe-area-inset-top)) + 102px);
+    font-size: 9px;
   }
 
   body.play[data-control="touch"] #silverToasts {
-    left: max(8px, env(safe-area-inset-left));
-    top: calc(max(6px, env(safe-area-inset-top)) + 128px);
+    left: max(6px, env(safe-area-inset-left));
+    top: calc(max(6px, env(safe-area-inset-top)) + 120px);
   }
 
   body.play[data-control="touch"] .touch-top-bar {
     top: calc(max(6px, env(safe-area-inset-top)) + 30px);
-    right: max(8px, env(safe-area-inset-right));
-    gap: 5px;
+    right: max(6px, env(safe-area-inset-right));
+    gap: 4px;
   }
 
   body.play[data-control="touch"] .tbtn-top {
-    min-width: 58px;
-    min-height: 40px;
-    padding: 4px 7px;
+    min-width: 54px;
+    min-height: 36px;
+    padding: 4px 6px;
     font-size: 9.5px;
   }
 
   body.play[data-control="touch"] #rangeBox {
-    right: max(8px, env(safe-area-inset-right));
-    top: calc(max(6px, env(safe-area-inset-top)) + 76px);
-    font-size: 9px;
-    line-height: 1.25;
+    right: max(6px, env(safe-area-inset-right));
+    top: calc(max(6px, env(safe-area-inset-top)) + 72px);
+    max-width: 132px;
+    white-space: normal;
+    font-size: 8.5px;
+    line-height: 1.22;
   }
 
   body.play[data-control="touch"] #rangeBox .big {
-    font-size: 14px;
+    font-size: 13px;
   }
 
   body.play[data-control="touch"] #feed {
-    right: max(8px, env(safe-area-inset-right));
-    top: calc(max(6px, env(safe-area-inset-top)) + 144px);
+    right: max(6px, env(safe-area-inset-right));
+    top: calc(max(6px, env(safe-area-inset-top)) + 146px);
     max-width: 44vw;
     font-size: 9px;
   }
@@ -4674,7 +4915,7 @@ body.benchmark-active #dead {
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58);
   pointer-events: auto;
   width: fit-content;
-  max-width: min(350px, calc(100vw - 32px));
+  max-width: min(350px, calc(50vw - 245px));
 }
 
 .account-chip-info {
@@ -5131,6 +5372,18 @@ body.benchmark-active #dead {
   color: #ffd27a;
 }
 
+@media (max-width: 1180px) and (min-width: 641px) and (min-height: 541px) {
+  .account-hud-chip {
+    position: fixed;
+    top: 8px;
+    left: 10px;
+    right: auto;
+    padding: 5px 9px;
+    gap: 4px;
+    max-width: min(560px, calc(100vw - 20px));
+  }
+}
+
 @media (max-width: 960px) {
   .account-hud-chip {
     position: fixed;
@@ -5139,7 +5392,7 @@ body.benchmark-active #dead {
     right: auto;
     padding: 5px 8px;
     gap: 4px;
-    max-width: min(300px, calc(100vw - 16px));
+    max-width: min(520px, calc(100vw - 16px));
   }
 
   .account-chip-meta {
@@ -5155,7 +5408,7 @@ body.benchmark-active #dead {
     bottom: auto;
     flex-direction: column;
     align-items: stretch;
-    max-width: calc(50vw - 96px);
+    max-width: min(260px, calc(50vw - 115px));
     padding: 4px 7px;
     gap: 4px;
   }
@@ -5176,7 +5429,7 @@ body.benchmark-active #dead {
   }
 
   .account-chip-actions {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 3px;
   }
 
@@ -5189,7 +5442,7 @@ body.benchmark-active #dead {
 
 @media (max-width: 640px) {
   .auth-panel {
-    padding: 16px 16px;
+    padding: 16px 14px;
   }
 
   .auth-actions-row,
@@ -5211,32 +5464,31 @@ body.benchmark-active #dead {
     align-items: stretch;
     gap: 4px;
     padding: 5px 7px;
+    width: auto;
     max-width: calc(100vw - 16px);
   }
 
   .account-chip-info {
     justify-content: space-between;
     gap: 6px;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
 
   .account-chip-nick {
-    font-size: 11px;
-    max-width: 58%;
+    font-size: 10.5px;
+    max-width: 100%;
   }
 
   .account-role-tag {
-    font-size: 8.5px;
-    letter-spacing: 0.6px;
-    padding: 1px 5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 40%;
+    font-size: 8px;
+    letter-spacing: 0.4px;
+    padding: 1px 4px;
+    max-width: 100%;
   }
 
   .account-chip-actions {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(58px, 1fr));
     gap: 4px;
     width: 100%;
   }
@@ -5246,14 +5498,14 @@ body.benchmark-active #dead {
     min-height: 28px;
     padding: 4px 3px;
     font-size: 9px;
-    letter-spacing: 0.3px;
+    letter-spacing: 0.25px;
     text-align: center;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .main-hud {
-    padding-bottom: max(88px, calc(env(safe-area-inset-bottom) + 84px));
+    padding-bottom: max(92px, calc(env(safe-area-inset-bottom) + 88px));
   }
 }
 

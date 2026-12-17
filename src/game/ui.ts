@@ -1099,7 +1099,6 @@ export function createUI(h: UIHandlers) {
     click();
     const chosenFormat = matchSelectState.format ?? 'pvp';
     const chosenMap = matchSelectState.mapId ?? 'hills';
-    show('main');
     window.dispatchEvent(
       new CustomEvent('ironsky:open-multiplayer', {
         detail: {
@@ -1107,6 +1106,7 @@ export function createUI(h: UIHandlers) {
           mapId: chosenMap,
           tab: 'friends',
           autoSearch: false,
+          socialOnly: true,
         },
       }),
     );

@@ -2963,7 +2963,9 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       } else if (state === 'play' && (fallback || isSoftwareGl)) openPause();
       else if (state === 'pause') resumeGame();
       else if (state === 'menu' && hangarOpen) ui.show('main');
-      else if (state === 'menu' && ui.currentScreen === 'matchSelect') ui.show('main');
+      else if (state === 'menu' && ui.currentScreen === 'matchSelect' && !document.querySelector('.net-backdrop, .auth-gate')) {
+        ui.show('main');
+      }
       return;
     }
     if (

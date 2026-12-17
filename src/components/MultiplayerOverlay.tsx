@@ -43,7 +43,6 @@ import {
   type SocialSnapshot,
 } from '../net/social';
 import {
-  NET_MAX_PLAYERS,
   type NetMode,
   type PartyDoc,
   type PartyInvite,
@@ -86,6 +85,7 @@ export function MultiplayerOverlay() {
   const [, setLang] = useState(() => getLanguage());
   const [tankId, setTankId] = useState(() => getSelectedTankId());
   const [open, setOpen] = useState(false);
+  const [socialOnly, setSocialOnly] = useState(false);
   const [tab, setTab] = useState<Tab>('friends');
   const [social, setSocial] = useState<SocialSnapshot>(EMPTY_SOCIAL);
   const [partyId, setPartyId] = useState<string | null>(null);
@@ -150,22 +150,30 @@ export function MultiplayerOverlay() {
         mapId?: string;
         tab?: Tab;
         autoSearch?: boolean;
+        socialOnly?: boolean;
       }>).detail || {};
       const nextMode: NetMode = detail.mode === 'coop' ? 'coop' : 'pvp';
       const nextMapId = detail.mapId && MAP_IDS.includes(detail.mapId as (typeof MAP_IDS)[number]) ? detail.mapId : 'hills';
+      const isSocialOnly = Boolean(detail.socialOnly) && !detail.autoSearch;
       if (getAccountSnapshot().status !== 'authenticated') {
+        setSocialOnly(isSocialOnly);
         setOpen(true);
         return;
       }
+      setSocialOnly(isSocialOnly);
       setMode(nextMode);
       setMapId(nextMapId);
-      if (partyRef.current && partyRef.current.leaderUid === uid && partyRef.current.status === 'lobby') {
+      if (!isSocialOnly && partyRef.current && partyRef.current.leaderUid === uid && partyRef.current.status === 'lobby') {
         void updatePartySettings(partyRef.current.id, nextMode, nextMapId).catch(() => undefined);
       }
-      if (detail.tab) setTab(detail.tab);
-      if (detail.autoSearch) {
-        pendingLaunchRef.current = { mode: nextMode, mapId: nextMapId, autoSearch: true };
-        setTab('battle');
+      if (isSocialOnly) {
+        setTab(detail.tab === 'party' ? 'party' : 'friends');
+      } else {
+        if (detail.tab) setTab(detail.tab);
+        if (detail.autoSearch) {
+          pendingLaunchRef.current = { mode: nextMode, mapId: nextMapId, autoSearch: true };
+          setTab('battle');
+        }
       }
       setOpen(true);
     };
@@ -587,11 +595,25 @@ export function MultiplayerOverlay() {
 
   const closeOverlay = useCallback(() => {
     setOpen(false);
+    setSocialOnly(false);
     if (searchingRef.current && !partyRef.current && !matchIdRef.current) {
       setSearching(false);
       if (uid) void cancelQueue(uid);
     }
   }, [uid]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeOverlay();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, closeOverlay]);
 
   const cancelSearch = () => {
     void run(async () => {
@@ -706,35 +728,59 @@ export function MultiplayerOverlay() {
         mutedUntilMs={snap.profile.mutedUntilMs}
         inBattle={battle?.status === 'live'}
       />
-      <NetBadge battle={battle} onOpen={() => setOpen(true)} />
+      <NetBadge
+        battle={battle}
+        onOpen={() => {
+          setSocialOnly(false);
+          setTab('battle');
+          setOpen(true);
+        }}
+      />
       {open && (
-        <div className="net-backdrop" onClick={closeOverlay}>
-          <div className="net-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="net-backdrop" onClick={closeOverlay} data-testid="net-modal-backdrop">
+          <div className="net-modal" onClick={(e) => e.stopPropagation()} data-testid="net-modal">
             <div className="net-head">
               <div>
-                <h2>{t('netTitle')}</h2>
+                <h2>{socialOnly ? t('msFriendsPartyBtn') : t('netTitle')}</h2>
                 <div className="net-sub">
-                  {nickname} · {statusText(battle)}
+                  {socialOnly ? nickname : `${nickname} · ${statusText(battle)}`}
                 </div>
               </div>
-              <button type="button" className="net-close" onClick={closeOverlay}>
+              <button type="button" className="net-close" onClick={closeOverlay} data-testid="btn-net-close">
                 ✕
               </button>
             </div>
 
             <div className="net-tabs">
-              <button type="button" className={tab === 'friends' ? 'active' : ''} onClick={() => setTab('friends')}>
+              <button
+                type="button"
+                className={tab === 'friends' ? 'active' : ''}
+                onClick={() => setTab('friends')}
+                data-testid="net-tab-friends"
+              >
                 {t('netTabFriends')}
                 {social.incoming.length > 0 && <span className="net-dot">{social.incoming.length}</span>}
               </button>
-              <button type="button" className={tab === 'party' ? 'active' : ''} onClick={() => setTab('party')}>
+              <button
+                type="button"
+                className={tab === 'party' ? 'active' : ''}
+                onClick={() => setTab('party')}
+                data-testid="net-tab-party"
+              >
                 {t('netTabParty')}
                 {party && <span className="net-count">{party.members.length}</span>}
               </button>
-              <button type="button" className={tab === 'battle' ? 'active' : ''} onClick={() => setTab('battle')}>
-                {t('netTabBattle')}
-                {searching && <span className="net-pulse" />}
-              </button>
+              {!socialOnly && (
+                <button
+                  type="button"
+                  className={tab === 'battle' ? 'active' : ''}
+                  onClick={() => setTab('battle')}
+                  data-testid="net-tab-battle"
+                >
+                  {t('netTabBattle')}
+                  {searching && <span className="net-pulse" />}
+                </button>
+              )}
             </div>
 
             {notice && <div className={`net-notice ${notice.type}`}>{notice.text}</div>}
@@ -879,55 +925,20 @@ export function MultiplayerOverlay() {
             )}
 
             {tab === 'party' && (
-              <div className="net-body">
+              <div className="net-body" data-testid="net-party-body">
                 {!party && (
                   <>
                     <div className="net-empty">
-                      {t('netPartyIntro')}
+                      {t('netSocialPartyIntro')}
                     </div>
-                    <div className="net-grid2">
-                      <label className="net-field">
-                        <span>{t('netFieldMode')}</span>
-                        <select
-                          value={mode}
-                          disabled={busy}
-                          onChange={(e) => changePartySettings(e.target.value as NetMode, mapId)}
-                        >
-                          <option value="pvp">{t('netModePvp')}</option>
-                          <option value="coop">{t('netModeCoopShort')}</option>
-                        </select>
-                      </label>
-                      <label className="net-field">
-                        <span>{t('netFieldMap')}</span>
-                        <select
-                          value={mapId}
-                          disabled={busy}
-                          onChange={(e) => changePartySettings(mode, e.target.value)}
-                        >
-                          {MAP_IDS.map((id) => (
-                            <option key={id} value={id}>
-                              {mapName(id)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                    <button type="button" className="net-btn wide" disabled={busy} onClick={handleCreateParty}>
-                      {t('netBtnCreateParty')}
-                    </button>
                     <button
                       type="button"
-                      className="net-btn wide ghost"
+                      className="net-btn wide"
                       disabled={busy}
-                      onClick={() => {
-                        void run(async () => {
-                          await enqueuePlayer({ uid, nickname, mode, partyId: '', tankId, mapId });
-                          setSearching(true);
-                          setTab('battle');
-                        }, t('netOkSearchStarted'));
-                      }}
+                      onClick={handleCreateParty}
+                      data-testid="btn-create-party"
                     >
-                      {t('netBtnSoloSearch')}
+                      {t('netBtnCreateParty')}
                     </button>
                   </>
                 )}
@@ -937,10 +948,6 @@ export function MultiplayerOverlay() {
                     <div className="net-party-head">
                       <div>
                         <div className="net-section-title">{t('netPartyCount', { cur: party.members.length, max: party.maxPlayers })}</div>
-                        <div className="net-muted">
-                          {party.mode === 'pvp' ? t('netModePvp') : t('netModeCoop')} · {mapName(party.mapId)}
-                          {party.status === 'queued' ? t('netPartyQueued') : party.status === 'matched' ? t('netPartyMatched') : ''}
-                        </div>
                       </div>
                       <button type="button" className="net-btn small ghost" disabled={busy} onClick={handleLeaveParty}>
                         {isLeader ? t('netBtnDisband') : t('netBtnLeave')}
@@ -977,58 +984,18 @@ export function MultiplayerOverlay() {
                       </div>
                     ))}
 
-                    {isLeader && (
-                      <div className="net-grid2">
-                        <label className="net-field">
-                          <span>{t('netFieldMode')}</span>
-                          <select
-                            value={party.mode}
-                            disabled={busy || party.status !== 'lobby'}
-                            onChange={(e) => changePartySettings(e.target.value as NetMode, party.mapId)}
-                          >
-                            <option value="pvp">{t('netModePvp')}</option>
-                            <option value="coop">{t('netModeCoopShort')}</option>
-                          </select>
-                        </label>
-                        <label className="net-field">
-                          <span>{t('netFieldMap')}</span>
-                          <select
-                            value={party.mapId}
-                            disabled={busy || party.status !== 'lobby'}
-                            onChange={(e) => changePartySettings(party.mode, e.target.value)}
-                          >
-                            {MAP_IDS.map((id) => (
-                              <option key={id} value={id}>
-                                {mapName(id)}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
-                    )}
-
                     <div className="net-hint">
-                      {party.mapId === 'london'
-                        ? t(party.mode === 'coop' ? 'netLondonCoopHint' : 'netLondonPvpHint')
-                        : t('netPartyHint', { max: NET_MAX_PLAYERS[party.mode] })}
+                      {t('netPartyHint')}
                     </div>
-
-                    {party.status === 'lobby' && (
-                      <button type="button" className="net-btn wide" disabled={busy || !canStart} onClick={startSearch}>
-                        {isLeader ? (canStart ? t('netBtnFindBattle') : t('netBtnWaitReady')) : t('netBtnWaitLeader')}
-                      </button>
-                    )}
-                    {(party.status === 'queued' || party.status === 'matched' || searching) && (
-                      <button type="button" className="net-btn wide danger" disabled={busy} onClick={cancelSearch}>
-                        {t('netBtnCancelSearch')}
-                      </button>
-                    )}
+                    <div className="net-hint">
+                      {t('netSocialPartyReadyHint')}
+                    </div>
                   </>
                 )}
               </div>
             )}
 
-            {tab === 'battle' && (
+            {tab === 'battle' && !socialOnly && (
               <div className="net-body">
                 {!battle || battle.status === 'idle' ? (
                   <>
@@ -1134,10 +1101,12 @@ export function MultiplayerOverlay() {
               </div>
             )}
 
-            <div className="net-foot">
-              <span>{t('netFootNote')}</span>
-              {queue?.status === 'waiting' && <span className="net-muted">{t('netFootQueue')}</span>}
-            </div>
+            {!socialOnly && (
+              <div className="net-foot">
+                <span>{t('netFootNote')}</span>
+                {queue?.status === 'waiting' && <span className="net-muted">{t('netFootQueue')}</span>}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -43,6 +43,7 @@ import {
 import {
   clearMatchHistoryInCloud,
   getAccountSnapshot,
+  logoutAccount,
   purchaseTankViaServer,
   saveSelectedTankToCloud,
 } from '../firebase/accountStore';
@@ -55,6 +56,21 @@ import {
   setLanguage,
   t,
 } from './i18n';
+import {
+  createInitialMatchSelectState,
+  getSelectableMapsForMode,
+  getSelectableModes,
+  isBombardmentModeSelected,
+  isMatchSelectionComplete,
+  selectMatchMap,
+  selectMatchMode,
+  selectOnlineFormat,
+  selectOpponentType,
+  type MatchSelectState,
+} from './matchSelect';
+import mapHillsImg from '../assets/images/map_hills_1797503861890.jpg';
+import mapCityImg from '../assets/images/map_city_1797503860490.jpg';
+import mapLondonImg from '../assets/images/map_london_1797503861129.jpg';
 import type { BenchmarkProfileId, BenchmarkSummary } from './benchmark';
 
 interface SettingItem {
@@ -273,8 +289,7 @@ export function createUI(h: UIHandlers) {
     main: $('mainPanel'),
     pause: $('pausePanel'),
     settings: $('settingsPanel'),
-    maps: $('mapPanel'),
-    modes: $('modePanel'),
+    matchSelect: $('matchSelectScreen'),
     history: $('historyPanel'),
     credits: $('creditsPanel'),
     hangar: $('hangarScreen'),
@@ -319,6 +334,17 @@ export function createUI(h: UIHandlers) {
   let manualLangSwitch = false;
   let rulesScrolledToBottom = false;
   let sessionPinnedLang: SupportedLanguage | null = null;
+  let matchSelectState: MatchSelectState = createInitialMatchSelectState(
+    h.getModeId(),
+    h.getMap(),
+    h.maps,
+  );
+
+  const MAP_PREVIEW_IMAGES: Record<string, string> = {
+    hills: mapHillsImg,
+    city: mapCityImg,
+    london: mapLondonImg,
+  };
 
   const rulesScrollBox = document.getElementById('rulesScrollBox');
   const rulesOkBtn = document.getElementById('bRulesOk') as HTMLButtonElement | null;
@@ -448,10 +474,6 @@ export function createUI(h: UIHandlers) {
     if (bPlay) bPlay.textContent = h.started() ? t('btnContinueBattle') : t('btnPlay');
     const bNew = $('bNew');
     if (bNew) bNew.textContent = t('btnNewBattle');
-    const bModes = $('bModes');
-    if (bModes) bModes.textContent = t('btnModes');
-    const bMaps = $('bMaps');
-    if (bMaps) bMaps.textContent = t('btnMaps');
     const bHangar = $('bHangar');
     if (bHangar) bHangar.textContent = t('btnHangar');
     const bSet = $('bSet');
@@ -525,15 +547,17 @@ export function createUI(h: UIHandlers) {
     const bTabArty = $('bHangarTabArtillery');
     if (bTabArty) bTabArty.textContent = t('hangarTabArtillery');
 
-    // Map & Mode Panels
-    const mapH2 = document.querySelector('#mapPanel h2');
-    if (mapH2) mapH2.textContent = t('mapPanelTitle');
-    const bMapsBack = $('bMapsBack');
-    if (bMapsBack) bMapsBack.textContent = t('btnDone');
-    const modeH2 = document.querySelector('#modePanel h2');
-    if (modeH2) modeH2.textContent = t('modePanelTitle');
-    const bModesBack = $('bModesBack');
-    if (bModesBack) bModesBack.textContent = t('btnDone');
+    // Match Selection static labels
+    const msTitleEl = $('msTitle');
+    if (msTitleEl) msTitleEl.textContent = t('msTitle');
+    const bMatchClose = $('bMatchClose');
+    if (bMatchClose) bMatchClose.textContent = `✕ ${t('msBackToMenu')}`;
+    const bMatchFriends = $('bMatchFriends');
+    if (bMatchFriends) bMatchFriends.textContent = t('msFriendsPartyBtn');
+    const bMatchLaunch = $('bMatchLaunch');
+    if (bMatchLaunch) bMatchLaunch.textContent = t('msLaunchBtn');
+    const bMatchSignIn = $('bMatchSignIn');
+    if (bMatchSignIn) bMatchSignIn.textContent = t('authGuestSignInBtn');
 
     // Battle History
     const histH2 = document.querySelector('#historyPanel h2');
@@ -770,8 +794,7 @@ export function createUI(h: UIHandlers) {
       if (ui.currentScreen === 'hangar') renderHangar();
       else if (ui.currentScreen === 'history') renderHistory();
       else if (ui.currentScreen === 'settings') renderSettings();
-      else if (ui.currentScreen === 'modes') renderModes();
-      else if (ui.currentScreen === 'maps') renderMaps();
+      else if (ui.currentScreen === 'matchSelect') renderMatchSelect();
       else if (ui.currentScreen === 'main') show('main');
     }
   }
@@ -884,16 +907,18 @@ export function createUI(h: UIHandlers) {
       renderHangar();
     } else if (which === 'history') {
       renderHistory();
+    } else if (which === 'matchSelect') {
+      renderMatchSelect();
     }
     syncOnlineButtonState();
   }
+  function isGuestAccount(): boolean {
+    return getAccountSnapshot().status === 'guest' || document.body.dataset.auth === 'guest';
+  }
   function syncOnlineButtonState(): void {
-    const bNet = $('bNet') as HTMLButtonElement | null;
-    if (!bNet) return;
-    const isGuest = getAccountSnapshot().status === 'guest' || document.body.dataset.auth === 'guest';
-    bNet.disabled = isGuest;
-    bNet.textContent = isGuest ? t('btnOnlineGuestDisabled') : t('btnOnline');
-    bNet.title = isGuest ? t('netGuestDisabled') : '';
+    if (ui.currentScreen === 'matchSelect') {
+      renderMatchSelect();
+    }
   }
   ui.syncAuthUi = syncOnlineButtonState;
   ui.show = show;
@@ -1044,31 +1069,75 @@ export function createUI(h: UIHandlers) {
     show('main');
   };
 
+  function openMatchSelect(): void {
+    matchSelectState = createInitialMatchSelectState(h.getModeId(), h.getMap(), h.maps);
+    show('matchSelect');
+  }
+
   $('bPlay').onclick = () => {
     click();
-    h.play(false);
+    if (h.started()) {
+      h.play(false);
+    } else {
+      openMatchSelect();
+    }
   };
   $('bNew').onclick = () => {
     click();
-    h.play(true);
+    openMatchSelect();
   };
-  $('bModes').onclick = () => {
-    click();
-    renderModes();
-    show('modes');
-  };
-  $('bModesBack').onclick = () => {
+  $('bMatchClose').onclick = () => {
     click();
     show('main');
   };
-  $('bMaps').onclick = () => {
+  $('bMatchSignIn').onclick = () => {
     click();
-    renderMaps();
-    show('maps');
+    void logoutAccount();
   };
-  $('bMapsBack').onclick = () => {
+  $('bMatchFriends').onclick = () => {
+    if (isGuestAccount()) return;
     click();
+    const chosenFormat = matchSelectState.format ?? 'pvp';
+    const chosenMap = matchSelectState.mapId ?? 'hills';
     show('main');
+    window.dispatchEvent(
+      new CustomEvent('ironsky:open-multiplayer', {
+        detail: {
+          mode: chosenFormat,
+          mapId: chosenMap,
+          tab: 'friends',
+          autoSearch: false,
+        },
+      }),
+    );
+  };
+  $('bMatchLaunch').onclick = () => {
+    const guest = isGuestAccount();
+    if (!isMatchSelectionComplete(matchSelectState, h.maps, guest)) return;
+    click();
+    const chosenMode = matchSelectState.modeId!;
+    const chosenMap = matchSelectState.mapId!;
+    if (matchSelectState.opponentType === 'bots') {
+      // Apply map first, then mode, so Bombardment <-> standard mode/map switching never gets locked by previous map
+      h.setMap(chosenMap);
+      h.setModeId(chosenMode);
+      h.play(true);
+      return;
+    }
+    const chosenFormat = matchSelectState.format!;
+    h.setMap(chosenMap);
+    h.setModeId(chosenMode);
+    show('main');
+    window.dispatchEvent(
+      new CustomEvent('ironsky:open-multiplayer', {
+        detail: {
+          mode: chosenFormat,
+          mapId: chosenMap,
+          tab: 'battle',
+          autoSearch: true,
+        },
+      }),
+    );
   };
   function switchHangarCategory(nextCategory: VehicleCategory): void {
     if (hangarCategory === nextCategory) return;
@@ -1894,65 +1963,223 @@ export function createUI(h: UIHandlers) {
     };
   }
 
-  function renderMaps(): void {
-    const box = $('mapCards');
-    box.innerHTML = '';
-    for (const m of h.maps.filter((m) => m.id !== 'firing_range')) {
-      const sel = h.getMap() === m.id;
+  function renderMatchSelect(): void {
+    const typeCardsBox = $('msTypeCards');
+    const formatLayer = $('msLayerFormat');
+    const formatCardsBox = $('msFormatCards');
+    const modeCardsBox = $('msModeCards');
+    const mapCardsBox = $('msMapCards');
+    const guestNoticeEl = $('msGuestNotice');
+    const guestNoticeTextEl = $('msGuestNoticeText');
+    const launchBtn = $('bMatchLaunch') as HTMLButtonElement;
+    const friendsBtn = $('bMatchFriends') as HTMLButtonElement;
+    const stepTypeLbl = $('msStepTypeLbl');
+    const stepTypeVal = $('msStepTypeVal');
+    const stepFormatLbl = $('msStepFormatLbl');
+    const stepFormatVal = $('msStepFormatVal');
+    const stepModeLbl = $('msStepModeLbl');
+    const stepModeVal = $('msStepModeVal');
+    const stepMapLbl = $('msStepMapLbl');
+    const stepMapVal = $('msStepMapVal');
+    const headerSummaryEl = $('msHeaderSummary');
+    const tankReadoutEl = $('msTankReadout');
+    const statusHintEl = $('msStatusHint');
+
+    const isPlayers = matchSelectState.opponentType === 'players';
+    const isGuest = isGuestAccount();
+    const modesList = getSelectableModes();
+    const mapsList = getSelectableMapsForMode(matchSelectState.modeId, h.maps);
+
+    stepTypeLbl.textContent = t('msStepType');
+    stepTypeVal.textContent = isPlayers ? t('msTypePlayersTitle') : t('msTypeBotsTitle');
+
+    formatLayer.classList.toggle('hidden', !isPlayers);
+    stepFormatLbl.textContent = t('msStepFormat');
+    stepFormatVal.textContent =
+      matchSelectState.format === 'coop'
+        ? t('msFormatCoopTitle')
+        : matchSelectState.format === 'pvp'
+          ? t('msFormatPvpTitle')
+          : t('msNotSelected');
+
+    stepModeLbl.textContent = t('msStepMode', { n: isPlayers ? 3 : 2 });
+    const activeModeText = matchSelectState.modeId ? getModeText(matchSelectState.modeId).name : t('msNotSelected');
+    stepModeVal.textContent = activeModeText;
+
+    stepMapLbl.textContent = t('msStepMap', { n: isPlayers ? 4 : 3 });
+    const activeMapText = matchSelectState.mapId ? getMapText(matchSelectState.mapId).name : t('msNotSelected');
+    stepMapVal.textContent = activeMapText;
+
+    const summaryParts = [
+      isPlayers ? t('msTypePlayersTitle') : t('msTypeBotsTitle'),
+      ...(isPlayers ? [stepFormatVal.textContent] : []),
+      activeModeText,
+      activeMapText,
+    ];
+    headerSummaryEl.textContent = summaryParts.join(' · ');
+
+    const activeTank = getTankSpec(getSelectedTankId());
+    tankReadoutEl.textContent = t('msTankLabel', { tank: activeTank.name });
+
+    // Layer 1: Game Type
+    typeCardsBox.innerHTML = '';
+    const typeOptions: Array<{ id: 'bots' | 'players'; title: string; desc: string }> = [
+      { id: 'bots', title: t('msTypeBotsTitle'), desc: t('msTypeBotsDesc') },
+      { id: 'players', title: t('msTypePlayersTitle'), desc: t('msTypePlayersDesc') },
+    ];
+    for (const opt of typeOptions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = matchSelectState.opponentType === opt.id;
+      btn.className = 'ms-opt-card' + (active ? ' sel' : '');
+      btn.dataset.testid = `ms-type-${opt.id}`;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.innerHTML = `
+        <div class="ms-opt-top">
+          <span class="ms-opt-title">${opt.title}</span>
+          <span class="ms-opt-indicator" aria-hidden="true">${active ? '✓' : ''}</span>
+        </div>
+        <div class="ms-opt-desc">${opt.desc}</div>
+      `;
+      btn.onclick = () => {
+        if (matchSelectState.opponentType === opt.id) return;
+        click();
+        matchSelectState = selectOpponentType(matchSelectState, opt.id, h.maps);
+        renderMatchSelect();
+      };
+      typeCardsBox.appendChild(btn);
+    }
+
+    // Layer 2 (conditional): Online Format
+    formatCardsBox.innerHTML = '';
+    if (isPlayers) {
+      const formatOptions: Array<{ id: 'pvp' | 'coop'; title: string; desc: string }> = [
+        { id: 'pvp', title: t('msFormatPvpTitle'), desc: t('msFormatPvpDesc') },
+        { id: 'coop', title: t('msFormatCoopTitle'), desc: t('msFormatCoopDesc') },
+      ];
+      for (const opt of formatOptions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const active = matchSelectState.format === opt.id;
+        btn.className = 'ms-opt-card' + (active ? ' sel' : '');
+        btn.dataset.testid = `ms-format-${opt.id}`;
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.innerHTML = `
+          <div class="ms-opt-top">
+            <span class="ms-opt-title">${opt.title}</span>
+            <span class="ms-opt-indicator" aria-hidden="true">${active ? '✓' : ''}</span>
+          </div>
+          <div class="ms-opt-desc">${opt.desc}</div>
+        `;
+        btn.onclick = () => {
+          if (matchSelectState.format === opt.id) return;
+          click();
+          matchSelectState = selectOnlineFormat(matchSelectState, opt.id, h.maps);
+          renderMatchSelect();
+        };
+        formatCardsBox.appendChild(btn);
+      }
+      guestNoticeEl.classList.toggle('hidden', !isGuest);
+      if (isGuest) {
+        guestNoticeTextEl.textContent = t('netGuestDisabled');
+      }
+    } else {
+      guestNoticeEl.classList.add('hidden');
+    }
+
+    // Layer 2/3: Mode
+    modeCardsBox.innerHTML = '';
+    for (const m of modesList) {
+      const active = matchSelectState.modeId === m.id;
+      const mText = getModeText(m.id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ms-mode-card' + (active ? ' sel' : '');
+      btn.dataset.testid = `ms-mode-${m.id}`;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      const londonTag = isBombardmentModeSelected(m.id)
+        ? `<div class="ms-mode-constraint">${t('msLondonOnlyBadge')}</div>`
+        : '';
+      btn.innerHTML = `
+        <div class="ms-mode-head">
+          <span class="ms-mode-name">${mText.name}</span>
+          <span class="ms-opt-indicator" aria-hidden="true">${active ? '✓' : ''}</span>
+        </div>
+        <div class="ms-mode-desc">${mText.shortDesc}</div>
+        ${londonTag}
+      `;
+      btn.onclick = () => {
+        if (matchSelectState.modeId === m.id) return;
+        click();
+        matchSelectState = selectMatchMode(matchSelectState, m.id, h.maps);
+        renderMatchSelect();
+      };
+      modeCardsBox.appendChild(btn);
+    }
+
+    // Layer 3/4: Map (horizontal scenic artwork cards)
+    mapCardsBox.innerHTML = '';
+    for (const m of mapsList) {
+      const active = matchSelectState.mapId === m.id;
       const mText = getMapText(m.id);
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = 'mapcard ' + m.id + (sel ? ' sel' : '');
-      card.innerHTML = `<div class="mname">${mText.name}</div><div class="mdesc">${mText.desc}</div>${sel ? `<span class="m-badge">${t('badgeSelected')}</span>` : ''}`;
-      card.onclick = () => {
-        if (h.getMap() === m.id) return;
-        click();
-        card.querySelector('.mdesc')!.textContent = t('mapLoading');
-        setTimeout(() => {
-          h.setMap(m.id);
-          renderMaps();
-        }, 40);
-      };
-      box.appendChild(card);
-    }
-  }
+      card.className = `ms-map-card ${m.id}${active ? ' sel' : ''}`;
+      card.dataset.testid = `ms-map-${m.id}`;
+      card.setAttribute('aria-pressed', active ? 'true' : 'false');
 
-  function renderModes(): void {
-    const box = $('modeCards');
-    box.innerHTML = '';
-    const activeMapId = h.getMap();
-    const activeId = h.getModeId();
-    if (isLondonMap(activeMapId)) {
-      const note = document.createElement('div');
-      note.className = 'mode-lock-note';
-      note.id = 'modeLondonNotice';
-      note.dataset.testid = 'mode-london-notice';
-      note.textContent = t('modeLondonOnlyHint');
-      box.appendChild(note);
-    }
-    for (const m of getAllModes().filter((m) => m.id !== 'netpvp' && m.id !== 'netcoop' && m.id !== 'tutorial_range')) {
-      const sel = activeId === m.id;
-      const locked = isModeOptionLocked(activeMapId, m.id);
-      const mText = getModeText(m.id);
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'modecard' + (sel ? ' sel' : '') + (locked ? ' locked' : '');
-      card.dataset.modeId = m.id;
-      card.disabled = locked;
-      if (locked) card.setAttribute('aria-disabled', 'true');
-      const badgeHtml = sel
-        ? `<span class="m-badge">${t('badgeSelected')}</span>`
-        : locked
-          ? `<span class="m-badge">${t('modeLockedLondon')}</span>`
-          : '';
-      card.innerHTML = `<div class="mname">${mText.name}</div><div class="mdesc">${mText.shortDesc}</div>${badgeHtml}`;
+      const imgSrc = MAP_PREVIEW_IMAGES[m.id];
+      if (imgSrc) {
+        const img = document.createElement('img');
+        img.className = 'ms-map-img';
+        img.src = imgSrc;
+        img.alt = mText.name;
+        img.referrerPolicy = 'no-referrer';
+        img.onerror = () => {
+          img.style.display = 'none';
+        };
+        card.appendChild(img);
+      }
+
+      const scrim = document.createElement('div');
+      scrim.className = 'ms-map-scrim';
+      card.appendChild(scrim);
+
+      const check = document.createElement('div');
+      check.className = 'ms-map-check';
+      check.setAttribute('aria-hidden', 'true');
+      check.textContent = active ? '✓' : '';
+      card.appendChild(check);
+
+      const labelWrap = document.createElement('div');
+      labelWrap.className = 'ms-map-label';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'ms-map-title';
+      titleEl.textContent = mText.name;
+      labelWrap.appendChild(titleEl);
+      card.appendChild(labelWrap);
+
       card.onclick = () => {
-        if (locked || h.getModeId() === m.id) return;
+        if (matchSelectState.mapId === m.id) return;
         click();
-        h.setModeId(m.id);
-        renderModes();
+        matchSelectState = selectMatchMap(matchSelectState, m.id, h.maps);
+        renderMatchSelect();
       };
-      box.appendChild(card);
+      mapCardsBox.appendChild(card);
+    }
+
+    const ready = isMatchSelectionComplete(matchSelectState, h.maps, isGuest);
+    launchBtn.disabled = !ready;
+    friendsBtn.classList.toggle('hidden', !isPlayers || isGuest);
+
+    if (isPlayers && isGuest) {
+      statusHintEl.textContent = t('msGuestLaunchHint');
+    } else if (isPlayers && !matchSelectState.format) {
+      statusHintEl.textContent = t('msSelectFormatHint');
+    } else if (!matchSelectState.mapId) {
+      statusHintEl.textContent = t('msSelectMapHint');
+    } else {
+      statusHintEl.textContent = '';
     }
   }
 

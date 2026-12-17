@@ -464,20 +464,14 @@ export default function App() {
               <button type="button" id="bHangar" className="btn menu-edge-btn primary-edge">
                 АНГАР
               </button>
-              <button type="button" id="bModes" className="btn menu-edge-btn">
-                РЕЖИМЫ
-              </button>
-              <button type="button" id="bMaps" className="btn menu-edge-btn">
-                КАРТЫ
+              <button type="button" id="bHistory" className="btn menu-edge-btn">
+                ИСТОРИЯ БОЁВ
               </button>
               <button type="button" id="bTutorialMain" className="btn menu-edge-btn">
                 ОБУЧЕНИЕ
               </button>
             </div>
             <div className="menu-rail menu-rail-right">
-              <button type="button" id="bHistory" className="btn menu-edge-btn">
-                ИСТОРИЯ БОЁВ
-              </button>
               <button type="button" id="bSet" className="btn menu-edge-btn">
                 НАСТРОЙКИ
               </button>
@@ -490,9 +484,6 @@ export default function App() {
               <button type="button" id="bLang" className="btn menu-edge-btn">
                 Язык/Language/Jezik
               </button>
-              <button type="button" id="bNet" className="btn menu-edge-btn menu-edge-net">
-                ОНЛАЙН
-              </button>
             </div>
           </div>
 
@@ -502,20 +493,73 @@ export default function App() {
           </div>
         </div>
 
-        <div id="mapPanel" className="panel hidden">
-          <h2>ВЫБОР КАРТЫ</h2>
-          <div id="mapCards" />
-          <button type="button" id="bMapsBack" className="btn dim">
-            ГОТОВО
-          </button>
-        </div>
+        <div id="matchSelectScreen" className="hidden" data-testid="match-select-screen">
+          <div className="ms-shell">
+            <div className="ms-header">
+              <div className="ms-title-block">
+                <h2 id="msTitle">ВЫБОР МАТЧА</h2>
+                <div id="msHeaderSummary" className="ms-header-summary" />
+              </div>
+              <button type="button" id="bMatchClose" className="btn dim ms-close-btn" data-testid="btn-match-close">
+                В МЕНЮ
+              </button>
+            </div>
 
-        <div id="modePanel" className="panel hidden">
-          <h2>ВЫБОР РЕЖИМА</h2>
-          <div id="modeCards" />
-          <button type="button" id="bModesBack" className="btn dim">
-            ГОТОВО
-          </button>
+            <div className="ms-layers">
+              <section className="ms-layer" data-testid="ms-layer-type">
+                <div className="ms-layer-head">
+                  <span id="msStepTypeLbl" className="ms-layer-step">СЛОЙ 1 · ТИП ИГРЫ</span>
+                  <span id="msStepTypeVal" className="ms-layer-val" />
+                </div>
+                <div className="ms-seg-grid two-col" id="msTypeCards" />
+              </section>
+
+              <section id="msLayerFormat" className="ms-layer hidden" data-testid="ms-layer-format">
+                <div className="ms-layer-head">
+                  <span id="msStepFormatLbl" className="ms-layer-step">СЛОЙ 2 · ФОРМАТ</span>
+                  <span id="msStepFormatVal" className="ms-layer-val" />
+                </div>
+                <div className="ms-seg-grid two-col" id="msFormatCards" />
+                <div id="msGuestNotice" className="ms-guest-notice hidden">
+                  <span id="msGuestNoticeText" />
+                  <button type="button" id="bMatchSignIn" className="btn ms-signin-btn">
+                    ВОЙТИ В АККАУНТ
+                  </button>
+                </div>
+              </section>
+
+              <section className="ms-layer" data-testid="ms-layer-mode">
+                <div className="ms-layer-head">
+                  <span id="msStepModeLbl" className="ms-layer-step">СЛОЙ 2 · РЕЖИМ</span>
+                  <span id="msStepModeVal" className="ms-layer-val" />
+                </div>
+                <div className="ms-mode-grid" id="msModeCards" />
+              </section>
+
+              <section className="ms-layer" data-testid="ms-layer-map">
+                <div className="ms-layer-head">
+                  <span id="msStepMapLbl" className="ms-layer-step">СЛОЙ 3 · КАРТА</span>
+                  <span id="msStepMapVal" className="ms-layer-val" />
+                </div>
+                <div className="ms-map-strip" id="msMapCards" />
+              </section>
+            </div>
+
+            <div className="ms-footer">
+              <div className="ms-footer-meta">
+                <div id="msTankReadout" className="ms-tank-readout" />
+                <div id="msStatusHint" className="ms-status-hint" />
+              </div>
+              <div className="ms-footer-actions">
+                <button type="button" id="bMatchFriends" className="btn dim ms-friends-btn hidden" data-testid="btn-match-friends">
+                  ДРУЗЬЯ И ОТРЯД
+                </button>
+                <button type="button" id="bMatchLaunch" className="btn ms-launch-btn" data-testid="btn-match-launch">
+                  В БОЙ
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div id="hangarScreen" className="hidden">

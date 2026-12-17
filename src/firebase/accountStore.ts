@@ -1713,7 +1713,7 @@ export async function setUserRoleByNickname(params: {
       await coreBatch.commit();
     },
     OperationType.WRITE,
-    `users_admins/${targetUid}`,
+    `admins/${targetUid}`,
   );
 
   await commitWithJwtRetry(

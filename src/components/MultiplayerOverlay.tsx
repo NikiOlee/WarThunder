@@ -141,16 +141,37 @@ export function MultiplayerOverlay() {
     return () => obs.disconnect();
   }, []);
 
+  const pendingLaunchRef = useRef<{ mode: NetMode; mapId: string; autoSearch: boolean } | null>(null);
+
   useEffect(() => {
-    const btn = document.getElementById('bNet');
-    if (!btn) return;
-    const onClick = () => {
-      if (getAccountSnapshot().status === 'guest') return;
+    const onOpenMp = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        mode?: NetMode;
+        mapId?: string;
+        tab?: Tab;
+        autoSearch?: boolean;
+      }>).detail || {};
+      const nextMode: NetMode = detail.mode === 'coop' ? 'coop' : 'pvp';
+      const nextMapId = detail.mapId && MAP_IDS.includes(detail.mapId as (typeof MAP_IDS)[number]) ? detail.mapId : 'hills';
+      if (getAccountSnapshot().status !== 'authenticated') {
+        setOpen(true);
+        return;
+      }
+      setMode(nextMode);
+      setMapId(nextMapId);
+      if (partyRef.current && partyRef.current.leaderUid === uid && partyRef.current.status === 'lobby') {
+        void updatePartySettings(partyRef.current.id, nextMode, nextMapId).catch(() => undefined);
+      }
+      if (detail.tab) setTab(detail.tab);
+      if (detail.autoSearch) {
+        pendingLaunchRef.current = { mode: nextMode, mapId: nextMapId, autoSearch: true };
+        setTab('battle');
+      }
       setOpen(true);
     };
-    btn.addEventListener('click', onClick);
-    return () => btn.removeEventListener('click', onClick);
-  }, []);
+    window.addEventListener('ironsky:open-multiplayer', onOpenMp);
+    return () => window.removeEventListener('ironsky:open-multiplayer', onOpenMp);
+  }, [uid]);
 
   useEffect(() => {
     const net = getNetBattle();
@@ -516,6 +537,53 @@ export function MultiplayerOverlay() {
       setTab('battle');
     }, t('netOkPartyQueued'));
   };
+
+  useEffect(() => {
+    const pending = pendingLaunchRef.current;
+    if (!pending || !open || !uid || snap.status !== 'authenticated') return;
+    pendingLaunchRef.current = null;
+    if (!pending.autoSearch || searchingRef.current || matchIdRef.current) return;
+    if (partyRef.current) {
+      if (partyRef.current.leaderUid !== uid) {
+        setNotice({ type: 'err', text: t('netErrLeaderSearches') });
+        return;
+      }
+      const notReady = partyRef.current.members.filter((m) => !m.ready && m.uid !== partyRef.current!.leaderUid);
+      if (notReady.length > 0) {
+        setNotice({ type: 'err', text: t('netErrNotAllReady') });
+        return;
+      }
+      void run(async () => {
+        await assertNotIpBanned();
+        await updatePartySettings(partyRef.current!.id, pending.mode, pending.mapId);
+        await setPartyStatus(partyRef.current!.id, 'queued', null);
+        await enqueuePlayer({
+          uid,
+          nickname,
+          mode: pending.mode,
+          partyId: partyRef.current!.id,
+          tankId,
+          mapId: pending.mapId,
+        });
+        setSearching(true);
+        setTab('battle');
+      }, t('netOkPartyQueued'));
+    } else {
+      void run(async () => {
+        await assertNotIpBanned();
+        await enqueuePlayer({
+          uid,
+          nickname,
+          mode: pending.mode,
+          partyId: '',
+          tankId,
+          mapId: pending.mapId,
+        });
+        setSearching(true);
+        setTab('battle');
+      }, t('netOkSearchStarted'));
+    }
+  }, [open, uid, snap.status, nickname, tankId, run]);
 
   const closeOverlay = useCallback(() => {
     setOpen(false);

@@ -277,7 +277,9 @@ export async function fetchClientIpInfo(force = false): Promise<ClientIpInfo | n
       let serverHash = '';
       let serverMasked = '';
 
-      const serverBody = await fetchJsonWithTimeout('/api/client-ip', 4000);
+      const isStaticGithubPages =
+        typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io');
+      const serverBody = isStaticGithubPages ? null : await fetchJsonWithTimeout('/api/client-ip', 4000);
       if (serverBody) {
         serverIp = normalizeIpAddress(serverBody.ip);
         if (isValidSha256Hex(serverBody.ipHash)) serverHash = serverBody.ipHash;

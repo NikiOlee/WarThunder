@@ -92,14 +92,8 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isEmailVerified() && (
-        request.auth.uid == 'HIoxoK04rpRZkL7NLXwU1kzftMU2'
-        || (
-          'email' in request.auth.token
-          && request.auth.token.email is string
-          && request.auth.token.email.lower() == 'nikitakorch08@gmail.com'
-        )
-      );
+      return isEmailVerified()
+        && request.auth.uid == 'HIoxoK04rpRZkL7NLXwU1kzftMU2';
     }
 
     function isBootstrappedOwnerAccount() {
@@ -687,7 +681,7 @@ service cloud.firestore {
             && (!incoming().diff(existing()).affectedKeys().hasAny(['settings']) || (incoming().settings is map && incoming().settings.keys().size() <= 60))
           )
           ||
-          // Action 3: Safe one-time owner bootstrap by verified primary developer email
+          // Action 3: Safe one-time owner bootstrap by verified superadmin UID
           (
             isOwner(userId)
             && isValidUserProfile(incoming(), userId)
@@ -753,15 +747,20 @@ service cloud.firestore {
             )
           )
           ||
-          // Action 7: Role assignment by Owner / Superadmin (all non-owner roles) or Chief Admin (up to deputy_chief_admin)
+          // Action 7: Role assignment by Superadmin, Owner (all non-owner roles), or Chief Admin (up to deputy_chief_admin)
           (
-            isActorActive()
-            && !isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
             && isValidRole(incoming().role)
             && (
-              ((isSuperAdmin() || isOwnerRole()) && existing().get('role', 'player') != 'owner' && incoming().role != 'owner')
-              || (actorRank() == 12 && roleRank(existing().get('role', 'player')) <= 11 && roleRank(incoming().role) <= 11)
+              (isSuperAdmin() && incoming().role != 'owner')
+              || (
+                isActorActive()
+                && !isOwner(userId)
+                && (
+                  (isOwnerRole() && existing().get('role', 'player') != 'owner' && incoming().role != 'owner')
+                  || (actorRank() == 12 && roleRank(existing().get('role', 'player')) <= 11 && roleRank(incoming().role) <= 11)
+                )
+              )
             )
           )
         );
@@ -876,28 +875,21 @@ service cloud.firestore {
           || isSuperAdmin()
           || (isActorActive() && (isExistingAdminDoc() || actorRank() >= 1))
         );
-      allow list: if isActorActive()
-        && (isSuperAdmin() || isExistingAdminDoc() || actorRank() >= 1);
+      allow list: if isSuperAdmin()
+        || (isActorActive() && (isExistingAdminDoc() || actorRank() >= 1));
       allow create: if isSignedIn()
         && isEmailVerified()
         && isValidId(userId)
         && isValidAdminRecord(incoming(), userId)
         && incoming().assignedAt == request.time
         && (
-          (
-            isSuperAdmin()
-            && isOwner(userId)
-            && !exists(/databases/$(database)/documents/system/adminBootstrap)
-            && incoming().role == 'owner'
-          )
-          ||
-          (
+          isSuperAdmin()
+          || (
             !isOwner(userId)
-            && (isSuperAdmin() || isOwnerRole())
+            && isOwnerRole()
             && incoming().role != 'owner'
           )
-          ||
-          (
+          || (
             !isOwner(userId)
             && isActorActive()
             && actorRank() == 12
@@ -908,37 +900,42 @@ service cloud.firestore {
         && isEmailVerified()
         && isValidId(userId)
         && isValidAdminRecord(incoming(), userId)
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
         && incoming().assignedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'nickname', 'role', 'assignedBy', 'assignedAt'])
-        && !isOwner(userId)
-        && existing().get('role', 'player') != 'owner'
         && (
-          (
-            (isSuperAdmin() || isOwnerRole())
-            && incoming().role != 'owner'
-          )
-          ||
-          (
-            isActorActive()
-            && actorRank() == 12
-            && roleRank(existing().get('role', 'player')) <= 11
-            && roleRank(incoming().role) <= 11
+          isSuperAdmin()
+          || (
+            !isOwner(userId)
+            && (!('uid' in existing()) || incoming().uid == existing().uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'nickname', 'role', 'assignedBy', 'assignedAt'])
+            && existing().get('role', 'player') != 'owner'
+            && (
+              (isOwnerRole() && incoming().role != 'owner')
+              || (
+                isActorActive()
+                && actorRank() == 12
+                && roleRank(existing().get('role', 'player')) <= 11
+                && roleRank(incoming().role) <= 11
+              )
+            )
           )
         );
       allow delete: if isSignedIn()
         && isEmailVerified()
         && isValidId(userId)
         && resource != null
-        && !isOwner(userId)
-        && existing().get('role', 'player') != 'owner'
         && (
           isSuperAdmin()
-          || isOwnerRole()
           || (
-            isActorActive()
-            && actorRank() == 12
-            && roleRank(existing().get('role', 'player')) <= 11
+            !isOwner(userId)
+            && existing().get('role', 'player') != 'owner'
+            && (
+              isOwnerRole()
+              || (
+                isActorActive()
+                && actorRank() == 12
+                && roleRank(existing().get('role', 'player')) <= 11
+              )
+            )
           )
         );
     }
@@ -946,7 +943,7 @@ service cloud.firestore {
     match /system/{docId} {
       allow get: if isValidId(docId)
         && (
-          (docId == 'adminRoster' && isStaff())
+          (docId == 'adminRoster' && (isSuperAdmin() || isStaff()))
           || (docId == 'adminBootstrap' && isSignedIn())
         );
       allow list: if false;
@@ -973,8 +970,7 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(docId)
         && docId == 'adminRoster'
-        && isActorActive()
-        && (isSuperAdmin() || isOwnerRole() || actorRank() >= 12)
+        && (isSuperAdmin() || (isActorActive() && (isOwnerRole() || actorRank() >= 12)))
         && isValidAdminRoster(incoming());
       allow delete: if false;
     }
@@ -1219,11 +1215,10 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       allow get: if isEmailVerified()
         && isValidId(logId)
-        && (resource.data.actorUid == request.auth.uid || actorRank() >= 11);
+        && (isSuperAdmin() || resource.data.actorUid == request.auth.uid || actorRank() >= 11);
       allow list: if isEmailVerified()
-        && (resource.data.actorUid == request.auth.uid || actorRank() >= 11);
-      allow create: if isActorActive()
-        && actorRank() >= 5
+        && (isSuperAdmin() || resource.data.actorUid == request.auth.uid || actorRank() >= 11);
+      allow create: if (isSuperAdmin() || (isActorActive() && actorRank() >= 5))
         && isValidId(logId)
         && isValidAuditLog(incoming(), logId)
         && incoming().actorUid == request.auth.uid

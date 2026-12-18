@@ -35,7 +35,6 @@ import {
   computeMatchReward,
   mapFirebaseErrorMessage,
   normalizeNickname,
-  OWNER_DEVELOPER_EMAIL,
   OWNER_DEVELOPER_UID,
   validateEmail,
   validateLoginIdentifier,
@@ -566,8 +565,7 @@ async function loadCloudMatchHistory(uid: string): Promise<void> {
 
 async function createProfileDocsAtomically(user: User, nickname: string): Promise<void> {
   const nickLower = normalizeNickname(nickname);
-  const emailLower = (user.email || '').trim().toLowerCase();
-  if (nickLower === 'thetrueadmin' && emailLower !== OWNER_DEVELOPER_EMAIL) {
+  if (nickLower === 'thetrueadmin' && user.uid !== OWNER_DEVELOPER_UID) {
     throw new Error(t('storeErrReservedNick'));
   }
 
@@ -920,10 +918,6 @@ export async function registerAccount(input: {
 
   const nickname = input.nickname.trim();
   const email = input.email.trim();
-  const nickLower = normalizeNickname(nickname);
-  if (nickLower === 'thetrueadmin' && email.toLowerCase() !== OWNER_DEVELOPER_EMAIL) {
-    throw new Error(t('storeErrReservedNick'));
-  }
 
   guestModeActive = false;
   setAllPersistence(true);
@@ -1487,8 +1481,7 @@ export async function claimInitialOwner(): Promise<{ role: AccountRole; nickname
   if (!user || !currentProfile) {
     throw new Error(t('storeErrLoginReq'));
   }
-  const isSuperAdminEmail = (user.email || '').trim().toLowerCase() === OWNER_DEVELOPER_EMAIL;
-  if (!isSuperAdminEmail && user.uid !== OWNER_DEVELOPER_UID) {
+  if (user.uid !== OWNER_DEVELOPER_UID) {
     throw new Error(t('storeErrOwnerEmailOnly'));
   }
   if (!user.emailVerified || !currentProfile.emailVerified) {
@@ -1625,9 +1618,7 @@ export async function setUserRoleByNickname(params: {
   }
   const targetProfile = normalizeProfileData(targetUid, targetUserSnap.data() as Record<string, unknown>);
   const isSuperAdminActor =
-    actorUser.emailVerified &&
-    ((actorUser.email || '').trim().toLowerCase() === OWNER_DEVELOPER_EMAIL ||
-      actorUser.uid === OWNER_DEVELOPER_UID);
+    actorUser.emailVerified && actorUser.uid === OWNER_DEVELOPER_UID;
   const effectiveActorRole: AccountRole = isSuperAdminActor ? 'owner' : actorProfile.role;
   if (!canAssignRole(effectiveActorRole, targetProfile.role, params.newRole, false)) {
     throw new Error(t('modErrRoleAssignDenied'));

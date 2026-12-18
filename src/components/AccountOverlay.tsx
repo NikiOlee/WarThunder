@@ -19,7 +19,7 @@ import {
   type AccountSnapshot,
   type SavedAccountEntry,
 } from '../firebase/accountStore';
-import { buildPlusAliasEmail, OWNER_DEVELOPER_EMAIL } from '../firebase/accountValidation';
+import { buildPlusAliasEmail, OWNER_DEVELOPER_UID } from '../firebase/accountValidation';
 import {
   getIpBanSnapshot,
   initIpBanMonitor,
@@ -931,7 +931,7 @@ export function AccountOverlay() {
   const canClaimOwner =
     profile.role === 'player' &&
     profile.emailVerified &&
-    snap.email.trim().toLowerCase() === OWNER_DEVELOPER_EMAIL;
+    (snap.user?.uid === OWNER_DEVELOPER_UID || profile.uid === OWNER_DEVELOPER_UID);
 
   return (
     <>

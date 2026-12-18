@@ -605,12 +605,14 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || actorRank() >= 5 || isBootstrappedOwnerAccount());
-      allow list: if false;
-      allow delete: if false;
+      allow get: if isSuperAdmin() || (isValidId(userId) && (isOwner(userId) || actorRank() >= 5));
+      allow list: if isSuperAdmin();
+      allow delete: if isSuperAdmin();
 
-      allow create: if isSignedIn()
-        && isValidId(userId)
+      allow create: if isSuperAdmin()
+        || (
+          isSignedIn()
+          && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().role == 'player'
@@ -628,15 +630,18 @@ service cloud.firestore {
         && incoming().ownedTanks[0] == 't55'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/nicknames/$(incoming().nicknameLower));
+        && existsAfter(/databases/$(database)/documents/nicknames/$(incoming().nicknameLower))
+        );
 
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && isEmailVerified()
-        && (!('uid' in existing()) || incoming().uid == existing().uid)
-        && (!('nickname' in existing()) || incoming().nickname == existing().nickname)
-        && incoming().updatedAt == request.time
-        && (
+      allow update: if isSuperAdmin()
+        || (
+          isSignedIn()
+          && isValidId(userId)
+          && isEmailVerified()
+          && (!('uid' in existing()) || incoming().uid == existing().uid)
+          && (!('nickname' in existing()) || incoming().nickname == existing().nickname)
+          && incoming().updatedAt == request.time
+          && (
           // Action 1: Sync emailVerified=true after Firebase Auth email link confirmation
           (
             isOwner(userId)
@@ -763,6 +768,7 @@ service cloud.firestore {
               )
             )
           )
+        )
         );
 
       match /matchHistory/{matchId} {
@@ -869,110 +875,101 @@ service cloud.firestore {
     }
 
     match /admins/{userId} {
-      allow get: if isValidId(userId)
-        && (
-          isOwner(userId)
-          || isSuperAdmin()
-          || (isActorActive() && (isExistingAdminDoc() || actorRank() >= 1))
+      allow get: if isSuperAdmin()
+        || (
+          isValidId(userId)
+          && (
+            isOwner(userId)
+            || (isActorActive() && (isExistingAdminDoc() || actorRank() >= 1))
+          )
         );
       allow list: if isSuperAdmin()
         || (isActorActive() && (isExistingAdminDoc() || actorRank() >= 1));
-      allow create: if isSignedIn()
-        && isEmailVerified()
-        && isValidId(userId)
-        && isValidAdminRecord(incoming(), userId)
-        && incoming().assignedAt == request.time
-        && (
-          isSuperAdmin()
-          || (
-            !isOwner(userId)
-            && isOwnerRole()
-            && incoming().role != 'owner'
-          )
-          || (
-            !isOwner(userId)
-            && isActorActive()
-            && actorRank() == 12
-            && roleRank(incoming().role) <= 11
-          )
-        );
-      allow update: if isSignedIn()
-        && isEmailVerified()
-        && isValidId(userId)
-        && isValidAdminRecord(incoming(), userId)
-        && incoming().assignedAt == request.time
-        && (
-          isSuperAdmin()
-          || (
-            !isOwner(userId)
-            && (!('uid' in existing()) || incoming().uid == existing().uid)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'nickname', 'role', 'assignedBy', 'assignedAt'])
-            && existing().get('role', 'player') != 'owner'
-            && (
-              (isOwnerRole() && incoming().role != 'owner')
-              || (
-                isActorActive()
-                && actorRank() == 12
-                && roleRank(existing().get('role', 'player')) <= 11
-                && roleRank(incoming().role) <= 11
-              )
+      allow create: if isSuperAdmin()
+        || (
+          isSignedIn()
+          && isEmailVerified()
+          && isValidId(userId)
+          && isValidAdminRecord(incoming(), userId)
+          && incoming().assignedAt == request.time
+          && !isOwner(userId)
+          && (
+            (isOwnerRole() && incoming().role != 'owner')
+            || (
+              isActorActive()
+              && actorRank() == 12
+              && roleRank(incoming().role) <= 11
             )
           )
         );
-      allow delete: if isSignedIn()
-        && isEmailVerified()
-        && isValidId(userId)
-        && resource != null
-        && (
-          isSuperAdmin()
-          || (
-            !isOwner(userId)
-            && existing().get('role', 'player') != 'owner'
-            && (
-              isOwnerRole()
-              || (
-                isActorActive()
-                && actorRank() == 12
-                && roleRank(existing().get('role', 'player')) <= 11
-              )
+      allow update: if isSuperAdmin()
+        || (
+          isSignedIn()
+          && isEmailVerified()
+          && isValidId(userId)
+          && isValidAdminRecord(incoming(), userId)
+          && incoming().assignedAt == request.time
+          && !isOwner(userId)
+          && (!('uid' in existing()) || incoming().uid == existing().uid)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'nickname', 'role', 'assignedBy', 'assignedAt'])
+          && existing().get('role', 'player') != 'owner'
+          && (
+            (isOwnerRole() && incoming().role != 'owner')
+            || (
+              isActorActive()
+              && actorRank() == 12
+              && roleRank(existing().get('role', 'player')) <= 11
+              && roleRank(incoming().role) <= 11
+            )
+          )
+        );
+      allow delete: if isSuperAdmin()
+        || (
+          isSignedIn()
+          && isEmailVerified()
+          && isValidId(userId)
+          && resource != null
+          && !isOwner(userId)
+          && existing().get('role', 'player') != 'owner'
+          && (
+            isOwnerRole()
+            || (
+              isActorActive()
+              && actorRank() == 12
+              && roleRank(existing().get('role', 'player')) <= 11
             )
           )
         );
     }
 
     match /system/{docId} {
-      allow get: if isValidId(docId)
-        && (
-          (docId == 'adminRoster' && (isSuperAdmin() || isStaff()))
-          || (docId == 'adminBootstrap' && isSignedIn())
-        );
-      allow list: if false;
-      allow create: if isSignedIn()
-        && isValidId(docId)
-        && (
-          (
-            docId == 'adminBootstrap'
-            && isSuperAdmin()
-            && !exists(/databases/$(database)/documents/system/adminBootstrap)
-            && isValidBootstrapDoc(incoming())
-          )
-          ||
-          (
-            docId == 'adminRoster'
-            && (
-              isSuperAdmin()
-              || isOwnerRole()
-              || actorRank() >= 12
-            )
-            && isValidAdminRoster(incoming())
+      allow get: if isSuperAdmin()
+        || (
+          isValidId(docId)
+          && (
+            (docId == 'adminRoster' && isStaff())
+            || (docId == 'adminBootstrap' && isSignedIn())
           )
         );
-      allow update: if isSignedIn()
-        && isValidId(docId)
-        && docId == 'adminRoster'
-        && (isSuperAdmin() || (isActorActive() && (isOwnerRole() || actorRank() >= 12)))
-        && isValidAdminRoster(incoming());
-      allow delete: if false;
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin()
+        || (
+          isSignedIn()
+          && isValidId(docId)
+          && docId == 'adminRoster'
+          && (isOwnerRole() || actorRank() >= 12)
+          && isValidAdminRoster(incoming())
+        );
+      allow update: if isSuperAdmin()
+        || (
+          isSignedIn()
+          && isValidId(docId)
+          && docId == 'adminRoster'
+          && isActorActive()
+          && (isOwnerRole() || actorRank() >= 12)
+          && isValidAdminRoster(incoming())
+        );
+      allow delete: if isSuperAdmin();
     }
 
     match /test/{docId} {
@@ -1213,18 +1210,28 @@ service cloud.firestore {
     }
 
     match /auditLogs/{logId} {
-      allow get: if isEmailVerified()
-        && isValidId(logId)
-        && (isSuperAdmin() || resource.data.actorUid == request.auth.uid || actorRank() >= 11);
-      allow list: if isEmailVerified()
-        && (isSuperAdmin() || resource.data.actorUid == request.auth.uid || actorRank() >= 11);
-      allow create: if (isSuperAdmin() || (isActorActive() && actorRank() >= 5))
-        && isValidId(logId)
-        && isValidAuditLog(incoming(), logId)
-        && incoming().actorUid == request.auth.uid
-        && matchesActorRole(incoming().actorRole)
-        && incoming().createdAt == request.time;
-      allow update, delete: if false;
+      allow get: if isSuperAdmin()
+        || (
+          isEmailVerified()
+          && isValidId(logId)
+          && (resource.data.actorUid == request.auth.uid || actorRank() >= 11)
+        );
+      allow list: if isSuperAdmin()
+        || (
+          isEmailVerified()
+          && (resource.data.actorUid == request.auth.uid || actorRank() >= 11)
+        );
+      allow create: if isSuperAdmin()
+        || (
+          isActorActive()
+          && actorRank() >= 5
+          && isValidId(logId)
+          && isValidAuditLog(incoming(), logId)
+          && incoming().actorUid == request.auth.uid
+          && matchesActorRole(incoming().actorRole)
+          && incoming().createdAt == request.time
+        );
+      allow update, delete: if isSuperAdmin();
     }
 
     function isValidPresence(data, userId) {

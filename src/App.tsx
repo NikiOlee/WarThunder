@@ -25,6 +25,20 @@ export default function App() {
       <div id="crosshair" />
       <div id="gunMark" />
       <div id="mgMark" />
+      <div id="tutTargetArrow" className="hud hidden" aria-hidden="true">
+        <div className="tut-arrow-anchor">
+          <svg className="tut-arrow-svg" viewBox="0 0 28 34" width="24" height="29" fill="none">
+            <path
+              className="tut-arrow-head"
+              d="M14 2 L25 19 L14 14.5 L3 19 Z"
+            />
+            <path
+              className="tut-arrow-chevron"
+              d="M6.5 26 L14 20.5 L21.5 26"
+            />
+          </svg>
+        </div>
+      </div>
 
       <div id="thermalOverlay">
         <div className="th-corner tl" />
@@ -257,24 +271,26 @@ export default function App() {
       </div>
 
       <div id="tutorialCard" className="hud hidden">
-        <div id="tutCommanderBox" className="hidden">
-          <div className="tut-cmd-frame">
-            <img id="tutCommanderImg" src={COMMANDER_IMG_SRC} alt="Командир" />
-          </div>
-          <div id="tutCommanderTag" className="tut-cmd-tag">КОМАНДИР</div>
-        </div>
         <div className="tut-head">
-          <div className="tut-head-meta">
-            <span id="tutStepBadge" className="tut-step-badge" />
-            <span className="tut-meta-sep">·</span>
-            <span id="tutVehicleBadge" className="tut-vehicle-badge" />
+          <div className="tut-head-left">
+            <div id="tutCommanderBox" className="hidden">
+              <div className="tut-cmd-frame">
+                <img id="tutCommanderImg" src={COMMANDER_IMG_SRC} alt="Командир" />
+              </div>
+              <div id="tutCommanderTag" className="tut-cmd-tag">КОМАНДИР</div>
+            </div>
+            <div className="tut-head-meta">
+              <span id="tutStepBadge" className="tut-step-badge" />
+              <span className="tut-meta-sep">·</span>
+              <span id="tutVehicleBadge" className="tut-vehicle-badge" />
+            </div>
           </div>
           <div className="tut-head-actions">
             <button type="button" id="bTutCollapse" className="tut-mini-btn">
               Свернуть
             </button>
             <button type="button" id="bTutExit" className="tut-mini-btn danger">
-              Выйти
+              В меню
             </button>
           </div>
         </div>

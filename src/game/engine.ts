@@ -583,6 +583,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
   let tutLastTurretYaw = 0;
   let tutCardCacheKey = '';
   let tutSpotEls: HTMLElement[] = [];
+  let tutArrowCacheKey = '';
+  let tutLastCardHeight = -1;
   let tutTypeFullText = '';
   let tutTypeSourceKey = '';
   let tutTypeShown = 0;
@@ -1668,6 +1670,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       el.classList.remove('tut-highlight');
     }
     tutSpotEls = [];
+    $('tutTargetArrow')?.classList.add('hidden');
+    tutArrowCacheKey = '';
   }
 
   function resolveHudTargetElement(target: TutorialHudTarget): HTMLElement | null {
@@ -1732,15 +1736,63 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     return null;
   }
 
+  function isReticleHudTarget(target: TutorialHudTarget): boolean {
+    return target === 'crosshair' || target === 'gunMark' || target === 'mgMark';
+  }
+
+  function syncTutorialTargetArrow(reticleEl: HTMLElement | null) {
+    const arrowEl = $('tutTargetArrow');
+    if (!arrowEl) return;
+    if (!reticleEl || reticleEl.classList.contains('hidden') || reticleEl.style.display === 'none') {
+      if (tutArrowCacheKey !== 'hidden') {
+        arrowEl.classList.add('hidden');
+        tutArrowCacheKey = 'hidden';
+      }
+      return;
+    }
+
+    let cx = Math.round(innerWidth * 0.5);
+    let cy = Math.round(innerHeight * 0.5);
+    if (reticleEl.id !== 'crosshair') {
+      const leftVal = parseFloat(reticleEl.style.left);
+      const topVal = parseFloat(reticleEl.style.top);
+      if (Number.isFinite(leftVal) && Number.isFinite(topVal)) {
+        cx = Math.round(leftVal);
+        cy = Math.round(topVal);
+      } else {
+        const rect = reticleEl.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) {
+          cx = Math.round(rect.left + rect.width * 0.5);
+          cy = Math.round(rect.top + rect.height * 0.5);
+        }
+      }
+    }
+
+    cx = Math.max(24, Math.min(Math.max(24, innerWidth - 44), cx));
+    cy = Math.max(46, Math.min(Math.max(46, innerHeight - 24), cy));
+    const key = `${cx}|${cy}`;
+    if (key !== tutArrowCacheKey) {
+      tutArrowCacheKey = key;
+      arrowEl.style.transform = `translate3d(${cx}px, ${cy}px, 0) rotate(-135deg)`;
+    }
+    arrowEl.classList.remove('hidden');
+  }
+
   function syncTutorialSpotlight(targets: TutorialHudTarget[]) {
     if (state !== 'play' || !tutorialSession || tutorialSession.finished || currentModeId !== 'tutorial_range') {
       clearTutorialSpotlight();
       return;
     }
     const nextEls: HTMLElement[] = [];
+    let reticleEl: HTMLElement | null = null;
     for (const target of targets) {
       const el = resolveHudTargetElement(target);
-      if (el && !el.classList.contains('hidden') && !nextEls.includes(el)) {
+      if (!el || el.classList.contains('hidden')) continue;
+      if (isReticleHudTarget(target) || isReticleHudTarget(el.id as TutorialHudTarget)) {
+        if (!reticleEl) reticleEl = el;
+        continue;
+      }
+      if (!nextEls.includes(el)) {
         nextEls.push(el);
       }
     }
@@ -1755,6 +1807,7 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       }
     }
     tutSpotEls = nextEls;
+    syncTutorialTargetArrow(reticleEl);
   }
 
   function hideRangeDummy(entry: RangeDummyEntry) {
@@ -1880,6 +1933,10 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       cmdBox?.classList.add('hidden');
       cmdBox?.classList.remove('typing');
       document.body.classList.remove('tut-collapsed');
+      if (tutLastCardHeight !== -1) {
+        tutLastCardHeight = -1;
+        document.body.style.removeProperty('--tut-card-h');
+      }
       clearTutorialSpotlight();
       return;
     }
@@ -1889,6 +1946,10 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       cmdBox?.classList.add('hidden');
       cmdBox?.classList.remove('typing');
       document.body.classList.remove('tut-collapsed');
+      if (tutLastCardHeight !== -1) {
+        tutLastCardHeight = -1;
+        document.body.style.removeProperty('--tut-card-h');
+      }
       clearTutorialSpotlight();
       return;
     }
@@ -1909,7 +1970,8 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
     }
 
     const cacheKey = `${view.step.id}|${view.progress}|${view.goalTarget}|${view.activeTankId}|${getLanguage()}|${settings.controlMode}|${tutCollapsed ? '1' : '0'}`;
-    if (force || cacheKey !== tutCardCacheKey) {
+    const cacheChanged = force || cacheKey !== tutCardCacheKey;
+    if (cacheChanged) {
       tutCardCacheKey = cacheKey;
       $('tutStepBadge').textContent = t('tutStepBadge', { cur: view.stepNumber, total: view.totalSteps });
       $('tutVehicleBadge').textContent = t('tutVehicleLabel', { tank: view.activeTankName });
@@ -1924,6 +1986,18 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       $('bTutExit').textContent = t('tutBtnExit');
       const cmdTag = $('tutCommanderTag');
       if (cmdTag) cmdTag.textContent = t('tutCommanderName');
+    }
+    if (tutCollapsed) {
+      if (tutLastCardHeight !== -1) {
+        tutLastCardHeight = -1;
+        document.body.style.removeProperty('--tut-card-h');
+      }
+    } else if (cacheChanged || tutTypeShown === tutTypeFullText.length || tutTypeShown % 12 === 0) {
+      const h = card.offsetHeight;
+      if (h > 0 && h !== tutLastCardHeight) {
+        tutLastCardHeight = h;
+        document.body.style.setProperty('--tut-card-h', `${h}px`);
+      }
     }
     syncTutorialSpotlight(view.hudTargets);
   }

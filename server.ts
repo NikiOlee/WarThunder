@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -168,10 +169,25 @@ async function startServer(): Promise<void> {
     });
   });
 
+  const httpServer = http.createServer(app);
+
   if (!IS_PROD) {
+    const isCloudHttpsProxy = Boolean(
+      process.env.K_SERVICE ||
+        process.env.CLOUD_RUN_SERVICE ||
+        process.env.APP_URL?.startsWith('https://'),
+    );
+    const disableHmr =
+      process.env.DISABLE_HMR === 'true' ||
+      (isCloudHttpsProxy && process.env.ENABLE_CLOUD_HMR !== 'true');
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ...(disableHmr
+          ? { hmr: false, ws: false }
+          : { ws: { server: httpServer } }),
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -188,7 +204,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
   });
 }

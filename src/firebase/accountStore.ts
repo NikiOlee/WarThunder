@@ -36,6 +36,7 @@ import {
   mapFirebaseErrorMessage,
   normalizeNickname,
   OWNER_DEVELOPER_EMAIL,
+  OWNER_DEVELOPER_UID,
   validateEmail,
   validateLoginIdentifier,
   validateNickname,
@@ -1486,7 +1487,8 @@ export async function claimInitialOwner(): Promise<{ role: AccountRole; nickname
   if (!user || !currentProfile) {
     throw new Error(t('storeErrLoginReq'));
   }
-  if ((user.email || '').trim().toLowerCase() !== OWNER_DEVELOPER_EMAIL) {
+  const isSuperAdminEmail = (user.email || '').trim().toLowerCase() === OWNER_DEVELOPER_EMAIL;
+  if (!isSuperAdminEmail && user.uid !== OWNER_DEVELOPER_UID) {
     throw new Error(t('storeErrOwnerEmailOnly'));
   }
   if (!user.emailVerified || !currentProfile.emailVerified) {
@@ -1601,8 +1603,10 @@ export async function setUserRoleByNickname(params: {
   if (!nickSnap.exists()) {
     throw new Error(t('storeErrPlayerNotFoundNick', { nick: params.targetNickname.trim() }));
   }
-  const targetUid = String(nickSnap.data()?.uid || '');
-  if (!targetUid) throw new Error(t('storeErrBadPlayerRec'));
+  const targetUid = String(nickSnap.data()?.uid || '').trim();
+  if (!targetUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+    throw new Error(t('storeErrBadPlayerRec'));
+  }
   if (targetUid === actorUser.uid) {
     throw new Error(t('storeErrOwnerSelfRole'));
   }
@@ -1620,12 +1624,11 @@ export async function setUserRoleByNickname(params: {
     throw new Error(t('storeErrProfileMissing'));
   }
   const targetProfile = normalizeProfileData(targetUid, targetUserSnap.data() as Record<string, unknown>);
-  const effectiveActorRole: AccountRole =
-    actorProfile.role === 'player' &&
-    (actorUser.email || '').trim().toLowerCase() === OWNER_DEVELOPER_EMAIL &&
-    actorUser.emailVerified
-      ? 'owner'
-      : actorProfile.role;
+  const isSuperAdminActor =
+    actorUser.emailVerified &&
+    ((actorUser.email || '').trim().toLowerCase() === OWNER_DEVELOPER_EMAIL ||
+      actorUser.uid === OWNER_DEVELOPER_UID);
+  const effectiveActorRole: AccountRole = isSuperAdminActor ? 'owner' : actorProfile.role;
   if (!canAssignRole(effectiveActorRole, targetProfile.role, params.newRole, false)) {
     throw new Error(t('modErrRoleAssignDenied'));
   }

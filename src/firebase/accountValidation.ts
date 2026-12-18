@@ -7,6 +7,7 @@ export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const PASSWORD_MIN_LEN = 6;
 export const PASSWORD_MAX_LEN = 128;
 export const OWNER_DEVELOPER_EMAIL = 'nikitakorch08@gmail.com';
+export const OWNER_DEVELOPER_UID = 'HIoxoK04rpRZkL7NLXwU1kzftMU2';
 
 export interface ValidationResult {
   ok: boolean;

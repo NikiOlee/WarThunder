@@ -339,6 +339,10 @@ export function createUI(h: UIHandlers) {
     h.getMap(),
     h.maps,
   );
+  let netSearchState = {
+    searching: document.body.dataset.netSearching === '1',
+    canCancel: document.body.dataset.netCanCancel !== '0',
+  };
 
   const MAP_PREVIEW_IMAGES: Record<string, string> = {
     hills: mapHillsImg,
@@ -555,7 +559,10 @@ export function createUI(h: UIHandlers) {
     const bMatchFriends = $('bMatchFriends');
     if (bMatchFriends) bMatchFriends.textContent = t('msFriendsPartyBtn');
     const bMatchLaunch = $('bMatchLaunch');
-    if (bMatchLaunch) bMatchLaunch.textContent = t('msLaunchBtn');
+    if (bMatchLaunch) {
+      bMatchLaunch.textContent = netSearchState.searching ? t('msCancelBtn') : t('msLaunchBtn');
+      bMatchLaunch.classList.toggle('cancel', netSearchState.searching);
+    }
     const bMatchSignIn = $('bMatchSignIn');
     if (bMatchSignIn) bMatchSignIn.textContent = t('authGuestSignInBtn');
 
@@ -1070,9 +1077,22 @@ export function createUI(h: UIHandlers) {
   };
 
   function openMatchSelect(): void {
-    matchSelectState = createInitialMatchSelectState(h.getModeId(), h.getMap(), h.maps);
+    if (!netSearchState.searching) {
+      matchSelectState = createInitialMatchSelectState(h.getModeId(), h.getMap(), h.maps);
+    }
     show('matchSelect');
   }
+
+  window.addEventListener('ironsky:net-search-state', (ev: Event) => {
+    const detail = (ev as CustomEvent<{ searching?: boolean; canCancel?: boolean }>).detail || {};
+    netSearchState = {
+      searching: Boolean(detail.searching),
+      canCancel: detail.canCancel !== false,
+    };
+    if (ui.currentScreen === 'matchSelect') {
+      renderMatchSelect();
+    }
+  });
 
   $('bPlay').onclick = () => {
     click();
@@ -1112,6 +1132,12 @@ export function createUI(h: UIHandlers) {
     );
   };
   $('bMatchLaunch').onclick = () => {
+    if (netSearchState.searching) {
+      if (!netSearchState.canCancel) return;
+      click();
+      window.dispatchEvent(new CustomEvent('ironsky:cancel-matchmaking'));
+      return;
+    }
     const guest = isGuestAccount();
     if (!isMatchSelectionComplete(matchSelectState, h.maps, guest)) return;
     click();
@@ -1127,13 +1153,11 @@ export function createUI(h: UIHandlers) {
     const chosenFormat = matchSelectState.format!;
     h.setMap(chosenMap);
     h.setModeId(chosenMode);
-    show('main');
     window.dispatchEvent(
       new CustomEvent('ironsky:open-multiplayer', {
         detail: {
           mode: chosenFormat,
           mapId: chosenMap,
-          tab: 'battle',
           autoSearch: true,
         },
       }),
@@ -2021,6 +2045,8 @@ export function createUI(h: UIHandlers) {
     const activeTank = getTankSpec(getSelectedTankId());
     tankReadoutEl.textContent = t('msTankLabel', { tank: activeTank.name });
 
+    const isSearching = netSearchState.searching;
+
     // Layer 1: Game Type
     typeCardsBox.innerHTML = '';
     const typeOptions: Array<{ id: 'bots' | 'players'; title: string; desc: string }> = [
@@ -2032,6 +2058,7 @@ export function createUI(h: UIHandlers) {
       btn.type = 'button';
       const active = matchSelectState.opponentType === opt.id;
       btn.className = 'ms-opt-card' + (active ? ' sel' : '');
+      btn.disabled = isSearching;
       btn.dataset.testid = `ms-type-${opt.id}`;
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
       btn.innerHTML = `
@@ -2042,7 +2069,7 @@ export function createUI(h: UIHandlers) {
         <div class="ms-opt-desc">${opt.desc}</div>
       `;
       btn.onclick = () => {
-        if (matchSelectState.opponentType === opt.id) return;
+        if (isSearching || matchSelectState.opponentType === opt.id) return;
         click();
         matchSelectState = selectOpponentType(matchSelectState, opt.id, h.maps);
         renderMatchSelect();
@@ -2062,6 +2089,7 @@ export function createUI(h: UIHandlers) {
         btn.type = 'button';
         const active = matchSelectState.format === opt.id;
         btn.className = 'ms-opt-card' + (active ? ' sel' : '');
+        btn.disabled = isSearching;
         btn.dataset.testid = `ms-format-${opt.id}`;
         btn.setAttribute('aria-pressed', active ? 'true' : 'false');
         btn.innerHTML = `
@@ -2072,7 +2100,7 @@ export function createUI(h: UIHandlers) {
           <div class="ms-opt-desc">${opt.desc}</div>
         `;
         btn.onclick = () => {
-          if (matchSelectState.format === opt.id) return;
+          if (isSearching || matchSelectState.format === opt.id) return;
           click();
           matchSelectState = selectOnlineFormat(matchSelectState, opt.id, h.maps);
           renderMatchSelect();
@@ -2095,6 +2123,7 @@ export function createUI(h: UIHandlers) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ms-mode-card' + (active ? ' sel' : '');
+      btn.disabled = isSearching;
       btn.dataset.testid = `ms-mode-${m.id}`;
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
       const londonTag = isBombardmentModeSelected(m.id)
@@ -2109,7 +2138,7 @@ export function createUI(h: UIHandlers) {
         ${londonTag}
       `;
       btn.onclick = () => {
-        if (matchSelectState.modeId === m.id) return;
+        if (isSearching || matchSelectState.modeId === m.id) return;
         click();
         matchSelectState = selectMatchMode(matchSelectState, m.id, h.maps);
         renderMatchSelect();
@@ -2125,6 +2154,7 @@ export function createUI(h: UIHandlers) {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = `ms-map-card ${m.id}${active ? ' sel' : ''}`;
+      card.disabled = isSearching;
       card.dataset.testid = `ms-map-${m.id}`;
       card.setAttribute('aria-pressed', active ? 'true' : 'false');
 
@@ -2160,7 +2190,7 @@ export function createUI(h: UIHandlers) {
       card.appendChild(labelWrap);
 
       card.onclick = () => {
-        if (matchSelectState.mapId === m.id) return;
+        if (isSearching || matchSelectState.mapId === m.id) return;
         click();
         matchSelectState = selectMatchMap(matchSelectState, m.id, h.maps);
         renderMatchSelect();
@@ -2169,10 +2199,14 @@ export function createUI(h: UIHandlers) {
     }
 
     const ready = isMatchSelectionComplete(matchSelectState, h.maps, isGuest);
-    launchBtn.disabled = !ready;
+    launchBtn.classList.toggle('cancel', isSearching);
+    launchBtn.textContent = isSearching ? t('msCancelBtn') : t('msLaunchBtn');
+    launchBtn.disabled = isSearching ? !netSearchState.canCancel : !ready;
     friendsBtn.classList.toggle('hidden', !isPlayers || isGuest);
 
-    if (isPlayers && isGuest) {
+    if (isSearching) {
+      statusHintEl.textContent = netSearchState.canCancel ? t('msSearchingHint') : t('netBtnWaitLeader');
+    } else if (isPlayers && isGuest) {
       statusHintEl.textContent = t('msGuestLaunchHint');
     } else if (isPlayers && !matchSelectState.format) {
       statusHintEl.textContent = t('msSelectFormatHint');

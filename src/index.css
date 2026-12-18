@@ -5749,45 +5749,141 @@ body.benchmark-active #dead {
 .net-badge {
   position: fixed;
   left: 50%;
-  top: 6px;
+  top: 8px;
   transform: translateX(-50%);
-  z-index: 40;
+  z-index: 1100;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 10px;
-  background: rgba(12, 16, 11, 0.9);
-  border: 1px solid rgba(154, 140, 96, 0.5);
-  color: #d8d4bd;
-  font-size: 11px;
-  letter-spacing: 0.8px;
+  gap: 10px;
+  padding: 6px 12px;
+  background: rgba(14, 18, 12, 0.94);
+  border: 1px solid rgba(154, 140, 96, 0.65);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.68);
+  backdrop-filter: blur(4px);
+  color: #e6e2cf;
+  font-size: 12px;
+  letter-spacing: 0.9px;
+  white-space: nowrap;
+  max-width: calc(100vw - 24px);
   pointer-events: auto;
 }
 
+.net-badge.searching {
+  border-color: rgba(255, 210, 122, 0.72);
+}
+
 .net-badge.live {
+  top: 6px;
+  z-index: 40;
+  padding: 4px 10px;
+  font-size: 11px;
   border-color: rgba(143, 227, 106, 0.55);
 }
 
+.net-badge.err {
+  border-color: rgba(220, 90, 82, 0.78);
+  color: #ffb8b2;
+}
+
 .net-badge-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
+  flex: none;
   border-radius: 50%;
   background: #8fe36a;
   animation: net-pulse 1.1s infinite;
 }
 
+.net-badge-dot.searching {
+  background: #ffd27a;
+}
+
+.net-badge-dot.err {
+  background: #e2645a;
+  animation: none;
+}
+
+.net-badge-label {
+  font-weight: 700;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.net-badge-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #ffd27a;
+  padding: 1px 7px;
+  background: rgba(255, 210, 122, 0.12);
+  border: 1px solid rgba(255, 210, 122, 0.35);
+}
+
 .net-badge-btn {
-  background: transparent;
+  flex: none;
+  background: rgba(34, 24, 18, 0.72);
   border: 1px solid rgba(255, 210, 122, 0.55);
   color: #ffd27a;
   font-size: 10px;
-  padding: 2px 7px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  padding: 3px 8px;
   cursor: pointer;
+}
+
+.net-badge-btn:hover:not(:disabled) {
+  background: rgba(176, 114, 34, 0.35);
+  border-color: #ffd27a;
+}
+
+.net-badge-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+body[data-net-banner="1"] .main-hud {
+  padding-top: 52px;
+}
+
+body[data-net-banner="1"] #matchSelectScreen {
+  padding-top: 50px;
 }
 
 .menu-edge-net {
   border-color: rgba(143, 227, 106, 0.55) !important;
   color: #b7f0a0 !important;
+}
+
+@media (max-width: 1180px) and (min-width: 641px) and (min-height: 541px) {
+  .net-badge:not(.live) {
+    top: 66px;
+  }
+
+  body[data-net-banner="1"] .main-hud {
+    padding-top: 106px;
+  }
+
+  body[data-net-banner="1"] #matchSelectScreen {
+    padding-top: 104px;
+  }
+}
+
+@media (max-height: 540px) {
+  .net-badge {
+    top: 5px;
+    padding: 4px 9px;
+    font-size: 10.5px;
+    gap: 7px;
+  }
+
+  body[data-net-banner="1"] .main-hud {
+    padding-top: 40px;
+  }
+
+  body[data-net-banner="1"] #matchSelectScreen {
+    padding-top: 42px;
+  }
 }
 
 @media (max-width: 640px) {
@@ -5796,10 +5892,19 @@ body.benchmark-active #dead {
   }
 
   .net-badge {
-    top: 4px;
-    padding: 3px 8px;
-    font-size: 10px;
-    max-width: calc(100vw - 20px);
+    top: max(6px, env(safe-area-inset-top));
+    padding: 5px 9px;
+    font-size: 10.5px;
+    gap: 7px;
+    max-width: calc(100vw - 16px);
+  }
+
+  body[data-net-banner="1"] .main-hud {
+    padding-top: max(46px, calc(env(safe-area-inset-top) + 42px));
+  }
+
+  body[data-net-banner="1"] #matchSelectScreen {
+    padding-top: max(46px, calc(env(safe-area-inset-top) + 42px));
   }
 
   .net-grid2 {
@@ -8068,11 +8173,30 @@ body.play.tutorial-active[data-control="touch"] #tutorialCard .tut-foot-btn {
   color: #fff !important;
 }
 
+.ms-launch-btn.cancel {
+  background: rgba(138, 34, 30, 0.92) !important;
+  border-color: #f0827a !important;
+  color: #fff0ee !important;
+}
+
+.ms-launch-btn.cancel:hover:not(:disabled) {
+  background: rgba(172, 42, 36, 0.96) !important;
+  border-color: #ffb2ac !important;
+  color: #ffffff !important;
+}
+
 .ms-launch-btn:disabled {
   background: rgba(34, 38, 28, 0.8) !important;
   border-color: #4a4f40 !important;
   color: #8b917d !important;
   box-shadow: none;
+}
+
+.ms-opt-card:disabled,
+.ms-mode-card:disabled,
+.ms-map-card:disabled {
+  opacity: 0.72;
+  cursor: default;
 }
 
 @media (max-width: 920px) {

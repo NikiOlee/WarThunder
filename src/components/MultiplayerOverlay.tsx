@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getAccountSnapshot,
   initAccountStore,
@@ -8,7 +8,7 @@ import {
 } from '../firebase/accountStore';
 import { getIpBanSnapshot, refreshCurrentIpBan } from '../firebase/ipBanStore';
 import { getSelectedTankId } from '../game/tanks';
-import { getLanguage, getMapText, t } from '../game/i18n';
+import { getLanguage, t } from '../game/i18n';
 import { onSettings } from '../game/settings';
 import { ChatOverlay } from './ChatOverlay';
 import { VoiceChatHud } from './VoiceChatHud';
@@ -50,14 +50,16 @@ import {
   type QueueDoc,
 } from '../net/types';
 
-type Tab = 'friends' | 'party' | 'battle';
+type Tab = 'friends' | 'party';
 
 const MAP_IDS = ['hills', 'city', 'london'] as const;
 
 const EMPTY_SOCIAL: SocialSnapshot = { friends: [], incoming: [], outgoing: [] };
 
-function mapName(id: string): string {
-  return getMapText(id).name;
+function formatSearchTimer(totalSec: number): string {
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 function statusText(battle: NetBattleSnapshot | null): string {
@@ -85,31 +87,36 @@ export function MultiplayerOverlay() {
   const [, setLang] = useState(() => getLanguage());
   const [tankId, setTankId] = useState(() => getSelectedTankId());
   const [open, setOpen] = useState(false);
-  const [socialOnly, setSocialOnly] = useState(false);
   const [tab, setTab] = useState<Tab>('friends');
   const [social, setSocial] = useState<SocialSnapshot>(EMPTY_SOCIAL);
   const [partyId, setPartyId] = useState<string | null>(null);
   const [party, setParty] = useState<PartyDoc | null>(null);
   const [invites, setInvites] = useState<PartyInvite[]>([]);
-  const [queue, setQueue] = useState<QueueDoc | null>(null);
+  const [queueDoc, setQueueDoc] = useState<QueueDoc | null>(null);
   const [battle, setBattle] = useState<NetBattleSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [topNotice, setTopNotice] = useState<{ text: string } | null>(null);
   const [nickInput, setNickInput] = useState('');
   const [mode, setMode] = useState<NetMode>('pvp');
   const [mapId, setMapId] = useState('hills');
   const [searching, setSearching] = useState(false);
+  const [searchStartedAt, setSearchStartedAt] = useState<number | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [launchReq, setLaunchReq] = useState<{ mode: NetMode; mapId: string; seq: number } | null>(null);
   const [matchId, setMatchId] = useState<string | null>(null);
   const joinedRef = useRef<string | null>(null);
   const dismissedMatchesRef = useRef<Set<string>>(new Set());
   const searchingRef = useRef(false);
   const partyRef = useRef<PartyDoc | null>(null);
   const matchIdRef = useRef<string | null>(null);
+  const openRef = useRef(false);
   const presenceRef = useRef<PresenceHandle | null>(null);
 
   searchingRef.current = searching;
   partyRef.current = party;
   matchIdRef.current = matchId;
+  openRef.current = open;
 
   const uid = snap.profile?.uid || '';
   const nickname = snap.profile?.nickname || '';
@@ -141,40 +148,36 @@ export function MultiplayerOverlay() {
     return () => obs.disconnect();
   }, []);
 
-  const pendingLaunchRef = useRef<{ mode: NetMode; mapId: string; autoSearch: boolean } | null>(null);
-
   useEffect(() => {
     const onOpenMp = (ev: Event) => {
       const detail = (ev as CustomEvent<{
         mode?: NetMode;
         mapId?: string;
-        tab?: Tab;
+        tab?: Tab | 'battle';
         autoSearch?: boolean;
         socialOnly?: boolean;
       }>).detail || {};
       const nextMode: NetMode = detail.mode === 'coop' ? 'coop' : 'pvp';
       const nextMapId = detail.mapId && MAP_IDS.includes(detail.mapId as (typeof MAP_IDS)[number]) ? detail.mapId : 'hills';
-      const isSocialOnly = Boolean(detail.socialOnly) && !detail.autoSearch;
+      if (detail.autoSearch) {
+        setOpen(false);
+        if (getAccountSnapshot().status !== 'authenticated') {
+          setTopNotice({ text: t('netNeedAuth') });
+          return;
+        }
+        setTopNotice(null);
+        setMode(nextMode);
+        setMapId(nextMapId);
+        setLaunchReq((prev) => ({ mode: nextMode, mapId: nextMapId, seq: (prev?.seq ?? 0) + 1 }));
+        return;
+      }
       if (getAccountSnapshot().status !== 'authenticated') {
-        setSocialOnly(isSocialOnly);
         setOpen(true);
         return;
       }
-      setSocialOnly(isSocialOnly);
       setMode(nextMode);
       setMapId(nextMapId);
-      if (!isSocialOnly && partyRef.current && partyRef.current.leaderUid === uid && partyRef.current.status === 'lobby') {
-        void updatePartySettings(partyRef.current.id, nextMode, nextMapId).catch(() => undefined);
-      }
-      if (isSocialOnly) {
-        setTab(detail.tab === 'party' ? 'party' : 'friends');
-      } else {
-        if (detail.tab) setTab(detail.tab);
-        if (detail.autoSearch) {
-          pendingLaunchRef.current = { mode: nextMode, mapId: nextMapId, autoSearch: true };
-          setTab('battle');
-        }
-      }
+      setTab(detail.tab === 'party' ? 'party' : 'friends');
       setOpen(true);
     };
     window.addEventListener('ironsky:open-multiplayer', onOpenMp);
@@ -248,7 +251,7 @@ export function MultiplayerOverlay() {
   useEffect(() => {
     setSearching(false);
     setMatchId(null);
-    setQueue(null);
+    setQueueDoc(null);
     joinedRef.current = null;
     if (!uid) return;
     void cancelQueue(uid);
@@ -257,7 +260,7 @@ export function MultiplayerOverlay() {
     };
     window.addEventListener('pagehide', onUnload);
     window.addEventListener('beforeunload', onUnload);
-    const unsubQueue = subscribeOwnQueue(uid, (q) => setQueue(q));
+    const unsubQueue = subscribeOwnQueue(uid, (q) => setQueueDoc(q));
     return () => {
       window.removeEventListener('pagehide', onUnload);
       window.removeEventListener('beforeunload', onUnload);
@@ -276,7 +279,7 @@ export function MultiplayerOverlay() {
       nowMs,
     });
     const fromQueue = shouldAutoJoinQueueMatch({
-      queue,
+      queue: queueDoc,
       searching,
       partyStatus: party?.status ?? null,
       dismissedMatchIds: dismissedMatchesRef.current,
@@ -287,11 +290,11 @@ export function MultiplayerOverlay() {
       setMatchId(nextMatchId);
       return;
     }
-    if (queue?.status === 'matched' && queue.matchId && !nextMatchId) {
+    if (queueDoc?.status === 'matched' && queueDoc.matchId && !nextMatchId) {
       // Clean up stale leftover matched queue document so it cannot linger in Firestore.
       void cancelQueue(uid);
     }
-  }, [uid, party, queue, searching, matchId]);
+  }, [uid, party, queueDoc, searching, matchId]);
 
   /* ---------------- presence context ---------------- */
 
@@ -323,7 +326,7 @@ export function MultiplayerOverlay() {
     if (
       !shouldEnqueuePartyMember({
         party,
-        queue,
+        queue: queueDoc,
         dismissedMatchIds: dismissedMatchesRef.current,
       })
     ) {
@@ -337,7 +340,7 @@ export function MultiplayerOverlay() {
       tankId,
       mapId: party.mapId,
     }).catch(() => undefined);
-  }, [party, uid, snap.profile, queue, nickname, tankId]);
+  }, [party, uid, snap.profile, queueDoc, nickname, tankId]);
 
   // Leader mirrors a found match onto the party document.
   useEffect(() => {
@@ -431,12 +434,14 @@ export function MultiplayerOverlay() {
   const run = useCallback(async (fn: () => Promise<void>, okText?: string) => {
     setBusy(true);
     setNotice(null);
+    setTopNotice(null);
     try {
       await fn();
-      if (okText) setNotice({ type: 'ok', text: okText });
+      if (okText && openRef.current) setNotice({ type: 'ok', text: okText });
     } catch (err) {
       const text = err instanceof Error ? err.message : t('netErrActionFailed');
-      setNotice({ type: 'err', text });
+      if (openRef.current) setNotice({ type: 'err', text });
+      else setTopNotice({ text });
     } finally {
       setBusy(false);
     }
@@ -510,72 +515,36 @@ export function MultiplayerOverlay() {
     void run(() => updatePartyMembers(party.id, party.members.filter((m) => m.uid !== member.uid)));
   };
 
-  const changePartySettings = (nextMode: NetMode, nextMap: string) => {
-    setMode(nextMode);
-    setMapId(nextMap);
-    if (party && party.leaderUid === uid) {
-      void run(() => updatePartySettings(party.id, nextMode, nextMap));
-    }
-  };
-
-  const startSearch = () => {
-    if (!party) {
-      void run(async () => {
-        await assertNotIpBanned();
-        await enqueuePlayer({ uid, nickname, mode, partyId: '', tankId, mapId });
-        setSearching(true);
-        setTab('battle');
-      }, t('netOkSearchStarted'));
-      return;
-    }
-    if (party.leaderUid !== uid) {
-      setNotice({ type: 'err', text: t('netErrLeaderSearches') });
-      return;
-    }
-    const notReady = party.members.filter((m) => !m.ready && m.uid !== party.leaderUid);
-    if (notReady.length > 0) {
-      setNotice({ type: 'err', text: t('netErrNotAllReady') });
-      return;
-    }
-    void run(async () => {
-      await assertNotIpBanned();
-      await setPartyStatus(party.id, 'queued', null);
-      await enqueuePlayer({ uid, nickname, mode: party.mode, partyId: party.id, tankId, mapId: party.mapId });
-      setSearching(true);
-      setTab('battle');
-    }, t('netOkPartyQueued'));
-  };
-
   useEffect(() => {
-    const pending = pendingLaunchRef.current;
-    if (!pending || !open || !uid || snap.status !== 'authenticated') return;
-    pendingLaunchRef.current = null;
-    if (!pending.autoSearch || searchingRef.current || matchIdRef.current) return;
+    if (!launchReq || !uid || snap.status !== 'authenticated') return;
+    const pending = launchReq;
+    setLaunchReq(null);
+    if (matchIdRef.current) return;
     if (partyRef.current) {
       if (partyRef.current.leaderUid !== uid) {
-        setNotice({ type: 'err', text: t('netErrLeaderSearches') });
+        setTopNotice({ text: t('netErrLeaderSearches') });
         return;
       }
       const notReady = partyRef.current.members.filter((m) => !m.ready && m.uid !== partyRef.current!.leaderUid);
       if (notReady.length > 0) {
-        setNotice({ type: 'err', text: t('netErrNotAllReady') });
+        setTopNotice({ text: t('netErrNotAllReady') });
         return;
       }
+      const targetPartyId = partyRef.current.id;
       void run(async () => {
         await assertNotIpBanned();
-        await updatePartySettings(partyRef.current!.id, pending.mode, pending.mapId);
-        await setPartyStatus(partyRef.current!.id, 'queued', null);
+        await updatePartySettings(targetPartyId, pending.mode, pending.mapId);
+        await setPartyStatus(targetPartyId, 'queued', null);
         await enqueuePlayer({
           uid,
           nickname,
           mode: pending.mode,
-          partyId: partyRef.current!.id,
+          partyId: targetPartyId,
           tankId,
           mapId: pending.mapId,
         });
         setSearching(true);
-        setTab('battle');
-      }, t('netOkPartyQueued'));
+      });
     } else {
       void run(async () => {
         await assertNotIpBanned();
@@ -588,19 +557,42 @@ export function MultiplayerOverlay() {
           mapId: pending.mapId,
         });
         setSearching(true);
-        setTab('battle');
-      }, t('netOkSearchStarted'));
+      });
     }
-  }, [open, uid, snap.status, nickname, tankId, run]);
+  }, [launchReq, uid, snap.status, nickname, tankId, run]);
+
+  const isQueueActive =
+    searching ||
+    party?.status === 'queued' ||
+    party?.status === 'matched' ||
+    (battle != null && (battle.status === 'signaling' || battle.status === 'waiting' || battle.status === 'starting'));
+
+  useEffect(() => {
+    if (!isQueueActive) {
+      setSearchStartedAt(null);
+      setElapsedSec(0);
+      return;
+    }
+    setSearchStartedAt((prev) => prev ?? Date.now());
+  }, [isQueueActive]);
+
+  useEffect(() => {
+    if (!searchStartedAt) return;
+    const syncTimer = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - searchStartedAt) / 1000)));
+    syncTimer();
+    const id = window.setInterval(syncTimer, 1000);
+    return () => window.clearInterval(id);
+  }, [searchStartedAt]);
+
+  useEffect(() => {
+    if (!topNotice) return;
+    const id = window.setTimeout(() => setTopNotice(null), 5000);
+    return () => window.clearTimeout(id);
+  }, [topNotice]);
 
   const closeOverlay = useCallback(() => {
     setOpen(false);
-    setSocialOnly(false);
-    if (searchingRef.current && !partyRef.current && !matchIdRef.current) {
-      setSearching(false);
-      if (uid) void cancelQueue(uid);
-    }
-  }, [uid]);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -615,21 +607,44 @@ export function MultiplayerOverlay() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, closeOverlay]);
 
-  const cancelSearch = () => {
+  const isLeader = !!party && party.leaderUid === uid;
+  const canCancelSearch = !party || isLeader;
+
+  const cancelSearch = useCallback(() => {
     void run(async () => {
       if (matchIdRef.current) dismissedMatchesRef.current.add(matchIdRef.current);
       const activeId = getNetBattle().snapshot().matchId;
       if (activeId) dismissedMatchesRef.current.add(activeId);
       await cancelQueue(uid);
-      if (party && party.leaderUid === uid && party.status !== 'lobby') {
-        await setPartyStatus(party.id, 'lobby', null);
+      const curParty = partyRef.current;
+      if (curParty && curParty.leaderUid === uid && curParty.status !== 'lobby') {
+        await setPartyStatus(curParty.id, 'lobby', null);
       }
       setSearching(false);
       setMatchId(null);
       joinedRef.current = null;
       getNetBattle().leave();
     }, t('netOkSearchCancelled'));
-  };
+  }, [run, uid]);
+
+  useEffect(() => {
+    document.body.dataset.netSearching = isQueueActive ? '1' : '0';
+    document.body.dataset.netCanCancel = canCancelSearch ? '1' : '0';
+    window.dispatchEvent(
+      new CustomEvent('ironsky:net-search-state', {
+        detail: { searching: isQueueActive, canCancel: canCancelSearch },
+      }),
+    );
+  }, [isQueueActive, canCancelSearch]);
+
+  useEffect(() => {
+    const onCancel = () => {
+      if (!canCancelSearch) return;
+      cancelSearch();
+    };
+    window.addEventListener('ironsky:cancel-matchmaking', onCancel);
+    return () => window.removeEventListener('ironsky:cancel-matchmaking', onCancel);
+  }, [canCancelSearch, cancelSearch]);
 
   const leaveMatch = () => {
     void run(async () => {
@@ -663,19 +678,25 @@ export function MultiplayerOverlay() {
     }, t('netOkPartyLeft'));
   };
 
-  const isLeader = !!party && party.leaderUid === uid;
-  const canStart = useMemo(() => {
-    if (!party) return true;
-    return party.members.filter((m) => !m.ready && m.uid !== party.leaderUid).length === 0;
-  }, [party]);
-
   /* ---------------- render ---------------- */
 
   if (!snap.profile || snap.status !== 'authenticated') {
     const isGuest = snap.status === 'guest';
     return (
       <>
-        {!isGuest && <NetBadge battle={battle} onOpen={() => setOpen(true)} />}
+        {!isGuest && (
+          <NetBadge
+            searching={false}
+            elapsedSec={0}
+            battle={battle}
+            topNotice={topNotice}
+            canCancel={false}
+            busy={busy}
+            onCancelSearch={() => undefined}
+            onLeaveMatch={() => undefined}
+            onDismissNotice={() => setTopNotice(null)}
+          />
+        )}
         {open && (
           <div className="net-backdrop" onClick={closeOverlay}>
             <div className="net-modal" onClick={(e) => e.stopPropagation()}>
@@ -729,22 +750,23 @@ export function MultiplayerOverlay() {
         inBattle={battle?.status === 'live'}
       />
       <NetBadge
+        searching={searching || party?.status === 'queued' || party?.status === 'matched'}
+        elapsedSec={elapsedSec}
         battle={battle}
-        onOpen={() => {
-          setSocialOnly(false);
-          setTab('battle');
-          setOpen(true);
-        }}
+        topNotice={topNotice}
+        canCancel={!party || isLeader}
+        busy={busy}
+        onCancelSearch={cancelSearch}
+        onLeaveMatch={leaveMatch}
+        onDismissNotice={() => setTopNotice(null)}
       />
       {open && (
         <div className="net-backdrop" onClick={closeOverlay} data-testid="net-modal-backdrop">
           <div className="net-modal" onClick={(e) => e.stopPropagation()} data-testid="net-modal">
             <div className="net-head">
               <div>
-                <h2>{socialOnly ? t('msFriendsPartyBtn') : t('netTitle')}</h2>
-                <div className="net-sub">
-                  {socialOnly ? nickname : `${nickname} · ${statusText(battle)}`}
-                </div>
+                <h2>{t('msFriendsPartyBtn')}</h2>
+                <div className="net-sub">{nickname}</div>
               </div>
               <button type="button" className="net-close" onClick={closeOverlay} data-testid="btn-net-close">
                 ✕
@@ -770,17 +792,6 @@ export function MultiplayerOverlay() {
                 {t('netTabParty')}
                 {party && <span className="net-count">{party.members.length}</span>}
               </button>
-              {!socialOnly && (
-                <button
-                  type="button"
-                  className={tab === 'battle' ? 'active' : ''}
-                  onClick={() => setTab('battle')}
-                  data-testid="net-tab-battle"
-                >
-                  {t('netTabBattle')}
-                  {searching && <span className="net-pulse" />}
-                </button>
-              )}
             </div>
 
             {notice && <div className={`net-notice ${notice.type}`}>{notice.text}</div>}
@@ -995,118 +1006,6 @@ export function MultiplayerOverlay() {
               </div>
             )}
 
-            {tab === 'battle' && !socialOnly && (
-              <div className="net-body">
-                {!battle || battle.status === 'idle' ? (
-                  <>
-                    <div className="net-empty">
-                      {t('netBattleIntro')}
-                    </div>
-                    <div className="net-grid2">
-                      <label className="net-field">
-                        <span>{t('netFieldMode')}</span>
-                        <select
-                          value={mode}
-                          disabled={busy || searching || (!!party && (!isLeader || party.status !== 'lobby'))}
-                          onChange={(e) => changePartySettings(e.target.value as NetMode, mapId)}
-                        >
-                          <option value="pvp">{t('netModePvp')}</option>
-                          <option value="coop">{t('netModeCoopShort')}</option>
-                        </select>
-                      </label>
-                      <label className="net-field">
-                        <span>{t('netFieldMap')}</span>
-                        <select
-                          value={mapId}
-                          disabled={busy || searching || (!!party && (!isLeader || party.status !== 'lobby'))}
-                          onChange={(e) => changePartySettings(mode, e.target.value)}
-                        >
-                          {MAP_IDS.map((id) => (
-                            <option key={id} value={id}>
-                              {mapName(id)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                    {mapId === 'london' && (
-                      <div className="net-hint">
-                        {t(mode === 'coop' ? 'netLondonCoopHint' : 'netLondonPvpHint')}
-                      </div>
-                    )}
-                    {searching || (party && (party.status === 'queued' || party.status === 'matched')) ? (
-                      <button type="button" className="net-btn wide danger" disabled={busy} onClick={cancelSearch}>
-                        {t('netBtnCancelSearch')}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="net-btn wide"
-                        disabled={busy}
-                        onClick={() => {
-                          if (party && party.leaderUid === uid) startSearch();
-                          else if (party) setNotice({ type: 'err', text: t('netErrLeaderSearches') });
-                          else
-                            void run(async () => {
-                              await enqueuePlayer({ uid, nickname, mode, partyId: '', tankId, mapId });
-                              setSearching(true);
-                            }, t('netOkSearchStarted'));
-                        }}
-                      >
-                        {t('netBtnFindBattle')}
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <div className="net-battle-status">
-                      <div className="net-battle-line">{statusText(battle)}</div>
-                      <div className="net-muted">
-                        {battle.isHost ? t('netHostYou') : t('netHostOther')} ·{' '}
-                        {t('netBattlePlayersMeta', { total: battle.players.length, conn: battle.connected.length })}
-                      </div>
-                    </div>
-
-                    <div className="net-section">
-                      <div className="net-section-title">{t('netMatchRoster')}</div>
-                      {battle.players.map((p) => (
-                        <div className="net-item" key={p.uid}>
-                          <div className="net-item-main">
-                            <b>
-                              {p.uid === uid && <span className="net-crown">★</span>}
-                              {p.nickname}
-                            </b>
-                            <span className={`net-team ${p.team === 'A' ? 'a' : 'b'}`}>
-                              {battle.localTeam
-                                ? p.team === battle.localTeam
-                                  ? t('netTeamAlly')
-                                  : t('netTeamEnemy')
-                                : p.team === 'A'
-                                  ? t('netTeamA')
-                                  : t('netTeamB')}
-                            </span>
-                          </div>
-                          <span className={`net-status-dot ${battle.connected.includes(p.uid) || p.uid === uid ? 'on' : 'off'}`} />
-                        </div>
-                      ))}
-                    </div>
-
-                    {battle.status === 'failed' && <div className="net-notice err">{battle.message}</div>}
-
-                    <button type="button" className="net-btn wide danger" disabled={busy} onClick={leaveMatch}>
-                      {t('netBtnLeaveMatch')}
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-
-            {!socialOnly && (
-              <div className="net-foot">
-                <span>{t('netFootNote')}</span>
-                {queue?.status === 'waiting' && <span className="net-muted">{t('netFootQueue')}</span>}
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -1114,24 +1013,129 @@ export function MultiplayerOverlay() {
   );
 }
 
-function NetBadge({ battle, onOpen }: { battle: NetBattleSnapshot | null; onOpen: () => void }) {
-  const [visible, setVisible] = useState(false);
+interface NetBadgeProps {
+  searching: boolean;
+  elapsedSec: number;
+  battle: NetBattleSnapshot | null;
+  topNotice: { text: string } | null;
+  canCancel: boolean;
+  busy: boolean;
+  onCancelSearch: () => void;
+  onLeaveMatch: () => void;
+  onDismissNotice: () => void;
+}
+
+function NetBadge({
+  searching,
+  elapsedSec,
+  battle,
+  topNotice,
+  canCancel,
+  busy,
+  onCancelSearch,
+  onLeaveMatch,
+  onDismissNotice,
+}: NetBadgeProps) {
+  const [inBattleState, setInBattleState] = useState(false);
+
   useEffect(() => {
-    const sync = () => setVisible(document.body.dataset.state === 'playing' || document.body.dataset.state === 'paused');
+    const sync = () =>
+      setInBattleState(document.body.dataset.state === 'playing' || document.body.dataset.state === 'paused');
     sync();
     const obs = new MutationObserver(sync);
     obs.observe(document.body, { attributes: true, attributeFilter: ['data-state'] });
     return () => obs.disconnect();
   }, []);
-  if (!battle || battle.status === 'idle' || !visible) return null;
-  const live = battle.status === 'live';
+
+  const hasActiveBattle = !!battle && battle.status !== 'idle' && battle.status !== 'ended';
+  const showLiveOnly = hasActiveBattle && battle.status === 'live';
+  const showPreBattle =
+    searching ||
+    (hasActiveBattle &&
+      (battle.status === 'signaling' ||
+        battle.status === 'waiting' ||
+        battle.status === 'starting' ||
+        battle.status === 'failed'));
+
+  const visible = Boolean(topNotice) || (showLiveOnly ? inBattleState : showPreBattle);
+
+  useEffect(() => {
+    if (visible && !inBattleState) {
+      document.body.dataset.netBanner = '1';
+    } else {
+      delete document.body.dataset.netBanner;
+    }
+    return () => {
+      delete document.body.dataset.netBanner;
+    };
+  }, [visible, inBattleState]);
+
+  if (!visible) return null;
+
+  if (topNotice && !showPreBattle && !showLiveOnly) {
+    return (
+      <div className="net-badge err" data-testid="net-top-notice">
+        <span className="net-badge-dot err" />
+        <span className="net-badge-label">{topNotice.text}</span>
+        <button
+          type="button"
+          className="net-badge-btn"
+          onClick={onDismissNotice}
+          aria-label={t('btnClose')}
+        >
+          ✕
+        </button>
+      </div>
+    );
+  }
+
+  if (hasActiveBattle && battle.status === 'failed') {
+    return (
+      <div className="net-badge err" data-testid="net-search-banner">
+        <span className="net-badge-dot err" />
+        <span className="net-badge-label">{statusText(battle)}</span>
+        <button
+          type="button"
+          className="net-badge-btn"
+          disabled={busy}
+          onClick={onLeaveMatch}
+          data-testid="btn-net-cancel-search"
+        >
+          {t('netBtnCancel')}
+        </button>
+      </div>
+    );
+  }
+
+  if (showLiveOnly && battle) {
+    return (
+      <div className="net-badge live" data-testid="net-search-banner">
+        <span className="net-badge-dot" />
+        <span className="net-badge-label">{statusText(battle)}</span>
+      </div>
+    );
+  }
+
+  const label =
+    hasActiveBattle && battle && battle.status !== 'idle' ? statusText(battle) : t('netTopSearching');
+  const allowCancel = canCancel && (!hasActiveBattle || battle?.status !== 'starting');
+
   return (
-    <div className={`net-badge ${live ? 'live' : ''}`}>
-      <span className="net-badge-dot" />
-      <span>{statusText(battle)}</span>
-      {battle.status === 'failed' && (
-        <button type="button" className="net-badge-btn" onClick={onOpen}>
-          {t('netBadgeOpen')}
+    <div className="net-badge searching" data-testid="net-search-banner">
+      <span className="net-badge-dot searching" />
+      <span className="net-badge-label">{label}</span>
+      <span className="net-badge-time" data-testid="net-search-timer">
+        {formatSearchTimer(elapsedSec)}
+      </span>
+      {allowCancel && (
+        <button
+          type="button"
+          className="net-badge-btn"
+          disabled={busy}
+          onClick={onCancelSearch}
+          data-testid="btn-net-cancel-search"
+        >
+          {t('netBtnCancel')}
         </button>
       )}
     </div>

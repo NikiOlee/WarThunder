@@ -96,6 +96,9 @@ export default function App() {
         </div>
       </div>
 
+      {/* Left combat column (PC >= 768px): hp strip, minimap and weapon/ability badges stack here.
+          On touch / narrow layouts the wrapper is display:contents, so children keep their own fixed positions. */}
+      <div id="hudLeft">
       <div id="hp" className="hud">
         <div className="hp-head">
           <span id="hpLbl">ПРОЧНОСТЬ</span>
@@ -104,9 +107,14 @@ export default function App() {
         <div className="bar">
           <div id="hpFill" />
         </div>
-        <div>
-          <span id="hpKillsLbl">ФРАГИ</span> <b id="kills">0</b> &nbsp;{' '}
-          <span id="hpAliveLbl">В СТРОЮ</span> <b id="alive">5 v 5</b>
+        <div className="hp-row">
+          <span className="hp-stat">
+            <span id="hpKillsLbl">ФРАГИ</span> <b id="kills">0</b>
+          </span>{' '}
+          &nbsp;{' '}
+          <span className="hp-stat">
+            <span id="hpAliveLbl">В СТРОЮ</span> <b id="alive">5 v 5</b>
+          </span>
         </div>
       </div>
 
@@ -147,6 +155,7 @@ export default function App() {
       </div>
 
       <div id="dmgStat" className="hud" />
+      </div>
       <div id="feed" className="hud" />
       <div id="silverToasts" className="hud" />
 

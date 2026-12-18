@@ -3785,7 +3785,7 @@ body.play[data-control="touch"] #weakspotHud {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 767px) {
   #help {
     display: none !important;
   }
@@ -6730,16 +6730,21 @@ body.cutscene-active #tutTargetArrow {
   display: none !important;
 }
 
+/* Desktop default: the card lives in the free zone between the left block (minimap + hp strip)
+   and the right block (speed / gear / ready ring), glued to the bottom edge. The zone edges come from
+   the --hud-* variables declared in the "HUD LAYOUT v2" block at the end of this file.
+   left/right + width:auto + max-width + margin:0 auto centres the card inside that zone. */
 #tutorialCard {
   top: auto;
-  bottom: 92px;
-  left: 50%;
-  right: auto;
-  width: calc(100% - 440px);
+  bottom: calc(var(--hud-edge, 12px) + 2px);
+  left: calc(var(--hud-edge, 12px) + var(--hud-mm, 136px) + var(--hud-gap, 12px));
+  right: calc(var(--hud-edge, 12px) + var(--hud-right-w, 192px) + var(--hud-gap, 12px));
+  width: auto;
   max-width: 460px;
-  margin: 0;
-  transform: translateX(-50%);
+  margin: 0 auto;
+  transform: none;
   z-index: 13;
+  max-height: none;
   overflow: visible;
   pointer-events: auto;
   background: rgba(20, 23, 26, 0.82);
@@ -6763,12 +6768,10 @@ body.cutscene-active #tutTargetArrow {
 
 #tutorialCard.collapsed {
   top: auto;
-  bottom: 92px;
-  left: 50%;
-  right: auto;
-  width: auto;
+  bottom: calc(var(--hud-edge, 12px) + 2px);
+  width: fit-content;
   max-width: 460px;
-  transform: translateX(-50%);
+  transform: none;
   padding: 5px 10px;
 }
 
@@ -7075,157 +7078,10 @@ body.cutscene-active #tutTargetArrow {
   background: rgba(58, 66, 38, 0.95);
 }
 
-/* PC Tutorial HUD clearances — tutorial sits top-center/top-left leaving center reticle and tank open */
+/* PC tutorial: the in-battle HUD layout (see "HUD LAYOUT v2" at the end of this file) is shared with the
+   normal battle, so only the help hint is hidden here — the card itself sits in the bottom free zone. */
 body.play.tutorial-active[data-control="pc"] #help {
   display: none !important;
-}
-
-body.play.tutorial-active[data-control="pc"] #hitcam {
-  width: 224px;
-  height: 142px;
-}
-
-@media (max-width: 1159px) and (min-width: 768px) {
-  body.play.tutorial-active[data-control="pc"] #hp {
-    left: 12px;
-    bottom: 10px;
-    width: 248px;
-    font-size: 10px;
-    letter-spacing: 1px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #hp .bar {
-    margin: 3px 0 6px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #status {
-    left: calc(272px + (100vw - 284px) / 2);
-    bottom: 10px;
-    transform: translateX(-50%);
-    gap: 14px;
-    font-size: 12px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #status .cell {
-    min-width: 48px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #status .big {
-    font-size: 20px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #status .lbl {
-    font-size: 9px;
-    letter-spacing: 1.2px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #reloadRing {
-    width: 44px;
-    height: 44px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #reloadRing span {
-    width: 34px;
-    height: 34px;
-    font-size: 10px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #minimap {
-    left: 12px;
-    bottom: 68px;
-    width: 116px;
-    height: 116px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #mgHud {
-    left: 12px;
-    bottom: 190px;
-    width: 116px;
-    padding: 4px 6px;
-    font-size: 9px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #mgKeyLabel {
-    font-size: 8.5px;
-    letter-spacing: 0.7px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #mgAmmo {
-    font-size: 10px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #mgHud .mg-bar {
-    margin: 3px 0;
-    height: 5px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #mgHud .mg-state {
-    font-size: 8.5px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #apsBadge,
-  body.play.tutorial-active[data-control="pc"] #abilityBadge {
-    left: 12px;
-    bottom: 246px;
-    width: 116px;
-    min-width: 0;
-    padding: 3px 6px;
-    font-size: 8.5px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #ability2Badge {
-    left: 12px;
-    bottom: 270px;
-    width: 116px;
-    min-width: 0;
-    padding: 3px 6px;
-    font-size: 8.5px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #weakspotHud {
-    left: 12px;
-    bottom: 296px;
-    width: 152px;
-    font-size: 9px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #dmgStat {
-    left: 12px;
-    bottom: 248px;
-    font-size: 11px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #hitcam {
-    left: auto;
-    right: 12px;
-    top: auto;
-    bottom: 12px;
-    transform: none;
-    width: 184px;
-    height: 116px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #tutorialCard {
-    top: auto;
-    bottom: 92px;
-    left: 50%;
-    right: auto;
-    width: calc(100% - 440px);
-    max-width: 460px;
-    margin: 0;
-    transform: translateX(-50%);
-    padding: 9px 12px;
-  }
-
-  body.play.tutorial-active[data-control="pc"] #tutorialCard.collapsed {
-    top: auto;
-    bottom: 92px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: auto;
-    max-width: 460px;
-    padding: 5px 10px;
-  }
 }
 
 /* Touch wide/desktop tutorial placement (bottom-center clear of side HUDs) */
@@ -8505,3 +8361,366 @@ body.play.tutorial-active[data-control="touch"] #modeScore {
 }
 
 
+
+/* =====================================================================================================
+   HUD LAYOUT v2 — unified combat HUD (normal battle, firing range and tutorial)
+
+   Desktop / PC (>= 768px)
+   ┌──────────────────────────────────────────────────────────────────────────────┐
+   │ [help]                     [mode / score]                       [range box ] │
+   │                                                                  [ feed     ] │
+   │                    ╳ centre = safe zone (reticle, tank) ╳                    │
+   │ ┌─ hudLeft ─┐                                                    [ hit-cam  ] │
+   │ │ dmg/weak  │                                                                │
+   │ │ ability   │        ┌── tutorial card (bottom: 14px) ──┐       ┌─ status ──┐ │
+   │ │ КАЗ / MG  │        └───────────────────────────────────┘       │ km/h gear │ │
+   │ │ minimap   │                                                    │ ready ring│ │
+   │ │ hp strip  │                                                    └───────────┘ │
+   │ └───────────┘                                                                  │
+   └──────────────────────────────────────────────────────────────────────────────┘
+   - left block width == minimap width == hp strip width (--hud-mm), glued to the left-bottom corner;
+   - right block (#status) is glued to the right-bottom corner, width --hud-right-w;
+   - the tutorial card takes the zone between them (see the base #tutorialCard rule);
+   - the whole bottom-centre is empty.
+
+   Touch / narrow screens keep their own (portrait/landscape) layouts defined earlier in this file;
+   #hudLeft is display:contents there, so its children stay individually positioned.
+   ===================================================================================================== */
+
+:root {
+  --hud-edge: 12px;
+  --hud-gap: 12px;
+  --hud-mm: clamp(136px, 11vw, 156px);
+  --hud-right-w: 192px;
+  --hud-plate: rgba(10, 14, 9, 0.66);
+  --hud-plate-dense: rgba(10, 14, 9, 0.78);
+  --hud-plate-border: rgba(190, 186, 140, 0.32);
+}
+
+@media (min-width: 1100px) {
+  :root {
+    --hud-right-w: 318px;
+  }
+}
+
+@media (min-width: 768px) and (max-height: 620px) {
+  :root {
+    --hud-mm: 128px;
+  }
+}
+
+#hudLeft {
+  display: contents;
+}
+
+@media (min-width: 768px) {
+  /* ---- left column: hp strip (bottom) → minimap → MG → КАЗ → abilities → weak spots → damage text ---- */
+  body.play[data-control="pc"] #hudLeft {
+    position: fixed;
+    left: var(--hud-edge);
+    bottom: var(--hud-edge);
+    width: var(--hud-mm);
+    display: flex;
+    flex-direction: column-reverse; /* DOM order = bottom → top */
+    align-items: stretch;
+    gap: 5px;
+    z-index: 4;
+    pointer-events: none;
+  }
+
+  body.play[data-control="pc"] #hudLeft > .hud {
+    position: static;
+    left: auto;
+    right: auto;
+    top: auto;
+    bottom: auto;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+  }
+
+  /* hp strip: compact, same width as the minimap */
+  body.play[data-control="pc"] #hudLeft > #hp {
+    padding: 5px 7px 6px;
+    font-size: 9px;
+    letter-spacing: 0.5px;
+    color: #cfcbb0;
+    background: var(--hud-plate);
+    border: 1px solid var(--hud-plate-border);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+    overflow: hidden;
+  }
+
+  body.play[data-control="pc"] #hudLeft > #hp .hp-head {
+    gap: 6px;
+  }
+
+  body.play[data-control="pc"] #hudLeft > #hp .bar {
+    height: 7px;
+    margin: 3px 0 4px;
+  }
+
+  body.play[data-control="pc"] #hudLeft > #hp .hp-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    column-gap: 6px;
+    white-space: nowrap;
+  }
+
+  body.play[data-control="pc"] #hudLeft > #hp .hp-row b {
+    color: #fff;
+  }
+
+  body.play[data-control="pc"] #hudLeft > #minimap {
+    width: var(--hud-mm);
+    height: var(--hud-mm);
+    background: var(--hud-plate-dense);
+    border: 1px solid var(--hud-plate-border);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  }
+
+  /* machine gun */
+  body.play[data-control="pc"] #hudLeft > #mgHud {
+    padding: 4px 6px 5px;
+    font-size: 9px;
+    letter-spacing: 0.5px;
+    background: var(--hud-plate);
+    border: 1px solid var(--hud-plate-border);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+  }
+
+  body.play[data-control="pc"] #hudLeft #mgKeyLabel {
+    font-size: 8.5px;
+    letter-spacing: 0.6px;
+  }
+
+  body.play[data-control="pc"] #hudLeft #mgAmmo {
+    font-size: 10px;
+  }
+
+  body.play[data-control="pc"] #hudLeft #mgHud .mg-bar {
+    height: 4px;
+    margin: 3px 0;
+  }
+
+  body.play[data-control="pc"] #hudLeft #mgHud .mg-state {
+    font-size: 8.5px;
+    letter-spacing: 0.8px;
+  }
+
+  /* КАЗ (Trophy) + abilities: one-line chips, state colours stay driven by the .ready/.cooling/.active classes */
+  body.play[data-control="pc"] #hudLeft > #apsBadge,
+  body.play[data-control="pc"] #hudLeft > #abilityBadge,
+  body.play[data-control="pc"] #hudLeft > #ability2Badge {
+    padding: 3px 6px;
+    font-size: 8.5px;
+    letter-spacing: 0.5px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  }
+
+  body.play[data-control="pc"] #hudLeft > #weakspotHud {
+    padding: 4px 6px;
+    font-size: 8.5px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  }
+
+  body.play[data-control="pc"] #hudLeft > #dmgStat {
+    font-size: 11px;
+    line-height: 1.3;
+  }
+
+  /* ---- right-bottom block: speed / gear / ready ring (+ hull & turret bearings on wide screens) ---- */
+  body.play[data-control="pc"] #status {
+    left: auto;
+    right: var(--hud-edge);
+    bottom: var(--hud-edge);
+    transform: none;
+    width: var(--hud-right-w);
+    box-sizing: border-box;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+    background: var(--hud-plate);
+    border: 1px solid var(--hud-plate-border);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+    z-index: 4;
+  }
+
+  body.play[data-control="pc"] #status .cell {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  body.play[data-control="pc"] #status .big {
+    font-size: 21px;
+    line-height: 1.1;
+  }
+
+  body.play[data-control="pc"] #status .lbl {
+    font-size: 8.5px;
+    letter-spacing: 1px;
+  }
+
+  body.play[data-control="pc"] #reloadRing {
+    width: 46px;
+    height: 46px;
+    margin: 0 auto;
+  }
+
+  body.play[data-control="pc"] #reloadRing span {
+    width: 36px;
+    height: 36px;
+    font-size: 10px;
+  }
+
+  /* ---- right-top block: range finder / zoom + feed ---- */
+  body.play[data-control="pc"] #rangeBox {
+    right: var(--hud-edge);
+    top: var(--hud-edge);
+    min-width: 132px;
+    padding: 5px 9px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    background: var(--hud-plate);
+    border: 1px solid var(--hud-plate-border);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+  }
+
+  body.play[data-control="pc"] #rangeBox .big {
+    font-size: 20px;
+  }
+
+  body.play[data-control="pc"] #feed,
+  body.play[data-control="pc"] #fps {
+    right: var(--hud-edge);
+  }
+
+  body.play[data-control="pc"] #fps {
+    top: 122px;
+  }
+
+  body.play[data-control="pc"] #help {
+    left: var(--hud-edge);
+  }
+
+  /* hit-cam sits above the right block, never in the centre */
+  body.play[data-control="pc"] #hitcam {
+    right: var(--hud-edge);
+    bottom: calc(var(--hud-edge) + 68px);
+    width: 220px;
+    height: 139px;
+    border: 1px solid var(--hud-plate-border);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  }
+
+  /* ---- compact tutorial card: no scrolling, every block visible (pointer lock is active in battle) ---- */
+  body.play #tutorialCard {
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 7px 10px;
+  }
+
+  body.play #tutorialCard.collapsed {
+    padding: 4px 8px;
+  }
+
+  body.play #tutorialCard .tut-head {
+    margin-bottom: 3px;
+  }
+
+  body.play #tutorialCard .tut-title {
+    font-size: 11.5px;
+    margin-bottom: 2px;
+  }
+
+  body.play #tutorialCard .tut-desc {
+    font-size: 11.5px;
+    line-height: 1.3;
+    margin-bottom: 3px;
+  }
+
+  body.play #tutorialCard .tut-hint {
+    font-size: 10px;
+    line-height: 1.25;
+    padding: 2px 6px;
+    margin-bottom: 4px;
+  }
+
+  body.play #tutorialCard .tut-cmd-frame {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+/* 768–1099px: drop the secondary bearings cells, shrink the hit-cam and the card chrome */
+@media (min-width: 768px) and (max-width: 1099px) {
+  body.play[data-control="pc"] #status .cell:nth-child(n + 4) {
+    display: none;
+  }
+
+  body.play[data-control="pc"] #hitcam {
+    width: 176px;
+    height: 111px;
+  }
+
+  body.play #tutorialCard .tut-cmd-tag,
+  body.play #tutorialCard .tut-vehicle-badge {
+    display: none;
+  }
+
+  body.play #tutorialCard .tut-meta-sep {
+    display: none;
+  }
+}
+
+/* short desktop windows: smaller minimap, hide the least useful chips first */
+@media (min-width: 768px) and (max-height: 620px) {
+  body.play[data-control="pc"] #hudLeft > #weakspotHud,
+  body.play[data-control="pc"] #hudLeft > #dmgStat {
+    display: none;
+  }
+}
+
+/* ---- phones (< 768px): tutorial card stays on top under the mode/score line, collapse is one comfortable tap ---- */
+@media (max-width: 767px) {
+  body.play #tutorialCard {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  body.play.tutorial-active #bTutCollapse {
+    min-height: 34px;
+    min-width: 76px;
+    padding: 5px 12px;
+    font-size: 10.5px;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body.play.tutorial-active #bTutExit {
+    min-height: 28px;
+    touch-action: manipulation;
+  }
+
+  body.play.tutorial-active #tutorialCard.collapsed #bTutCollapse {
+    min-height: 30px;
+    padding: 3px 10px;
+  }
+
+  /* on wide landscape phones don't stretch the card over the whole top edge */
+  body.play.tutorial-active #tutorialCard:not(.collapsed) {
+    max-width: 560px;
+  }
+}

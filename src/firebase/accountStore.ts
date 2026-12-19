@@ -202,6 +202,8 @@ let settingsSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let initialized = false;
 let registrationInFlight = false;
 let guestModeActive = false;
+let autoVerifyInFlight = false;
+let lastAutoVerifyCheckMs = 0;
 
 function setAllPersistence(enabled: boolean): void {
   setEconomyPersistence(enabled);
@@ -674,33 +676,40 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
   }
 
   if (user.emailVerified && !profile.emailVerified) {
-    const repairPatch = buildSchemaRepairPatch(rawData, user);
-    const payload = {
-      ...repairPatch,
+    const verifyPayload = {
       emailVerified: true,
       updatedAt: serverTimestamp(),
     };
     try {
-      await updateDoc(userRef, payload);
+      await updateDoc(userRef, verifyPayload);
       profile = { ...profile, emailVerified: true };
     } catch (err) {
       if (isPermissionError(err)) {
         await ensureVerifiedJwtClaim(user, true);
         try {
-          await updateDoc(userRef, payload);
+          await updateDoc(userRef, verifyPayload);
           profile = { ...profile, emailVerified: true };
         } catch (retryErr) {
-          if (isPermissionError(retryErr)) {
-            handleFirestoreError(retryErr, OperationType.UPDATE, userPath);
+          // Handle race if another tab/callback already flipped emailVerified=true
+          const recheckSnap = await getDoc(userRef).catch(() => null);
+          if (recheckSnap?.exists() && recheckSnap.data()?.emailVerified === true) {
+            profile = normalizeProfileData(user.uid, recheckSnap.data() as Record<string, unknown>);
+          } else {
+            if (isPermissionError(retryErr)) {
+              handleFirestoreError(retryErr, OperationType.UPDATE, userPath);
+            }
+            throw retryErr;
           }
-          throw retryErr;
         }
       } else {
         throw err;
       }
     }
-  } else if (user.emailVerified && profile.emailVerified && !profile.banned) {
+  }
+
+  if (user.emailVerified && profile.emailVerified && !profile.banned) {
     const repairPatch = buildSchemaRepairPatch(rawData, user);
+    delete repairPatch.emailVerified;
     if (Object.keys(repairPatch).length > 0) {
       const payload = {
         ...repairPatch,
@@ -714,13 +723,10 @@ async function syncUserDocument(user: User, isInitialLoad: boolean): Promise<voi
           try {
             await updateDoc(userRef, payload);
           } catch (retryErr) {
-            if (isPermissionError(retryErr)) {
-              handleFirestoreError(retryErr, OperationType.UPDATE, userPath);
-            }
-            throw retryErr;
+            console.warn('Non-blocking profile schema repair skipped:', retryErr);
           }
         } else {
-          throw err;
+          console.warn('Non-blocking profile schema repair skipped:', err);
         }
       }
     }
@@ -857,12 +863,55 @@ export function initAccountStore(): void {
     currentStatus = 'loading';
     emit();
     if (registrationInFlight) return;
-    void syncUserDocument(user, true).catch((err) => {
-      console.error('Failed to load player profile:', err);
-      currentStatus = 'unauthenticated';
-      emit();
-    });
+    void (async () => {
+      try {
+        if (!user.emailVerified) {
+          await user.reload().catch(() => undefined);
+        }
+        const activeUser = auth.currentUser || user;
+        if (activeUser.uid !== user.uid) return;
+        if (activeUser.emailVerified) {
+          await ensureVerifiedJwtClaim(activeUser, true).catch(() => undefined);
+        }
+        await syncUserDocument(activeUser, true);
+      } catch (err) {
+        console.error('Failed to load player profile:', err);
+        currentStatus = 'unauthenticated';
+        emit();
+      }
+    })();
   });
+
+  if (typeof window !== 'undefined') {
+    const maybeAutoCheckVerification = () => {
+      if (currentStatus !== 'needs_verification' || autoVerifyInFlight || registrationInFlight) return;
+      const user = auth.currentUser;
+      if (!user) return;
+      const now = Date.now();
+      if (now - lastAutoVerifyCheckMs < 5000) return;
+      lastAutoVerifyCheckMs = now;
+      autoVerifyInFlight = true;
+      void (async () => {
+        try {
+          await user.reload();
+          if (!user.emailVerified) return;
+          if (auth.currentUser?.uid !== user.uid || currentStatus !== 'needs_verification') return;
+          await ensureVerifiedJwtClaim(user, true);
+          await syncUserDocument(user, true);
+        } catch {
+          // Transient network error; user can retry manually
+        } finally {
+          autoVerifyInFlight = false;
+        }
+      })();
+    };
+    window.addEventListener('focus', maybeAutoCheckVerification);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        maybeAutoCheckVerification();
+      }
+    });
+  }
 }
 
 export async function loginWithIdentifier(identifierRaw: string, password: string): Promise<void> {

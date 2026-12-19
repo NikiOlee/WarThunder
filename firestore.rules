@@ -642,7 +642,15 @@ service cloud.firestore {
           && (!('nickname' in existing()) || incoming().nickname == existing().nickname)
           && incoming().updatedAt == request.time
           && (
-          // Action 1: Sync emailVerified=true after Firebase Auth email link confirmation
+          // Action 1a: Minimal emailVerified=true sync after Firebase Auth email link confirmation
+          (
+            isOwner(userId)
+            && (!('emailVerified' in existing()) || !(existing().emailVerified is bool) || existing().emailVerified == false)
+            && incoming().emailVerified == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['emailVerified', 'updatedAt'])
+          )
+          ||
+          // Action 1b: Sync emailVerified=true together with optional legacy schema repair
           (
             isOwner(userId)
             && (incoming().get('createdAt', null) == existing().get('createdAt', null) || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().get('createdAt', null) == request.time))

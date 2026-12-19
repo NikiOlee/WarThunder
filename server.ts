@@ -46,6 +46,9 @@ function isIamOrCredentialError(err: unknown): boolean {
   const code = String((err as { code?: string | number })?.code || '').toLowerCase();
   return (
     code === '7' ||
+    code === 'auth/insufficient-permission' ||
+    code === 'auth/internal-error' ||
+    code === 'app/invalid-credential' ||
     code.includes('permission-denied') ||
     code.includes('permission_denied') ||
     code.includes('insufficient-permission') ||
@@ -53,8 +56,12 @@ function isIamOrCredentialError(err: unknown): boolean {
     msg.includes('permission denied') ||
     msg.includes('insufficient permission') ||
     msg.includes('missing or insufficient permissions') ||
+    msg.includes('caller does not have permission') ||
     msg.includes('could not load the default credentials') ||
     msg.includes('default credentials') ||
+    msg.includes('identitytoolkit.googleapis.com') ||
+    msg.includes('service_disabled') ||
+    msg.includes('has not been used in project') ||
     msg.includes('forbidden')
   );
 }
@@ -252,7 +259,8 @@ async function startServer(): Promise<void> {
 
     let decoded;
     try {
-      decoded = await adminAuth.verifyIdToken(idToken, true);
+      // Step 1: Verify JWT signature & projectId locally (requires no IAM role)
+      decoded = await adminAuth.verifyIdToken(idToken);
     } catch (err) {
       if (isIamOrCredentialError(err)) {
         res.status(503).json({
@@ -262,6 +270,7 @@ async function startServer(): Promise<void> {
         });
         return;
       }
+      console.warn('verifyIdToken rejected:', String((err as { code?: string })?.code || 'unknown'));
       res.status(401).json({ ok: false, errorCode: 'INVALID_TOKEN', error: 'Invalid or expired token' });
       return;
     }
@@ -273,6 +282,22 @@ async function startServer(): Promise<void> {
 
     if (targetUid === decoded.uid || targetUid === OWNER_DEVELOPER_UID) {
       res.status(400).json({ ok: false, errorCode: 'CANNOT_DELETE_OWNER', error: 'Cannot delete the Owner account' });
+      return;
+    }
+
+    try {
+      // Step 2: Check token revocation (requires Firebase Auth IAM + Identity Toolkit API)
+      await adminAuth.verifyIdToken(idToken, true);
+    } catch (err) {
+      if (isIamOrCredentialError(err)) {
+        res.status(503).json({
+          ok: false,
+          errorCode: 'IAM_NOT_GRANTED',
+          error: 'Server service account lacks Firebase IAM roles',
+        });
+        return;
+      }
+      res.status(401).json({ ok: false, errorCode: 'INVALID_TOKEN', error: 'Token was revoked or expired' });
       return;
     }
 
@@ -300,41 +325,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      // 1. Recursively remove user doc and all subcollections (matchHistory, seenAnnouncements, private)
-      if (targetSnap.exists) {
-        await adminDb.recursiveDelete(targetRef);
-      }
-
-      // 2. Clean up nickname reservation if owned by targetUid
-      if (targetNickLower && targetNickLower.length <= 40 && !targetNickLower.includes('/')) {
-        const nickRef = adminDb.collection('nicknames').doc(targetNickLower);
-        const nickSnap = await nickRef.get();
-        if (nickSnap.exists && nickSnap.data()?.uid === targetUid) {
-          await nickRef.delete();
-        }
-      }
-
-      // 3. Clean up auxiliary docs (admins, presence, matchmaking)
-      await Promise.all([
-        adminDb.collection('admins').doc(targetUid).delete(),
-        adminDb.collection('presence').doc(targetUid).delete(),
-        adminDb.collection('matchmaking').doc(targetUid).delete(),
-      ]);
-
-      // 4. Remove targetUid from system/adminRoster if present
-      const rosterRef = adminDb.collection('system').doc('adminRoster');
-      await adminDb.runTransaction(async (tx) => {
-        const rosterSnap = await tx.get(rosterRef);
-        if (!rosterSnap.exists) return;
-        const entries = rosterSnap.data()?.entries;
-        if (!Array.isArray(entries)) return;
-        const filtered = entries.filter((item) => item && typeof item === 'object' && item.uid !== targetUid);
-        if (filtered.length !== entries.length) {
-          tx.update(rosterRef, { entries: filtered, updatedAt: FieldValue.serverTimestamp() });
-        }
-      });
-
-      // 5. Delete Firebase Auth account
+      // 1. Delete Firebase Auth account first so missing Auth IAM never leaves an orphaned login
       let authDeleted = false;
       try {
         await adminAuth.deleteUser(targetUid);
@@ -347,6 +338,40 @@ async function startServer(): Promise<void> {
           throw authErr;
         }
       }
+
+      // 2. Recursively remove user doc and all subcollections (matchHistory, seenAnnouncements, private)
+      if (targetSnap.exists) {
+        await adminDb.recursiveDelete(targetRef);
+      }
+
+      // 3. Clean up nickname reservation if owned by targetUid
+      if (targetNickLower && targetNickLower.length <= 40 && !targetNickLower.includes('/')) {
+        const nickRef = adminDb.collection('nicknames').doc(targetNickLower);
+        const nickSnap = await nickRef.get();
+        if (nickSnap.exists && nickSnap.data()?.uid === targetUid) {
+          await nickRef.delete();
+        }
+      }
+
+      // 4. Clean up auxiliary docs (admins, presence, matchmaking)
+      await Promise.all([
+        adminDb.collection('admins').doc(targetUid).delete(),
+        adminDb.collection('presence').doc(targetUid).delete(),
+        adminDb.collection('matchmaking').doc(targetUid).delete(),
+      ]);
+
+      // 5. Remove targetUid from system/adminRoster if present
+      const rosterRef = adminDb.collection('system').doc('adminRoster');
+      await adminDb.runTransaction(async (tx) => {
+        const rosterSnap = await tx.get(rosterRef);
+        if (!rosterSnap.exists) return;
+        const entries = rosterSnap.data()?.entries;
+        if (!Array.isArray(entries)) return;
+        const filtered = entries.filter((item) => item && typeof item === 'object' && item.uid !== targetUid);
+        if (filtered.length !== entries.length) {
+          tx.update(rosterRef, { entries: filtered, updatedAt: FieldValue.serverTimestamp() });
+        }
+      });
 
       // 6. Write immutable audit record
       const logRef = adminDb.collection('auditLogs').doc();

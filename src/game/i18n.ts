@@ -247,7 +247,7 @@ const DICT_RU: TranslationDict = {
   creditsMandarinName: 'Мандарин',
   creditsMandarinRole: 'промптер (писатель промтов)',
   creditsMadeWithLabel: 'Сделано при помощи:',
-  creditsToolsList: 'Claude Sonnet 5.5 и Gemini 4 Hydrogen',
+  creditsToolsList: 'Claude Sonnet 5.5, Gemini 4 Hydrogen и Gemini Helium',
 
   // Match End
   meVictory: 'ПОБЕДА!',
@@ -1551,7 +1551,7 @@ const DICT_SR: TranslationDict = {
   creditsMandarinName: 'Mandarin',
   creditsMandarinRole: 'prompter (pisac promptova)',
   creditsMadeWithLabel: 'Napravljeno uz pomoć:',
-  creditsToolsList: 'Claude Sonnet 5.5 i Gemini 4 Hydrogen',
+  creditsToolsList: 'Claude Sonnet 5.5, Gemini 4 Hydrogen i Gemini Helium',
 
   // Match End
   meVictory: 'POBEDA!',
@@ -2855,7 +2855,7 @@ const DICT_EN: TranslationDict = {
   creditsMandarinName: 'Mandarin',
   creditsMandarinRole: 'prompter (prompt writer)',
   creditsMadeWithLabel: 'Made with:',
-  creditsToolsList: 'Claude Sonnet 5.5 and Gemini 4 Hydrogen',
+  creditsToolsList: 'Claude Sonnet 5.5, Gemini 4 Hydrogen and Gemini Helium',
 
   // Match End
   meVictory: 'VICTORY!',

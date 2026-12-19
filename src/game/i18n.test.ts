@@ -387,11 +387,12 @@ test('Credits panel strings exist in all languages with required authors and too
   assert.equal(t('creditsMandarinName', undefined, 'ru'), 'Мандарин');
   assert.equal(t('creditsMandarinRole', undefined, 'ru'), 'промптер (писатель промтов)');
   assert.equal(t('creditsMadeWithLabel', undefined, 'ru'), 'Сделано при помощи:');
-  assert.equal(t('creditsToolsList', undefined, 'ru'), 'Claude Sonnet 5.5 и Gemini 4 Hydrogen');
+  assert.equal(t('creditsToolsList', undefined, 'ru'), 'Claude Sonnet 5.5, Gemini 4 Hydrogen и Gemini Helium');
 
   for (const lang of SUPPORTED_LANGUAGES) {
     assert.ok(DICTIONARIES[lang].creditsToolsList.includes('Claude Sonnet 5.5'));
     assert.ok(DICTIONARIES[lang].creditsToolsList.includes('Gemini 4 Hydrogen'));
+    assert.ok(DICTIONARIES[lang].creditsToolsList.includes('Gemini Helium'));
   }
 });
 

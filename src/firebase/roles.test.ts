@@ -8,6 +8,7 @@ import {
   canBanTarget,
   canCreateAnnouncement,
   canCreateContest,
+  canDeleteAccount,
   canGrantEconomyTo,
   canMuteTarget,
   canReviewApplications,
@@ -22,6 +23,7 @@ import {
   hasPriorityReports,
   normalizeRole,
 } from './roles';
+import { OWNER_DEVELOPER_UID } from './accountValidation';
 import { sortContestStandings, type ContestEntryItem, type ContestItem } from './moderationStore';
 
 describe('14-tier Roles & Permissions Matrix', () => {
@@ -197,6 +199,12 @@ describe('14-tier Roles & Permissions Matrix', () => {
     assert.equal(canViewAllPlayers('jr_administrator'), false);
     assert.equal(canViewAllPlayers('administrator'), true);
     assert.equal(canViewAllPlayers('owner'), true);
+    assert.equal(canDeleteAccount('chief_admin', 'uid-chief', 'player', 'uid-p1', OWNER_DEVELOPER_UID), false);
+    assert.equal(canDeleteAccount('owner', 'uid-fake-owner', 'player', 'uid-p1', OWNER_DEVELOPER_UID), false);
+    assert.equal(canDeleteAccount('owner', OWNER_DEVELOPER_UID, 'owner', OWNER_DEVELOPER_UID, OWNER_DEVELOPER_UID), false);
+    assert.equal(canDeleteAccount('owner', OWNER_DEVELOPER_UID, 'owner', 'uid-other-owner', OWNER_DEVELOPER_UID), false);
+    assert.equal(canDeleteAccount('owner', OWNER_DEVELOPER_UID, 'chief_admin', 'uid-chief', OWNER_DEVELOPER_UID), true);
+    assert.equal(canDeleteAccount('owner', OWNER_DEVELOPER_UID, 'player', 'uid-p1', OWNER_DEVELOPER_UID), true);
     assert.equal(canAccessModerationActions('sr_helper'), false);
     assert.equal(canAccessModerationActions('jr_admin'), true);
 

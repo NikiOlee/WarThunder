@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  deletePlayerAccountCompletely,
   fetchAdminsList,
   fetchAllPlayers,
   isProfileMutedNow,
@@ -10,6 +11,7 @@ import {
   type AdminTargetSummary,
   type PlayerProfile,
 } from '../firebase/accountStore';
+import { OWNER_DEVELOPER_UID } from '../firebase/accountValidation';
 import {
   banIpAddress,
   fetchClientIpInfo,
@@ -67,6 +69,7 @@ import {
   canBanTarget,
   canCreateAnnouncement,
   canCreateContest,
+  canDeleteAccount,
   canGrantEconomyTo,
   canMuteTarget,
   canReviewApplications,
@@ -265,6 +268,8 @@ export function ModerationCenterOverlay({
   const [cmdReasonCategory, setCmdReasonCategory] = useState<DeputyReasonCategory>('contest_reward');
   const [cmdReason, setCmdReason] = useState('');
   const [cmdTargetResult, setCmdTargetResult] = useState<AdminTargetSummary | null>(null);
+  const [deleteConfirmUid, setDeleteConfirmUid] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
   const [cmdIpInput, setCmdIpInput] = useState('');
   const [cmdIpDuration, setCmdIpDuration] = useState<IpBanDurationId>('24h');
   const [ipBans, setIpBans] = useState<IpBanAdminEntry[]>([]);
@@ -701,9 +706,11 @@ export function ModerationCenterOverlay({
     }
   };
 
-  const handleInspectPlayer = async (nickname: string) => {
+  const handleInspectPlayer = async (nickname: string, openDeleteConfirm = false) => {
     setCmdTargetNick(nickname);
     setCmdAction('lookup_player');
+    setDeleteConfirmUid(null);
+    setDeleteReason('');
     setNotice(null);
     setActiveTab('moderation');
     setBusy(true);
@@ -713,6 +720,39 @@ export function ModerationCenterOverlay({
         targetNickname: nickname,
       });
       setCmdTargetResult(target);
+      if (
+        openDeleteConfirm &&
+        canDeleteAccount(profile.role, profile.uid, target.role, target.uid, OWNER_DEVELOPER_UID)
+      ) {
+        setDeleteConfirmUid(target.uid);
+      }
+    } catch (err) {
+      setNotice({ type: 'err', text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async (target: AdminTargetSummary) => {
+    if (!canDeleteAccount(profile.role, profile.uid, target.role, target.uid, OWNER_DEVELOPER_UID)) {
+      setNotice({ type: 'err', text: t('modErrDeleteOwnerOnly') });
+      return;
+    }
+    setNotice(null);
+    setBusy(true);
+    try {
+      const res = await deletePlayerAccountCompletely({
+        targetUid: target.uid,
+        targetRole: target.role,
+        reason: deleteReason,
+      });
+      setCmdTargetResult(null);
+      setDeleteConfirmUid(null);
+      setDeleteReason('');
+      setCmdTargetNick('');
+      setAllPlayers((prev) => prev.filter((p) => p.uid !== res.deletedUid));
+      setRoster((prev) => prev.filter((r) => r.uid !== res.deletedUid));
+      setNotice({ type: 'ok', text: t('modOkAccountDeleted', { nick: res.deletedNickname }) });
     } catch (err) {
       setNotice({ type: 'err', text: (err as Error).message });
     } finally {
@@ -1817,6 +1857,70 @@ export function ModerationCenterOverlay({
                     <b>{t('authTargetTanks', { n: targetSummary.ownedTanks.length })}</b>{' '}
                     {targetSummary.ownedTanks.join(', ')}
                   </div>
+                  {canDeleteAccount(
+                    profile.role,
+                    profile.uid,
+                    targetSummary.role,
+                    targetSummary.uid,
+                    OWNER_DEVELOPER_UID,
+                  ) && (
+                    <div className="mod-delete-bar">
+                      {deleteConfirmUid !== targetSummary.uid ? (
+                        <button
+                          type="button"
+                          className="mod-delete-btn"
+                          onClick={() => {
+                            setDeleteConfirmUid(targetSummary.uid);
+                            setDeleteReason('');
+                          }}
+                          disabled={busy}
+                          data-testid="btn-delete-account-open"
+                        >
+                          {t('modBtnDeleteAccount')}
+                        </button>
+                      ) : (
+                        <div className="mod-delete-confirm-box" data-testid="delete-account-confirm-box">
+                          <div className="mod-delete-confirm-title">{t('modDeleteConfirmTitle')}</div>
+                          <div className="mod-delete-confirm-hint">
+                            {t('modDeleteConfirmHint', { nick: targetSummary.nickname })}
+                          </div>
+                          <input
+                            type="text"
+                            className="mod-players-search"
+                            value={deleteReason}
+                            onChange={(e) => setDeleteReason(e.target.value)}
+                            placeholder={t('modDeleteReasonPlaceholder')}
+                            maxLength={300}
+                            disabled={busy}
+                            data-testid="input-delete-account-reason"
+                          />
+                          <div className="mod-delete-confirm-actions">
+                            <button
+                              type="button"
+                              className="mod-delete-btn is-solid"
+                              onClick={() => handleConfirmDeleteAccount(targetSummary)}
+                              disabled={busy || deleteReason.trim().length < 3}
+                              data-testid="btn-delete-account-confirm"
+                            >
+                              {busy ? t('modDeletingAccount') : t('modDeleteBtnConfirm')}
+                            </button>
+                            <button
+                              type="button"
+                              className="mod-players-refresh-btn"
+                              onClick={() => {
+                                setDeleteConfirmUid(null);
+                                setDeleteReason('');
+                              }}
+                              disabled={busy}
+                              data-testid="btn-delete-account-cancel"
+                            >
+                              {t('modDeleteBtnCancel')}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2086,14 +2190,33 @@ export function ModerationCenterOverlay({
                               })}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            className="mod-player-open-btn"
-                            onClick={() => handleInspectPlayer(p.nickname)}
-                            disabled={busy}
-                          >
-                            {t('modPlayersBtnSelect')}
-                          </button>
+                          <div className="mod-player-row-actions">
+                            <button
+                              type="button"
+                              className="mod-player-open-btn"
+                              onClick={() => handleInspectPlayer(p.nickname, false)}
+                              disabled={busy}
+                            >
+                              {t('modPlayersBtnSelect')}
+                            </button>
+                            {canDeleteAccount(
+                              profile.role,
+                              profile.uid,
+                              p.role,
+                              p.uid,
+                              OWNER_DEVELOPER_UID,
+                            ) && (
+                              <button
+                                type="button"
+                                className="mod-delete-btn is-compact"
+                                onClick={() => handleInspectPlayer(p.nickname, true)}
+                                disabled={busy}
+                                data-testid={`btn-delete-row-${p.uid}`}
+                              >
+                                {t('modBtnDeleteShort')}
+                              </button>
+                            )}
+                          </div>
                         </div>
                       );
                     })}

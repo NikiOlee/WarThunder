@@ -164,6 +164,20 @@ export function canViewAllPlayers(role: AccountRole): boolean {
   return getRoleRank(role) >= 9;
 }
 
+export function canDeleteAccount(
+  actorRole: AccountRole,
+  actorUid: string,
+  targetRole: AccountRole,
+  targetUid: string,
+  ownerUid: string,
+): boolean {
+  if (actorRole !== 'owner') return false;
+  if (!ownerUid || actorUid !== ownerUid) return false;
+  if (!targetUid || targetUid === actorUid || targetUid === ownerUid) return false;
+  if (targetRole === 'owner') return false;
+  return true;
+}
+
 export function canAccessModerationActions(role: AccountRole): boolean {
   return getRoleRank(role) >= 5;
 }

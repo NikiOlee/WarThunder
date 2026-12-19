@@ -81,6 +81,7 @@ import {
   ALL_ROLES,
   canAssignRole,
   canBanTarget,
+  canDeleteAccount,
   canGrantEconomyTo,
   canMuteTarget,
   canViewAllPlayers,
@@ -2112,5 +2113,72 @@ export async function runAdminCommand(payload: {
     emailVerified: target.emailVerified,
     ownedTanks: nextOwnedTanks,
     stats: nextStats,
+  };
+}
+
+export async function deletePlayerAccountCompletely(params: {
+  targetUid: string;
+  targetRole: AccountRole;
+  reason: string;
+}): Promise<{
+  deletedUid: string;
+  deletedNickname: string;
+  firestoreDeleted: boolean;
+  authDeleted: boolean;
+}> {
+  if (currentStatus !== 'authenticated' || !currentUser || !currentProfile) {
+    throw new Error(t('storeErrAuthReq'));
+  }
+  if (!canDeleteAccount(currentProfile.role, currentUser.uid, params.targetRole, params.targetUid, OWNER_DEVELOPER_UID)) {
+    throw new Error(t('modErrDeleteOwnerOnly'));
+  }
+  const reason = params.reason.trim().slice(0, 300);
+  if (reason.length < 3) {
+    throw new Error(t('modErrReasonRequired'));
+  }
+
+  const token = await currentUser.getIdToken(true);
+  const resp = await fetch('/api/admin/delete-account', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      targetUid: params.targetUid,
+      reason,
+    }),
+  });
+
+  let data: {
+    ok?: boolean;
+    errorCode?: string;
+    error?: string;
+    deletedUid?: string;
+    deletedNickname?: string;
+    firestoreDeleted?: boolean;
+    authDeleted?: boolean;
+  } = {};
+  try {
+    data = (await resp.json()) as typeof data;
+  } catch {
+    data = {};
+  }
+
+  if (!resp.ok || !data.ok) {
+    if (data.errorCode === 'IAM_NOT_GRANTED') {
+      throw new Error(t('modErrDeleteIamMissing'));
+    }
+    if (data.errorCode === 'OWNER_ONLY' || data.errorCode === 'CANNOT_DELETE_OWNER') {
+      throw new Error(t('modErrDeleteOwnerOnly'));
+    }
+    throw new Error(data.error || t('modErrDeleteFailed'));
+  }
+
+  return {
+    deletedUid: String(data.deletedUid || params.targetUid),
+    deletedNickname: String(data.deletedNickname || params.targetUid),
+    firestoreDeleted: Boolean(data.firestoreDeleted),
+    authDeleted: Boolean(data.authDeleted),
   };
 }

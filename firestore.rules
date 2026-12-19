@@ -781,7 +781,7 @@ service cloud.firestore {
 
       match /matchHistory/{matchId} {
         allow get: if isValidId(userId) && isValidId(matchId) && (isOwner(userId) || actorRank() >= 9);
-        allow list: if isSignedIn() && isValidId(userId) && isEmailVerified() && request.auth.uid == userId;
+        allow list: if isSuperAdmin() || (isSignedIn() && isValidId(userId) && isEmailVerified() && request.auth.uid == userId);
         allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(matchId)
@@ -790,16 +790,19 @@ service cloud.firestore {
           && isValidMatchHistory(incoming(), userId, matchId)
           && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(matchId)
-          && isEmailVerified()
-          && isOwner(userId);
+        allow delete: if isSuperAdmin()
+          || (
+            isSignedIn()
+            && isValidId(userId)
+            && isValidId(matchId)
+            && isEmailVerified()
+            && isOwner(userId)
+          );
       }
 
       match /seenAnnouncements/{annId} {
         allow get: if isValidId(userId) && isValidId(annId) && isOwner(userId) && isEmailVerified();
-        allow list: if isValidId(userId) && isOwner(userId) && isEmailVerified();
+        allow list: if isSuperAdmin() || (isValidId(userId) && isOwner(userId) && isEmailVerified());
         allow create: if isValidId(userId)
           && isValidId(annId)
           && isOwner(userId)
@@ -807,7 +810,8 @@ service cloud.firestore {
           && isValidSeenAnnouncement(incoming(), annId)
           && incoming().seenAt == request.time
           && exists(/databases/$(database)/documents/announcements/$(annId));
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isSuperAdmin();
       }
 
       match /private/{docId} {
@@ -821,7 +825,7 @@ service cloud.firestore {
           && docId == 'network'
           && isValidUserPrivateNetwork(incoming(), userId, docId)
           && incoming().updatedAt == request.time;
-        allow delete: if false;
+        allow delete: if isSuperAdmin();
       }
     }
 
@@ -879,7 +883,8 @@ service cloud.firestore {
         && incoming().uid == request.auth.uid
         && incoming().createdAt == request.time
         && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isSuperAdmin();
     }
 
     match /admins/{userId} {
@@ -1339,7 +1344,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn();
       allow create, update: if isOwner(userId) && isValidId(userId) && isValidPresence(incoming(), userId);
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow delete: if isSuperAdmin() || (isOwner(userId) && isValidId(userId));
     }
 
     match /friendRequests/{reqId} {
@@ -1477,7 +1482,7 @@ service cloud.firestore {
             && incoming().matchId.size() <= 128
           )
         );
-      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow delete: if isSuperAdmin() || (isSignedIn() && isValidId(userId) && isOwner(userId));
     }
 
     match /matches/{matchId} {

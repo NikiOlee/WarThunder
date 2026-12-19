@@ -11,6 +11,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
@@ -2137,48 +2138,114 @@ export async function deletePlayerAccountCompletely(params: {
     throw new Error(t('modErrReasonRequired'));
   }
 
-  const token = await currentUser.getIdToken(true);
-  const resp = await fetch('/api/admin/delete-account', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      targetUid: params.targetUid,
-      reason,
-    }),
-  });
+  const actorUser = currentUser;
+  const actorProfile = currentProfile;
+  await ensureVerifiedJwtClaim(actorUser);
 
-  let data: {
-    ok?: boolean;
-    errorCode?: string;
-    error?: string;
-    deletedUid?: string;
-    deletedNickname?: string;
-    firestoreDeleted?: boolean;
-    authDeleted?: boolean;
-  } = {};
+  const targetRef = doc(db, 'users', params.targetUid);
+  let targetSnap;
   try {
-    data = (await resp.json()) as typeof data;
-  } catch {
-    data = {};
+    targetSnap = await getDoc(targetRef);
+  } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.GET, `users/${params.targetUid}`);
+    }
+    throw new Error(mapFirebaseErrorMessage(err));
   }
 
-  if (!resp.ok || !data.ok) {
-    if (data.errorCode === 'IAM_NOT_GRANTED') {
-      throw new Error(t('modErrDeleteIamMissing'));
+  const targetData = targetSnap.exists() ? (targetSnap.data() as Record<string, unknown>) : {};
+  const targetRole = normalizeRole(targetData.role ?? params.targetRole);
+  if (targetRole === 'owner') {
+    throw new Error(t('modErrDeleteOwnerOnly'));
+  }
+  const targetNick =
+    typeof targetData.nickname === 'string' && targetData.nickname.trim()
+      ? targetData.nickname.trim()
+      : params.targetUid;
+  const targetNickLower =
+    typeof targetData.nicknameLower === 'string' && targetData.nicknameLower.trim()
+      ? targetData.nicknameLower.trim().toLowerCase()
+      : targetNick.toLowerCase();
+
+  try {
+    // 1. Delete subcollection documents (matchHistory, seenAnnouncements, private/network)
+    const [histSnap, seenSnap] = await Promise.all([
+      getDocs(collection(db, 'users', params.targetUid, 'matchHistory')),
+      getDocs(collection(db, 'users', params.targetUid, 'seenAnnouncements')),
+    ]);
+    const subRefs = [
+      ...histSnap.docs.map((d) => d.ref),
+      ...seenSnap.docs.map((d) => d.ref),
+      doc(db, 'users', params.targetUid, 'private', 'network'),
+    ];
+    for (let i = 0; i < subRefs.length; i += 400) {
+      const chunkBatch = writeBatch(db);
+      for (const ref of subRefs.slice(i, i + 400)) {
+        chunkBatch.delete(ref);
+      }
+      await chunkBatch.commit();
     }
-    if (data.errorCode === 'OWNER_ONLY' || data.errorCode === 'CANNOT_DELETE_OWNER') {
-      throw new Error(t('modErrDeleteOwnerOnly'));
+
+    // 2. Release nickname reservation if it belongs to targetUid
+    if (targetNickLower && targetNickLower.length <= 40 && !targetNickLower.includes('/')) {
+      const nickRef = doc(db, 'nicknames', targetNickLower);
+      const nickSnap = await getDoc(nickRef);
+      if (nickSnap.exists() && nickSnap.data()?.uid === params.targetUid) {
+        await deleteDoc(nickRef);
+      }
     }
-    throw new Error(data.error || t('modErrDeleteFailed'));
+
+    // 3. Remove from system/adminRoster if listed
+    const rosterRef = doc(db, 'system', 'adminRoster');
+    const rosterSnap = await getDoc(rosterRef);
+    if (rosterSnap.exists()) {
+      const rawEntries = rosterSnap.data()?.entries;
+      if (Array.isArray(rawEntries)) {
+        const filtered = rawEntries.filter(
+          (entry) => entry && typeof entry === 'object' && (entry as { uid?: string }).uid !== params.targetUid,
+        );
+        if (filtered.length !== rawEntries.length) {
+          await updateDoc(rosterRef, { entries: filtered, updatedAt: serverTimestamp() });
+        }
+      }
+    }
+
+    // 4. Delete main user doc, auxiliary docs, and record audit log atomically
+    const logRef = doc(collection(db, 'auditLogs'));
+    const finalBatch = writeBatch(db);
+    if (targetSnap.exists()) {
+      finalBatch.delete(targetRef);
+    }
+    finalBatch.delete(doc(db, 'admins', params.targetUid));
+    finalBatch.delete(doc(db, 'presence', params.targetUid));
+    finalBatch.delete(doc(db, 'matchmaking', params.targetUid));
+    finalBatch.set(logRef, {
+      id: logRef.id,
+      actorUid: actorUser.uid,
+      actorNick: actorProfile.nickname,
+      actorRole: 'owner',
+      targetUid: params.targetUid,
+      targetNick,
+      targetRole,
+      action: 'delete_account',
+      reasonCategory: 'moderation',
+      reason,
+      details: 'firestore_deleted',
+      createdAt: serverTimestamp(),
+    });
+    await finalBatch.commit();
+  } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.DELETE, `users/${params.targetUid}`);
+    }
+    throw new Error(mapFirebaseErrorMessage(err));
   }
 
+  removeSavedAccount(params.targetUid);
   return {
-    deletedUid: String(data.deletedUid || params.targetUid),
-    deletedNickname: String(data.deletedNickname || params.targetUid),
-    firestoreDeleted: Boolean(data.firestoreDeleted),
-    authDeleted: Boolean(data.authDeleted),
+    deletedUid: params.targetUid,
+    deletedNickname: targetNick,
+    firestoreDeleted: true,
+    authDeleted: false,
   };
 }

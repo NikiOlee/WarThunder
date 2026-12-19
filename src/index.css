@@ -7078,6 +7078,56 @@ body.cutscene-active #tutTargetArrow {
   background: rgba(58, 66, 38, 0.95);
 }
 
+.tut-mini-btn[data-hotkey],
+.tut-foot-btn[data-hotkey] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tut-mini-btn[data-hotkey]::after,
+.tut-foot-btn[data-hotkey]::after {
+  content: attr(data-hotkey);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: #E08E26;
+  background: #181A1D;
+  border: 1px solid #4A3E2A;
+  border-radius: 2px;
+  box-sizing: border-box;
+}
+
+.tut-mini-btn[data-hotkey]:hover::after,
+.tut-foot-btn[data-hotkey]:hover::after {
+  border-color: #E08E26;
+  color: #FFD27A;
+  background: #24282E;
+}
+
+.tut-mini-btn.danger[data-hotkey]:hover::after {
+  border-color: #FF7A5C;
+  color: #FFB3A1;
+}
+
+.tut-mini-btn[data-hotkey]:active,
+.tut-foot-btn[data-hotkey]:active {
+  background: #24282E;
+  border-color: #E08E26;
+}
+
+body[data-control="touch"] .tut-mini-btn[data-hotkey]::after,
+body[data-control="touch"] .tut-foot-btn[data-hotkey]::after {
+  display: none;
+}
+
 /* PC tutorial: the in-battle HUD layout (see "HUD LAYOUT v2" at the end of this file) is shared with the
    normal battle, so only the help hint is hidden here — the card itself sits in the bottom free zone. */
 body.play.tutorial-active[data-control="pc"] #help {

@@ -70,9 +70,9 @@ import {
 } from './matchSelect';
 import mapHillsImg from '../assets/images/map_hills_1797503861890.jpg';
 import mapCityImg from '../assets/images/map_city_1797503860490.jpg';
-import mapLondonImg from '../assets/images/map_london_1797503861129.jpg';
+import mapLondonImg from '../assets/images/map_london_1797665624647.jpg';
 import mapParisImg from '../assets/images/map_paris.svg';
-import mapMoscowImg from '../assets/images/map_moscow.svg';
+import mapMoscowImg from '../assets/images/map_moscow_1797665625408.jpg';
 import type { BenchmarkProfileId, BenchmarkSummary } from './benchmark';
 
 interface SettingItem {
@@ -768,6 +768,14 @@ export function createUI(h: UIHandlers) {
     setTxt('bTutExit', t('tutBtnExit'));
     const cardEl = document.getElementById('tutorialCard');
     setTxt('bTutCollapse', cardEl?.classList.contains('collapsed') ? t('tutBtnExpand') : t('tutBtnCollapse'));
+    const setHotkey = (id: string, key: string) => {
+      const el = document.getElementById(id);
+      if (el) el.dataset.hotkey = t(key);
+    };
+    setHotkey('bTutHint', 'tutHotkeyHint');
+    setHotkey('bTutSkipStep', 'tutHotkeySkipStep');
+    setHotkey('bTutExit', 'tutHotkeyExit');
+    setHotkey('bTutCollapse', 'tutHotkeyCollapse');
     syncTutorialOfferUI();
 
     // Onboarding Rules & Benchmark Hint panels

@@ -245,12 +245,6 @@ function buildLouvre(ctx: UrbanCtx): void {
     ctx.block('stone', LOUVRE.x + sx * 74, LOUVRE.z, 15, 82, 20, { tile: 10, extras, lowColor: [0.8, 0.77, 0.68], pad: 2 });
   }
   ctx.block('stone', LOUVRE.x, LOUVRE.z + 44, 150, 11, 18, { tile: 10, lowColor: [0.8, 0.77, 0.68], pad: 2 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x7fb4c8, roughness: 0.15, metalness: 0.4, flatShading: true });
-  const gy = ctx.heightAt(LOUVRE.x, LOUVRE.z);
-  const pyr = new THREE.Mesh(new THREE.ConeGeometry(15, 13, 4).rotateY(Math.PI / 4).translate(0, 6.5, 0), glass);
-  pyr.position.set(LOUVRE.x, gy, LOUVRE.z);
-  ctx.prop(pyr, LOUVRE.x, LOUVRE.z, 16, 800);
-  ctx.solid(LOUVRE.x - 9, gy - 1, LOUVRE.z - 9, LOUVRE.x + 9, gy + 9, LOUVRE.z + 9);
   ctx.reserve(LOUVRE.x, LOUVRE.z, 40, 40, 2);
 }
 

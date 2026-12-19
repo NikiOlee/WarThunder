@@ -1994,10 +1994,18 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       const pct = Math.round((Math.min(view.progress, view.goalTarget) / Math.max(1, view.goalTarget)) * 100);
       $('tutProgressFill').style.width = `${pct}%`;
       $('tutProgressTxt').textContent = `${Math.min(view.progress, view.goalTarget)} / ${view.goalTarget}`;
-      $('bTutCollapse').textContent = tutCollapsed ? t('tutBtnExpand') : t('tutBtnCollapse');
-      $('bTutHint').textContent = t('tutBtnHint');
-      $('bTutSkipStep').textContent = t('tutBtnSkipStep');
-      $('bTutExit').textContent = t('tutBtnExit');
+      const bCollapse = $('bTutCollapse');
+      const bHint = $('bTutHint');
+      const bSkip = $('bTutSkipStep');
+      const bExit = $('bTutExit');
+      bCollapse.textContent = tutCollapsed ? t('tutBtnExpand') : t('tutBtnCollapse');
+      bHint.textContent = t('tutBtnHint');
+      bSkip.textContent = t('tutBtnSkipStep');
+      bExit.textContent = t('tutBtnExit');
+      bCollapse.dataset.hotkey = t('tutHotkeyCollapse');
+      bHint.dataset.hotkey = t('tutHotkeyHint');
+      bSkip.dataset.hotkey = t('tutHotkeySkipStep');
+      bExit.dataset.hotkey = t('tutHotkeyExit');
       const cmdTag = $('tutCommanderTag');
       if (cmdTag) cmdTag.textContent = t('tutCommanderName');
     }
@@ -3070,6 +3078,36 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       return;
     }
     if (state !== 'play') return;
+    if (
+      tutorialSession &&
+      currentModeId === 'tutorial_range' &&
+      !cutsceneActive &&
+      !e.repeat &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey
+    ) {
+      if (e.code === 'KeyH') {
+        e.preventDefault();
+        onTutHint();
+        return;
+      }
+      if (e.code === 'KeyN') {
+        e.preventDefault();
+        onTutSkipStep();
+        return;
+      }
+      if (e.code === 'KeyV') {
+        e.preventDefault();
+        onTutCollapse();
+        return;
+      }
+      if (e.code === 'KeyM') {
+        e.preventDefault();
+        onTutExit();
+        return;
+      }
+    }
     if (!locked && !fallback) tryLock();
     if (cutsceneActive) return;
     keys[e.code] = true;

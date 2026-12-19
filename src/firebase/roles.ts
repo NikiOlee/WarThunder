@@ -160,6 +160,10 @@ export function canViewAllAuditLogs(role: AccountRole): boolean {
   return getRoleRank(role) >= 11;
 }
 
+export function canViewAllPlayers(role: AccountRole): boolean {
+  return getRoleRank(role) >= 9;
+}
+
 export function canAccessModerationActions(role: AccountRole): boolean {
   return getRoleRank(role) >= 5;
 }

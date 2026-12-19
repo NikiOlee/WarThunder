@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   fetchAdminsList,
+  fetchAllPlayers,
   isProfileMutedNow,
   logoutAccount,
   runAdminCommand,
@@ -73,6 +74,7 @@ import {
   canReviewStandardReports,
   canReviewTesterReports,
   canViewAllAuditLogs,
+  canViewAllPlayers,
   DEPUTY_PLAYER_REASON_CATEGORIES,
   getModerationTabsForRole,
   getRoleRank,
@@ -276,10 +278,26 @@ export function ModerationCenterOverlay({
 
   // Roster & Audit state
   const [roster, setRoster] = useState<AdminListEntry[]>([]);
+  const [allPlayers, setAllPlayers] = useState<AdminTargetSummary[]>([]);
+  const [playerSearch, setPlayerSearch] = useState('');
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [roleNick, setRoleNick] = useState('');
   const [roleNew, setRoleNew] = useState<AccountRole>('jr_helper');
   const [roleReason, setRoleReason] = useState('');
+
+  const canListAllPlayers = canViewAllPlayers(profile.role);
+  const filteredPlayers = useMemo(() => {
+    const q = playerSearch.trim().toLowerCase();
+    if (!q) return allPlayers;
+    return allPlayers.filter((p) => {
+      const roleText = formatRoleLabel(p.role).toLowerCase();
+      return (
+        p.nickname.toLowerCase().includes(q) ||
+        p.uid.toLowerCase().includes(q) ||
+        roleText.includes(q)
+      );
+    });
+  }, [allPlayers, playerSearch]);
 
   const tankCategoryVehicles = useMemo(() => getVehiclesByCategory('tank'), []);
   const artyCategoryVehicles = useMemo(() => getVehiclesByCategory('artillery'), []);
@@ -349,12 +367,14 @@ export function ModerationCenterOverlay({
         } else if (tabToLoad === 'announcements') {
           setAnnouncements(await fetchAllAnnouncements(profile.role));
         } else if (tabToLoad === 'roster') {
-          const [rList, logs] = await Promise.all([
+          const [rList, logs, pList] = await Promise.all([
             fetchAdminsList(),
             fetchAuditLogs(profile.uid, profile.role),
+            canListAllPlayers ? fetchAllPlayers(100) : Promise.resolve([]),
           ]);
           setRoster(rList);
           setAuditLogs(logs);
+          setAllPlayers(pList);
         }
       } catch (err) {
         setNotice({ type: 'err', text: (err as Error).message });
@@ -362,7 +382,7 @@ export function ModerationCenterOverlay({
         setLoading(false);
       }
     },
-    [open, profile.role, profile.uid, rank, selectedContestId, loadContestParticipants],
+    [open, profile.role, profile.uid, rank, canListAllPlayers, selectedContestId, loadContestParticipants],
   );
 
   useEffect(() => {
@@ -661,6 +681,38 @@ export function ModerationCenterOverlay({
         setCmdReason('');
         setNotice({ type: 'ok', text: t('authMsgCmdDone', { nick: target.nickname }) });
       }
+    } catch (err) {
+      setNotice({ type: 'err', text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRefreshPlayers = async () => {
+    if (!canListAllPlayers) return;
+    setNotice(null);
+    setBusy(true);
+    try {
+      setAllPlayers(await fetchAllPlayers(100));
+    } catch (err) {
+      setNotice({ type: 'err', text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInspectPlayer = async (nickname: string) => {
+    setCmdTargetNick(nickname);
+    setCmdAction('lookup_player');
+    setNotice(null);
+    setActiveTab('moderation');
+    setBusy(true);
+    try {
+      const target = await runAdminCommand({
+        action: 'lookup_player',
+        targetNickname: nickname,
+      });
+      setCmdTargetResult(target);
     } catch (err) {
       setNotice({ type: 'err', text: (err as Error).message });
     } finally {
@@ -1965,6 +2017,89 @@ export function ModerationCenterOverlay({
                   </div>
                 ))}
               </div>
+
+              {canListAllPlayers && (
+                <div className="mod-players-section" data-testid="admin-all-players-section">
+                  <div className="mod-sec-title">
+                    {t('modPlayersTitle')} ({filteredPlayers.length} / {allPlayers.length})
+                  </div>
+                  <div className="mod-players-toolbar">
+                    <input
+                      type="text"
+                      className="mod-players-search"
+                      value={playerSearch}
+                      onChange={(e) => setPlayerSearch(e.target.value)}
+                      placeholder={t('modPlayersSearchPlaceholder')}
+                      aria-label={t('modPlayersSearchPlaceholder')}
+                    />
+                    <button
+                      type="button"
+                      className="mod-players-refresh-btn"
+                      onClick={handleRefreshPlayers}
+                      disabled={busy || loading}
+                    >
+                      {t('modPlayersRefreshBtn')}
+                    </button>
+                  </div>
+                  <div className="mod-players-meta-note">
+                    {t('modPlayersCountNote', {
+                      shown: filteredPlayers.length,
+                      total: allPlayers.length,
+                      limit: 100,
+                    })}
+                  </div>
+                  <div className="mod-players-list" data-testid="admin-all-players-list">
+                    {filteredPlayers.length === 0 && (
+                      <div className="mod-empty">{t('modPlayersEmpty')}</div>
+                    )}
+                    {filteredPlayers.map((p) => {
+                      const isMuted = isProfileMutedNow(p);
+                      const statusKey = p.banned
+                        ? 'modPlayersStatusBanned'
+                        : isMuted
+                          ? 'modPlayersStatusMuted'
+                          : 'modPlayersStatusActive';
+                      const statusClass = p.banned
+                        ? 'is-banned'
+                        : isMuted
+                          ? 'is-muted'
+                          : 'is-active';
+                      return (
+                        <div key={p.uid} className="mod-player-row">
+                          <div className="mod-player-row-main">
+                            <div className="mod-player-row-head">
+                              <b className="mod-player-name">{p.nickname}</b>
+                              <span className="account-role-tag" style={roleTagStyle(p.role)}>
+                                {formatRoleBadge(p.role)}
+                              </span>
+                              <span className={`mod-player-status ${statusClass}`}>
+                                {t(statusKey)}
+                              </span>
+                            </div>
+                            <div className="mod-player-meta">
+                              {t('modPlayersMetaLine', {
+                                level: p.level,
+                                silver: p.money,
+                                tanks: p.ownedTanks.length,
+                                matches: p.stats.matches,
+                                kills: p.stats.kills,
+                              })}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="mod-player-open-btn"
+                            onClick={() => handleInspectPlayer(p.nickname)}
+                            disabled={busy}
+                          >
+                            {t('modPlayersBtnSelect')}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="mod-sec-title">
                 {t('modAuditTitle')} ({auditLogs.length})

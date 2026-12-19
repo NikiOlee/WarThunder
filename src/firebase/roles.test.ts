@@ -16,6 +16,7 @@ import {
   canReviewTesterReports,
   canSubmitTesterReport,
   canViewAllAuditLogs,
+  canViewAllPlayers,
   getModerationTabsForRole,
   getRoleRank,
   hasPriorityReports,
@@ -193,6 +194,9 @@ describe('14-tier Roles & Permissions Matrix', () => {
     assert.equal(canCreateContest('owner'), true);
     assert.equal(canViewAllAuditLogs('sr_administrator'), false);
     assert.equal(canViewAllAuditLogs('deputy_chief_admin'), true);
+    assert.equal(canViewAllPlayers('jr_administrator'), false);
+    assert.equal(canViewAllPlayers('administrator'), true);
+    assert.equal(canViewAllPlayers('owner'), true);
     assert.equal(canAccessModerationActions('sr_helper'), false);
     assert.equal(canAccessModerationActions('jr_admin'), true);
 

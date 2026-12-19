@@ -83,6 +83,7 @@ import {
   canBanTarget,
   canGrantEconomyTo,
   canMuteTarget,
+  canViewAllPlayers,
   DEPUTY_PLAYER_REASON_CATEGORIES,
   getRoleRank,
   isStaffRole,
@@ -1566,6 +1567,48 @@ export async function fetchAdminsList(): Promise<AdminListEntry[]> {
   } catch (err) {
     if (isPermissionError(err)) {
       handleFirestoreError(err, OperationType.GET, rosterPath);
+    }
+    throw new Error(mapFirebaseErrorMessage(err));
+  }
+}
+
+export async function fetchAllPlayers(maxCount = 100): Promise<AdminTargetSummary[]> {
+  if (currentStatus !== 'authenticated' || !currentProfile) {
+    throw new Error(t('storeErrAuthReq'));
+  }
+  if (!canViewAllPlayers(currentProfile.role)) {
+    throw new Error(t('storeErrNoAdminRead'));
+  }
+
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(maxCount) || 100));
+  try {
+    const snap = await getDocs(query(collection(db, 'users'), limit(safeLimit)));
+    const items: AdminTargetSummary[] = snap.docs.map((d) => {
+      const normalized = normalizeProfileData(d.id, d.data() as Record<string, unknown>);
+      return {
+        uid: normalized.uid,
+        nickname: normalized.nickname,
+        role: normalized.role,
+        money: normalized.money,
+        level: normalized.level,
+        banned: normalized.banned,
+        mutedPermanent: normalized.mutedPermanent,
+        mutedUntilMs: normalized.mutedUntilMs,
+        muteReason: normalized.muteReason,
+        emailVerified: normalized.emailVerified,
+        ownedTanks: normalized.ownedTanks,
+        stats: normalized.stats,
+      };
+    });
+    items.sort((a, b) => {
+      const rankDiff = getRoleRank(b.role) - getRoleRank(a.role);
+      if (rankDiff !== 0) return rankDiff;
+      return a.nickname.localeCompare(b.nickname);
+    });
+    return items;
+  } catch (err) {
+    if (isPermissionError(err)) {
+      handleFirestoreError(err, OperationType.LIST, 'users');
     }
     throw new Error(mapFirebaseErrorMessage(err));
   }

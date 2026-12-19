@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8793a4"/>
+      <stop offset="0.7" stop-color="#c3ccd6"/>
+      <stop offset="1" stop-color="#e5eaee"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#sky)"/>
+  <g fill="#fff" opacity="0.75"><ellipse cx="110" cy="60" rx="90" ry="16"/><ellipse cx="420" cy="45" rx="110" ry="15"/><ellipse cx="570" cy="95" rx="60" ry="11"/></g>
+  <!-- Stalinist skyscraper -->
+  <g fill="#d9cfb4" stroke="#a89f86" stroke-width="2">
+    <rect x="40" y="170" width="90" height="120"/><rect x="58" y="130" width="54" height="42"/>
+    <rect x="68" y="100" width="34" height="32"/><rect x="74" y="80" width="22" height="22"/>
+  </g>
+  <polygon points="85,18 79,80 91,80" fill="#8a7f5c"/>
+  <polygon points="85,10 88,18 85,24 82,18" fill="#d8262b"/>
+  <!-- Kremlin wall -->
+  <rect x="150" y="226" width="200" height="64" fill="#8a2f24"/>
+  <g fill="#8a2f24"><rect x="150" y="216" width="12" height="10"/><rect x="172" y="216" width="12" height="10"/><rect x="194" y="216" width="12" height="10"/><rect x="216" y="216" width="12" height="10"/><rect x="238" y="216" width="12" height="10"/><rect x="260" y="216" width="12" height="10"/><rect x="282" y="216" width="12" height="10"/><rect x="304" y="216" width="12" height="10"/><rect x="326" y="216" width="12" height="10"/></g>
+  <!-- Spasskaya tower -->
+  <rect x="226" y="150" width="46" height="140" fill="#8a2f24"/>
+  <rect x="222" y="146" width="54" height="8" fill="#d8cfb8"/>
+  <rect x="234" y="112" width="30" height="36" fill="#d8cfb8"/>
+  <circle cx="249" cy="130" r="9" fill="#f2efe4" stroke="#4a4a4a" stroke-width="2"/>
+  <polygon points="249,60 232,112 266,112" fill="#2f6a4c"/>
+  <polygon points="249,44 254,58 249,66 244,58" fill="#d8262b"/>
+  <!-- St Basil cathedral -->
+  <rect x="400" y="215" width="150" height="75" fill="#b0432f"/>
+  <rect x="440" y="150" width="70" height="70" fill="#b0432f"/>
+  <polygon points="475,70 436,150 514,150" fill="#3f8a5a"/>
+  <circle cx="475" cy="62" r="7" fill="#e0b53a"/>
+  <g>
+    <ellipse cx="410" cy="204" rx="17" ry="24" fill="#d94a38"/><ellipse cx="445" cy="194" rx="15" ry="22" fill="#e3b33c"/>
+    <ellipse cx="505" cy="194" rx="15" ry="22" fill="#3d6fb5"/><ellipse cx="540" cy="204" rx="17" ry="24" fill="#3f8f5a"/>
+  </g>
+  <g fill="#fff" opacity="0.9"><rect x="400" y="212" width="150" height="4"/></g>
+  <!-- Red Square cobbles + snow -->
+  <rect y="288" width="640" height="72" fill="#eef2f5"/>
+  <rect y="288" width="640" height="26" fill="#716a64"/>
+  <g fill="#8a847d"><rect x="0" y="296" width="640" height="2"/><rect x="0" y="306" width="640" height="2"/></g>
+  <!-- conifers -->
+  <g fill="#2e5a3c">
+    <polygon points="372,290 386,240 400,290"/><polygon points="12,296 26,252 40,296"/><polygon points="585,290 600,235 615,290"/>
+  </g>
+  <g fill="#fff" opacity="0.8"><polygon points="379,262 386,240 393,262"/><polygon points="600,258 600,235 608,258"/></g>
+  <!-- tank silhouette -->
+  <g fill="#2f3a35">
+    <rect x="260" y="326" width="92" height="17" rx="4"/><rect x="278" y="311" width="50" height="16" rx="3"/>
+    <rect x="322" y="316" width="56" height="4"/>
+  </g>
+  <!-- snow flakes -->
+  <g fill="#fff"><circle cx="60" cy="40" r="2"/><circle cx="180" cy="90" r="2"/><circle cx="300" cy="30" r="2"/><circle cx="380" cy="130" r="2"/><circle cx="520" cy="30" r="2"/><circle cx="610" cy="150" r="2"/><circle cx="150" cy="170" r="2"/><circle cx="330" cy="200" r="2"/></g>
+</svg>

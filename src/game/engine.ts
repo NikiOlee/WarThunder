@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { createWorld, type GameWorld } from './world';
 import { createCityWorld } from './city';
 import { createLondonWorld, type LondonWorld } from './london';
+import { createParisWorld } from './paris';
+import { createMoscowWorld } from './moscow';
 import {
   AIR_RAID_CONFIG,
   BOMBARDMENT_DURATION_SEC,
@@ -204,6 +206,18 @@ export function initGame(mountEl: HTMLElement, netHooks: NetHooks = {}): () => v
       name: 'Лондон',
       desc: 'Лондон времён Блица 1940 года: разрушенные кирпичные кварталы, телефонные будки, противотанковые ежи и ночные налёты Люфтваффе.',
       build: createLondonWorld,
+    },
+    {
+      id: 'paris',
+      name: 'Париж',
+      desc: 'Солнечный Париж: бульвары и османовские кварталы, Сена с каменными мостами, Эйфелева башня, Триумфальная арка на площади Звезды и Лувр со стеклянной пирамидой.',
+      build: createParisWorld,
+    },
+    {
+      id: 'moscow',
+      name: 'Москва',
+      desc: 'Заснеженная Москва: Красная площадь с кремлёвской стеной и Спасской башней, храм Василия Блаженного, ГУМ, сталинская высотка, панельные кварталы и замёрзшая река.',
+      build: createMoscowWorld,
     },
     {
       id: 'firing_range',

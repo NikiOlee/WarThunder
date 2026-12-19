@@ -71,6 +71,8 @@ import {
 import mapHillsImg from '../assets/images/map_hills_1797503861890.jpg';
 import mapCityImg from '../assets/images/map_city_1797503860490.jpg';
 import mapLondonImg from '../assets/images/map_london_1797503861129.jpg';
+import mapParisImg from '../assets/images/map_paris.svg';
+import mapMoscowImg from '../assets/images/map_moscow.svg';
 import type { BenchmarkProfileId, BenchmarkSummary } from './benchmark';
 
 interface SettingItem {
@@ -348,6 +350,8 @@ export function createUI(h: UIHandlers) {
     hills: mapHillsImg,
     city: mapCityImg,
     london: mapLondonImg,
+    paris: mapParisImg,
+    moscow: mapMoscowImg,
   };
 
   const rulesScrollBox = document.getElementById('rulesScrollBox');

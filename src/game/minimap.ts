@@ -42,9 +42,10 @@ export class Minimap {
     this.limit = world.limit || 480;
     const S = this.size;
     const g = this.bgCtx;
+    const urban = world.id === 'city' || world.id === 'paris' || world.id === 'moscow';
 
     // Terrain backdrop
-    g.fillStyle = world.id === 'city' ? '#17191a' : '#161f14';
+    g.fillStyle = urban ? '#17191a' : '#161f14';
     g.fillRect(0, 0, S, S);
 
     // Subtle elevation shading baked once per map load
@@ -56,7 +57,7 @@ export class Minimap {
         const h = world.heightAt(wx, wz);
         const shade = clamp((h + 18) / 56, 0, 1);
         g.fillStyle =
-          world.id === 'city'
+          urban
             ? `rgba(120, 126, 130, ${(0.04 + shade * 0.08).toFixed(3)})`
             : `rgba(110, 155, 86, ${(0.04 + shade * 0.16).toFixed(3)})`;
         g.fillRect(px, py, step, step);
@@ -77,8 +78,8 @@ export class Minimap {
     }
 
     // Static obstacles / buildings / rocks
-    const structColor = world.id === 'city' ? 'rgba(145, 148, 152, 0.65)' : 'rgba(130, 126, 108, 0.65)';
-    const rockColor = world.id === 'city' ? 'rgba(115, 114, 110, 0.42)' : 'rgba(112, 108, 96, 0.48)';
+    const structColor = urban ? 'rgba(145, 148, 152, 0.65)' : 'rgba(130, 126, 108, 0.65)';
+    const rockColor = urban ? 'rgba(115, 114, 110, 0.42)' : 'rgba(112, 108, 96, 0.48)';
     for (let i = 0; i < world.obstacles.length; i++) {
       const ob = world.obstacles[i];
       if (ob.kind === 'rock') {

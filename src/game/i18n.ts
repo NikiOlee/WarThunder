@@ -4695,6 +4695,14 @@ export const MAPS_LOCALIZED: Record<SupportedLanguage, Record<string, MapLocaliz
       name: 'Лондон',
       desc: 'Ночной Блитц над британской столицей: кирпичные руины, красные телефонные будки, противотанковые ежи, пожары и ковровые бомбардировки с воздуха.',
     },
+    paris: {
+      name: 'Париж',
+      desc: 'Солнечный Париж: бульвары и османовские кварталы, Сена с каменными мостами, Эйфелева башня, Триумфальная арка на площади Звезды и Лувр со стеклянной пирамидой.',
+    },
+    moscow: {
+      name: 'Москва',
+      desc: 'Заснеженная Москва: Красная площадь с кремлёвской стеной и Спасской башней, храм Василия Блаженного, ГУМ, сталинская высотка, панельные кварталы и замёрзшая река.',
+    },
     firing_range: {
       name: 'Учебный полигон',
       desc: 'Закрытый испытательный полигон с дистанциями 80, 200 и 360 м, склон-гребнем, укрытием и движущимися мишенями.',
@@ -4713,6 +4721,14 @@ export const MAPS_LOCALIZED: Record<SupportedLanguage, Record<string, MapLocaliz
       name: 'London',
       desc: 'Blic nad britanskom prestonicom: ruševine od cigle, crvene telefonske govornice, protivtenkovski ježevi, požari i neprekidno bombardovanje iz vazduha.',
     },
+    paris: {
+      name: 'Pariz',
+      desc: 'Sunčani Pariz: bulevari i Osmanovi blokovi, Sena sa kamenim mostovima, Ajfelova kula, Trijumfalna kapija na Trgu zvezde i Luvr sa staklenom piramidom.',
+    },
+    moscow: {
+      name: 'Moskva',
+      desc: 'Zavejana Moskva: Crveni trg sa kremljskim zidom i Spaskom kulom, Hram Vasilija Blaženog, GUM, staljinistički neboder, panelni blokovi i zaleđena reka.',
+    },
     firing_range: {
       name: 'Poligon za obuku',
       desc: 'Namenski poligon za gađanje sa daljinama od 80, 200 i 360 m, kosinom i pokretnim metama.',
@@ -4730,6 +4746,14 @@ export const MAPS_LOCALIZED: Record<SupportedLanguage, Record<string, MapLocaliz
     london: {
       name: 'London',
       desc: 'The Blitz over the British capital: brick ruins, red telephone boxes, anti-tank hedgehogs, fires, and relentless aerial bombardment.',
+    },
+    paris: {
+      name: 'Paris',
+      desc: 'Sunny Paris: boulevards and Haussmann blocks, the Seine with stone bridges, the Eiffel Tower, the Arc de Triomphe on Place de l\'Étoile and the Louvre with its glass pyramid.',
+    },
+    moscow: {
+      name: 'Moscow',
+      desc: 'Snowbound Moscow: Red Square with the Kremlin wall and Spasskaya Tower, St. Basil\'s Cathedral, GUM, a Stalinist skyscraper, Soviet panel blocks and a frozen river.',
     },
     firing_range: {
       name: 'Firing Range',
